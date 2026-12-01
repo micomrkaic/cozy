@@ -1,5 +1,7 @@
 # The Cozy Manual
 
+![Cozy](brand/cozy-logo.png)
+
 *A small functional array language — user manual for the language, the REPL, and
 the tools.*
 
