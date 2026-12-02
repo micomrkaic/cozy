@@ -1,5 +1,7 @@
 # The Cozy Packages
 
+![Cozy](brand/cozy-logo.png)
+
 *The standard packages that ship with Cozy: probability distributions,
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,

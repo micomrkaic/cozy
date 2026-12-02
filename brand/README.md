@@ -24,8 +24,24 @@ typeface.
 | `banner-ascii.png` | the old ASCII banner (the REPL's start-up banner), kept for history |
 
 Copies used by the web pages live in `docs/` (`favicon-32.png`,
-`apple-touch-icon.png`, `og-card.png`); the SVG favicon and the header mark
-are inlined in each page so the standalone pages stay one file.
+`apple-touch-icon.png`, `og-card.png`, and `brand/cozy-logo.png`, so the
+books' `brand/cozy-logo.png` resolves in the docs pane as it does on
+GitHub); the SVG favicon and the header mark are inlined in each page so the
+standalone pages stay one file.
+
+## Where else the logo appears
+
+- **The REPL's start-up banner**: the mark in half-block pixels and 24-bit
+  colour, beside the ASCII wordmark, when the terminal is colour and at
+  least 72 columns wide (narrower, or `NO_COLOR`, keeps the wordmark
+  alone). `tools/gen_banner_mark.py` draws it; its output is
+  `BANNER_MARK` in `repl.c`. The browser terminal runs at line height 1.0 so
+  the half-blocks touch.
+- **The three books** (manual, book, packages): their Markdown opens with the lockup, and
+  their PDFs open with a title page carrying it
+  (`doc/titlepage_*.tex`; `make pdfs`).
+  `doc/pdf_titlepage.lua` drops the inline copy from the PDFs so it is not
+  printed twice.
 
 ## Palette
 

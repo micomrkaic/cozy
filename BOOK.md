@@ -1,5 +1,7 @@
 # Cozy by Example
 
+![Cozy](brand/cozy-logo.png)
+
 *A book of worked problems — practical computing with a small array
 language.*
 
