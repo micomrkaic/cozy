@@ -1,5 +1,60 @@
 # Cozy changelog
 
+## 0.1.63 — the repository is the release
+
+### Changed
+- **`deploy.sh` no longer takes a tarball.** Usage is `./deploy.sh
+  [--no-test]`, run in a checkout of main. It reads the version from
+  `version.h`, builds from clean with the best backends the machine has
+  (the autodetection is unchanged), runs `make test` on that configuration
+  and `make test-asan`, and tags `vX.Y.Z`.
+  - It changes nothing in the tree: no untar, no `rsync --delete`, no
+    commit, and no re-exec from a temp copy (it can no longer overwrite
+    itself).
+  - It refuses, before building, unless the checkout is on main, clean
+    (untracked files count), has everything `origin/main` has, has a
+    CHANGELOG entry at the top for the version, and the tag is free —
+    locally and on the remote.
+  - After the suite it refuses if the build or the suite changed the tree:
+    what passed would not be the commit.
+  - `main` is pushed only as a fast-forward. The `merge -s ours` fallback
+    is gone: on a rejected push it stops and asks for `git pull --ff-only`.
+    A tag whose push is rejected is removed locally.
+  - Handed a `.tar.gz`, it says tarballs are no longer deployed.
+- **Why**: since 0.1.23 work has reached main as pull requests, so a
+  tarball is no longer the complete intended state. The old script would
+  have replaced main with any snapshot it was given and merged the
+  replacement as "ours" (LESSONS, "The snapshot that outlived its law").
+
+### Added
+- **`tests/run_deploy.sh`, in `make test`**: the real script runs against a
+  scratch repository and a scratch remote. Fifteen refusals, each checked
+  to leave the remote as it was (including a remote that moves while the
+  suite runs, which must not be overwritten), and three releases, each
+  checked to put an annotated tag on exactly HEAD. Removing any one guard
+  from the script turns the test red.
+- README: a "Releasing" section.
+
+### Documentation
+- PLAYBOOK: the release rite ends "pull request → merge → `./deploy.sh`";
+  new entry "The repository is the release". Three entries are marked
+  superseded, with the reason, and kept: "two-workstation deploys diverge",
+  "Delivery names carry the version", "deploy.sh improvements apply one
+  release late".
+- CHARTER: a baton for the change of convention; the tarball restore line
+  is marked superseded.
+- LESSONS: "The snapshot that outlived its law".
+
+### Recorded here
+- Three changes were merged after 0.1.62 without a version of their own and
+  ship under this number: the logo kit (`brand/`, `tools/gen_logo.py`) and
+  its use in the README, the books' front pages and the web pages; the mark
+  in the REPL banner, as an inline image where the terminal draws one
+  (iTerm2 and kitty protocols, xterm.js in the browser) and in half-blocks
+  elsewhere, with `COZY_BANNER_IMAGE=iterm|kitty|none` to override; title
+  pages for the three PDFs.
+- Versions 0.1.23 to 0.1.62 have no tags: they were merged, not deployed.
+
 ## 0.1.62 — the tutor
 
 ### Added

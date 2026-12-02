@@ -425,3 +425,25 @@ example IS a test of the function, at the one place tests rarely look:
 the boundary between the function's intended meaning and its neighbors.
 Law: a function without a verified example is a function nobody has
 checked against its own description.
+
+### The snapshot that outlived its law (Cozy 0.1.63)
+
+deploy.sh made the working tree EXACTLY a tarball (rsync --delete) and, if
+the push was rejected, merged with -s ours — both deliberate, both earned:
+the first by "The overlay that could not delete" above, the second by the
+two-workstation trap. Each encoded one premise, that the tarball is the
+complete intended state. At 0.1.23 development moved into the repository
+and the premise became false; nobody deleted it, because nothing failed —
+the script simply stopped being run. Forty releases later it was still in
+the tree, documented as the way to release, and one habitual command away
+from replacing main with a snapshot forty releases old and recording the
+replacement as a clean merge. No test could have caught it: the script did
+exactly what it was written to do.
+
+The catch generalizes. A SAFETY MECHANISM IS A PREMISE WITH TEETH; WHEN
+THE PREMISE DIES, THE TEETH REMAIN. A rule that was right is more dangerous
+than one that was always wrong, because its history vouches for it. When
+the place where truth lives moves — tarball to repository, one machine to
+many, hand to generator — list every tool that assumed the old place and
+retire or rewrite each one in the same change, and mark the rules it
+enforced as superseded with the reason. Unused is not the same as safe.

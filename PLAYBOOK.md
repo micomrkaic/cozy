@@ -135,8 +135,11 @@ goldens (positive and negative, teaching error messages tested) → fuzz if
 grammar changed → suite + ASan → manual section with transcripts captured
 *by execution* → regenerate reference/mode/tables via tools → CHANGELOG →
 version bump → wasm rebuild (docs and packages are embedded — a stale
-bundle serves stale docs) → PDFs → package tarball → clean room → present.
+bundle serves stale docs) → PDFs → clean room → pull request → merge →
+`./deploy.sh` (verify and tag).
 Skipping steps is how the dead-`exec` class of bug survives.
+(Until 0.1.63 the rite ended "package tarball → clean room → present";
+superseded with the tarball itself — see "The repository is the release".)
 
 **Version discipline**: semver; any shipped delta bumps; `git config
 tag.sort version:refname` once per clone (v1.10 sorts after v1.9).
@@ -224,6 +227,13 @@ language is its first application. Build the heavy one on it.*
 
 ### Trap: two-workstation deploys diverge
 
+*SUPERSEDED at 0.1.63 — kept as case law. The resolution below (`merge -s
+ours`) was correct only while every release was a full snapshot. A release
+is now a commit that reached main through a pull request, so "ours" would
+discard other people's merged work: deploy.sh no longer merges at all. On a
+rejected push it stops; `git pull --ff-only`, rerun. What survives unchanged
+is the last sentence: never `push --force`.*
+
 Deploying from machine A then machine B leaves B's remote ahead of A;
 A's next push is rejected as a non-fast-forward. Because every release
 is a FULL SNAPSHOT (the tarball is the complete intended state), the
@@ -248,6 +258,13 @@ red one and the eyes. Run make test to a log, test $?, and only then
 summarize.
 
 ### Delivery names carry the version
+
+*SUPERSEDED at 0.1.63 — kept as case law. Nothing is delivered as a tarball
+any more and no session restores from one; work is delivered as a branch and
+a pull request, and a session starts from a clone of main. The name that
+carries the version is now the tag, vX.Y.Z, which deploy.sh reads from
+version.h and refuses to reuse. Old cozy-v*.tar.gz files are history: never
+unpack one over the repository.*
 
 Tarballs are named neutrino-vX.Y.Z.tar.gz (and cozy-vX.Y.Z.tar.gz),
 never bare neutrino.tar.gz — the owner keeps the full record of
@@ -325,6 +342,11 @@ cannot.
 
 ### Trap: deploy.sh improvements apply one release late
 
+*SUPERSEDED at 0.1.63 — the hazard is gone with its cause: deploy.sh no
+longer writes to the tree, so it cannot replace itself, and the re-exec from
+a temp copy was removed. The corollary in the last sentence stands for any
+rite that does update its own tool.*
+
 deploy.sh untars the new tree over the repo — including over itself.
 Bash keeps reading the old inode, so the release that SHIPS a deploy
 improvement is still deployed BY the previous script: v0.1.1 shipped
@@ -364,6 +386,8 @@ in the build log. Laws: build artifacts never enter the repo
 evicts previously-committed artifacts with git rm --cached); and when
 a link fails strangely, first read the build log for the object that
 was never compiled. Remedy on any poisoned clone: make clean.
+(Since 0.1.63 deploy.sh commits nothing at all, so .gitignore is the whole
+of this guard — and deploy refuses a tree with untracked files.)
 
 ### Trap: two configurations, one object tree (fourth costume)
 
@@ -434,3 +458,30 @@ skipped (packeur declines in the browser by design). The browser build
 is thereby conformance-tested, not assumed — 1161 goldens on the first
 run, and the vendored NLopt landed under it. Law: a build that ships
 to users takes the suite; "it compiles" was never the bar.
+
+### The repository is the release (0.1.63)
+
+The source of truth is main on GitHub. Nothing else is: not a tarball, not
+a session's working directory, not a checkout on one of the owner's
+machines. The path of a change, in order: a clone of main → a branch → the
+rite (suite, ASan, the wasm rite, the bundle rebuilt) → a pull request, on
+which CI repeats the suite on Linux, macOS and wasm → the owner merges →
+on any machine, `git pull --ff-only && ./deploy.sh`, which builds with that
+machine's best backends, runs the suite and the sanitizers, and tags
+vX.Y.Z from version.h.
+
+deploy.sh therefore only reads and names. It refuses unless the checkout is
+on main, clean (untracked files count), not missing anything from
+origin/main, labelled (CHANGELOG's top entry is version.h's version) and
+untagged; after the suite it refuses again if the suite changed the tree,
+because then what passed is not the commit. It pushes main only as a
+fast-forward and never merges. tests/run_deploy.sh (in make test) runs the
+real script against a scratch repository and a scratch remote and fires
+every one of those refusals, including the two that must never be "fixed":
+a remote that moved is not overwritten, and a rejected tag is not left
+behind locally.
+
+Two laws. A version is released when its tag exists, and a tag is made
+only by deploy.sh on a tree that just passed. And a release tool may read
+the tree it certifies but must not write it — a tool that edits what it is
+about to stamp is certifying its own output.

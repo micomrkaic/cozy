@@ -157,6 +157,8 @@ for was solved orthogonally, so Cozy's records-as-modules can be about
 architecture, not tidiness. Delivery convention: cozy-vX.Y.Z.tar.gz,
 restore via
   tar xzf "$(ls /mnt/user-data/outputs/cozy-v*.tar.gz | sort -V | tail -1)" --strip-components=1
+(Superseded at 0.1.63 — see the 2026-12-02 baton: a session starts from a
+clone of main, and no tarball is restored or deployed.)
 
 ## Baton — 2026-08-08, 0.0.5: the seam is cut
 
@@ -184,3 +186,31 @@ hardware any more (0.1.53); macOS is verified by CI only. Version counter: 0.1.x
 for the remaining ladder steps (a derivative-free book problem once
 transcripts can be build-conditional, global methods on a transcript);
 0.2.0 at the next capability boundary the docket defines.
+
+## Baton — 2026-12-02, 0.1.63: the repository is the source of truth
+
+From 0.0.1 to 0.1.22 a release was a tarball built in a chat session and
+laid over the repository by deploy.sh. From 0.1.23 the work moved into
+the repository itself, as branches and pull requests, and for forty
+releases the two conventions coexisted on paper while only one was in use.
+An audit at 0.1.62 found the repository a strict superset of the last
+tarball (0.1.22: all 1162 of its goldens pass on the 0.1.62 engine, every
+docstring example and changelog entry is present), so nothing needed
+merging — and found deploy.sh still able to replace main with any old
+snapshot handed to it. That path is removed.
+
+The convention now, for every session and every machine:
+- **Start** from a fresh clone of main. Never from a tarball, never from a
+  previous session's directory.
+- **Deliver** a branch and a pull request. CI is the Linux, macOS and wasm
+  acceptance; the owner merges.
+- **Release** with `./deploy.sh` on a checkout of main: it verifies and
+  tags, and changes nothing (PLAYBOOK, "The repository is the release").
+- The cozy-v*.tar.gz files that still exist are history. The claude.ai
+  project named Cozy holds copies of CHARTER, PLAYBOOK, LESSONS and
+  KNOWN_LIMITATIONS for reference across sessions; the copies here are the
+  originals, and the project is re-synced from main after a merge that
+  changes them.
+
+Tags v0.1.23 through v0.1.62 were never made (the releases were merged,
+not deployed); the first run of the new deploy.sh tags 0.1.63.
