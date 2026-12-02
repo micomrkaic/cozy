@@ -1,0 +1,137 @@
+# scalar(x): the element of a 1x1 array, as a true scalar. A matrix product is
+# always a matrix (u' * u is [14]); this is the explicit crossing.
+let u = [1; 2; 3]; u' * u
+=> [14]
+let u = [1; 2; 3]; scalar(u' * u)
+=> 14
+# the cast is what lets a quadratic form scale a matrix
+let u = [1; 2; 3]; scalar(u' * u) * eye(2)
+=> [14, 0; 0, 14]
+let u = [1; 2; 3]; eye(2) / scalar(u' * u)
+=> [0.0714286, 0; 0, 0.0714286]
+let u = [1; 2; 3]; let A = [2, 0, 0; 0, 1, 0; 0, 0, 1]; scalar(u' * A * u) / 2
+=> 7.5
+# ... and a condition, which must be Bool, not a 1x1 array of Bool
+let u = [1; 2; 3]; if scalar(u' * u) > 3 then "big" else "small" end
+=> "big"
+let u = [1; 2; 3]; if u' * u > 3 then "big" else "small" end
+=> !condition must be Bool, got Array
+# in a pipe
+let u = [1; 2; 3]; u' * u |> scalar |> sqrt
+=> 3.74166
+# a scalar passes through; every element kind comes out as itself
+scalar(5)
+=> 5
+scalar(2.5)
+=> 2.5
+scalar([2.5])
+=> 2.5
+scalar([true])
+=> true
+scalar(["a"])
+=> "a"
+scalar([1+2i])
+=> 1+2i
+scalar("abc")
+=> "abc"
+scalar(dual(1, 2))
+=> 1+2eps
+# one regressor: the 1x1 normal matrix stays a matrix, so the matrix functions keep working
+let X = [1; 2; 3]; sqrt(diag(inv(X' * X)))
+=> [0.267261]
+let X = [1; 2; 3]; scalar(inv(X' * X))
+=> 0.0714286
+# refusals: any other shape, and kinds that are not scalars
+scalar([1, 2])
+=> !scalar: expected a 1x1 array, got 1x2
+scalar([1; 2])
+=> !index one element, or reduce it (sum, mean, norm)
+scalar(zeros(0, 0))
+=> !scalar: expected a 1x1 array, got 0x0
+scalar({a = 1})
+=> !scalar: expected a 1x1 array or a scalar, got Record
+scalar(sin)
+=> !got Builtin
+scalar(fn x -> x)
+=> !got Closure
+scalar(speye(1))
+=> !scalar: the value is sparse — dense() it first
+# the shape errors a 1x1 operand walks into now name the cast
+let u = [1; 2; 3]; (u' * u) * eye(2)
+=> !matmul inner dimensions disagree: 1x1 * 2x2 — a 1x1 array is not a scalar: wrap it in scalar()
+let u = [1; 2; 3]; eye(2) * (u' * u)
+=> !2x2 * 1x1 — a 1x1 array is not a scalar: wrap it in scalar()
+let u = [1; 2; 3]; (u' * u) .* eye(2)
+=> !shape mismatch: 1x1 vs 2x2 — a 1x1 array is not a scalar: wrap it in scalar()
+let u = [1; 2; 3]; eye(2) + (u' * u)
+=> !shape mismatch: 2x2 vs 1x1 — a 1x1 array is not a scalar: wrap it in scalar()
+let u = [1; 2; 3]; eye(2) / (u' * u)
+=> !wrap it in scalar()
+let u = [1; 2; 3]; (u' * u) \ eye(2)
+=> !left division dimensions disagree: 1x1 \ 2x2 — a 1x1 array is not a scalar: wrap it in scalar()
+# ... and say nothing extra when no side is 1x1
+[1, 2, 3] + [1, 2]
+=> !shape mismatch: 1x3 vs 1x2
+# tile(v, A): v stretched to A's shape. Only scalars broadcast by themselves;
+# this is the explicit form for a row or a column.
+let X = [1, 2; 3, 4; 5, 6]; tile(mean(X, 1), X)
+=> [3, 4; 3, 4; 3, 4]
+let X = [1, 2; 3, 4; 5, 6]; X - tile(mean(X, 1), X)
+=> [-2, -2; 0, 0; 2, 2]
+let X = [1, 2; 3, 4; 5, 6]; X .* tile([1; 10; 100], X)
+=> [1, 2; 30, 40; 500, 600]
+let X = [1, 2; 3, 4; 5, 6]; mean(X, 1) |> tile(@, X)
+=> [3, 4; 3, 4; 3, 4]
+# a scalar or a 1x1 array fills; the same shape is returned as a copy
+tile(7, zeros(2, 3))
+=> [7, 7, 7; 7, 7, 7]
+tile([7], zeros(2, 3))
+=> [7, 7, 7; 7, 7, 7]
+let X = [1, 2; 3, 4]; let Y = tile(X, X); Y[1, 1] = 99; X
+=> [1, 2; 3, 4]
+# on a square matrix the orientation decides
+let A = eye(2); tile([1, 2], A) + tile([10; 20], A)
+=> [11, 12; 21, 22]
+# element kinds travel; a sparse matrix can give the shape
+tile(["a", "b"], zeros(2, 2))
+=> ["a", "b"; "a", "b"]
+tile([1; 2], speye(2))
+=> [1, 1; 2, 2]
+tile([1+1i, 2], zeros(2, 2))
+=> [1+1i, 2+0i; 1+1i, 2+0i]
+tile([true, false], zeros(2, 2))
+=> [true, false; true, false]
+# empty shapes
+size(tile(zeros(1, 3), zeros(0, 3)))
+=> [0, 3]
+# the weighted cross product of a robust variance, without repmat
+let X = [1, 1; 1, 2; 1, 3]; let u = [1; -2; 1]; (X .* tile(u .^ 2, X))' * X
+=> [6, 12; 12, 26]
+let X = [1, 1; 1, 2; 1, 3]; let u = [1; -2; 1]; (X .* tile(u .^ 2, X))' * X == (X .* repmat(u .^ 2, 1, 2))' * X
+=> [true, true; true, true]
+# refusals: a row or column lying the wrong way is told so
+tile([1, 2, 3], zeros(3, 2))
+=> !tile: a 1x3 array does not fit 3x2, but its transpose does — tile(v', A)
+tile([1; 2], zeros(3, 2))
+=> !tile: a 2x1 array does not fit 3x2, but its transpose does — tile(v', A)
+tile([1, 2, 3, 4], zeros(3, 2))
+=> !tile: a 1x4 array does not fit 3x2 — tile takes a scalar, a 1x2 row or a 3x1 column
+tile(zeros(2, 2), zeros(4, 4))
+=> !tile: a 2x2 array does not fit 4x4
+# the second argument is a matrix to match, never a count (that is repmat)
+tile([1, 2], 3)
+=> !tile: the second argument is the matrix whose shape to match, got Int — for m-by-n copies use repmat(A, m, n)
+tile(speye(2), eye(2))
+=> !tile: the value to tile is sparse — dense() it first
+# elementwise mismatches where a row or column would fit now name tile
+let X = [1, 2; 3, 4; 5, 6]; X - mean(X, 1)
+=> !shape mismatch: 3x2 vs 1x2 — only scalars broadcast: stretch the row or column with tile(v, A)
+let X = [1, 2; 3, 4; 5, 6]; [1; 2; 3] .* X
+=> !shape mismatch: 3x1 vs 3x2 — only scalars broadcast
+let X = [1, 2; 3, 4; 5, 6]; X > mean(X, 1)
+=> !stretch the row or column with tile(v, A)
+# duals flow through both, so an objective may use them
+let f = fn t -> scalar(t' * t); dualeps(f([dual(3, 1); dual(4, 0)]))
+=> 6
+let X = [1, 2; 3, 4]; let f = fn t -> sum(sum(X .* tile(t, X))); dualeps(f([dual(1, 1), dual(1, 0)]))
+=> 4

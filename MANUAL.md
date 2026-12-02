@@ -224,7 +224,7 @@ Cozy has thirteen value kinds. The scalar kinds:
 | `Null` | `null` | the "no value" value; a suppressed or valueless statement yields it |
 
 And the compound kinds: `Array` (the 2-D numeric matrix — every array is
-rows x cols; a scalar is *not* a 1x1 array), `Record` (`{x = 1, y = 2}`, fields
+rows x cols; a scalar is *not* a 1x1 array — `scalar(x)` crosses over), `Record` (`{x = 1, y = 2}`, fields
 via `.x`), `Function` (builtins and closures), and `Sparse` (CSR sparse
 matrices — see the sparse matrices section).
 
@@ -314,7 +314,45 @@ cozy> [1i, 2]'          # conjugate transpose
 ```
 
 Scalars broadcast against arrays in every elementwise operation (`[1, 2] + 1`
-is `[2, 3]`); two arrays must agree in shape exactly.
+is `[2, 3]`); two arrays must agree in shape exactly. To combine a matrix with
+a row or a column, say so: `tile(v, A)` stretches `v` to `A`'s shape.
+
+```
+cozy> let X = [1, 2; 3, 4; 5, 6];
+cozy> X - tile(mean(X, 1), X)          # demean the columns
+[ -2  -2
+   0   0
+   2   2 ]
+cozy> X .* tile([1; 10; 100], X)       # weight the rows
+[   1    2
+   30   40
+  500  600 ]
+cozy> X - mean(X, 1)
+error: shape mismatch: 3x2 vs 1x2 — only scalars broadcast: stretch the row or column with tile(v, A)
+```
+
+`tile` takes a scalar, a row as wide as `A` or a column as tall, and nothing
+else: a vector lying the wrong way is an error that says so, never a guess.
+(`repmat(A, m, n)` is the general form, m-by-n copies of anything.)
+
+A matrix product is always a matrix. An inner product or a quadratic form is
+therefore a 1x1 array, not a scalar, and a 1x1 array does not broadcast.
+`scalar(x)` is the explicit crossing:
+
+```
+cozy> let u = [1; 2; 3];
+cozy> u' * u
+[14]
+cozy> (u' * u) * eye(2)
+error: matmul inner dimensions disagree: 1x1 * 2x2 — a 1x1 array is not a scalar: wrap it in scalar()
+cozy> scalar(u' * u) * eye(2)
+[ 14   0
+   0  14 ]
+```
+
+The product stays a matrix on purpose: with a single regressor `X' * X` is
+1x1, and `inv`, `diag` and `chol` go on accepting it. `scalar` raises on any
+other shape, and `dot(u, u)` gives the scalar directly.
 
 ## 5. Variables and scope
 
@@ -665,7 +703,8 @@ orientation, matrices flatten to a row. **Logical arrays** come from comparisons
 `pick(mask, a, b)` selects elementwise.
 
 **Construction and reshaping**: `zeros`, `ones`, `eye`, `diag`, `linspace`,
-`reshape` (row-major), `repmat`, ranges `1:n`. **Reductions** take an optional
+`reshape` (row-major), `repmat`, `tile` (stretch a row or column to a
+matrix's shape), ranges `1:n`. **Reductions** take an optional
 dimension: `sum(A, 1)` down columns, `sum(A, 2)` across rows,
 `max(A, [], dim)` for the extrema.
 
@@ -1576,6 +1615,7 @@ cozy> clear("scatter"); who
 | `dis(f)` | disassemble a function's bytecode (compiler/VM introspection) |
 | `format / format(n) / format(mode, digits)` | number display: format(n) sets SIGNIFICANT digits; format("fixed", d) / format("sci", d) / format("auto", d) set the mode and digits explicitly; format() shows the current setting |
 | `size(x)` | [rows, cols] of x (a scalar is 1x1) |
+| `scalar(x)` | the element of a 1x1 array as a true scalar (a matrix product is always a matrix: u' * u is 1x1); a scalar passes through |
 | `length(x)` | longest dimension of x (0 if empty) |
 | `numel(x)` | number of elements (rows*cols) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
@@ -1676,7 +1716,8 @@ cozy> clear("scatter"); who
 | `diag(x)` | vector -> diagonal matrix; matrix -> its diagonal as a column |
 | `linspace(a, b, n)` | row of n points evenly spaced from a to b inclusive |
 | `reshape(A, r, c)` | reinterpret A's elements as r-by-c (row-major), element count must match |
-| `repmat(A, m, n)` | tile A into an m-by-n grid of copies |
+| `repmat(A, m, n)` | A repeated in an m-by-n grid of copies |
+| `tile(v, A)` | v stretched to A's shape: a scalar, a row as wide as A or a column as tall (only scalars broadcast by themselves) |
 
 ### Reductions
 

@@ -719,14 +719,33 @@ static Value pack_array(Value *tmp, size_t n, uint32_t rows, uint32_t cols)
     return arr;
 }
 
+/* The one shape error a textbook formula walks into: u' * u is a 1x1 ARRAY, and
+   only true scalars broadcast. Every mismatch with a 1x1 side names the way out. */
+static const char *hint_1x1(uint32_t r1, uint32_t c1, uint32_t r2, uint32_t c2)
+{
+    return ((r1 == 1 && c1 == 1) || (r2 == 1 && c2 == 1))
+        ? " — a 1x1 array is not a scalar: wrap it in scalar()" : "";
+}
+
+/* Elementwise mismatches have a second teachable case: a row as wide as the
+   matrix, or a column as tall — what other languages broadcast, and tile() stretches. */
+static const char *hint_ew(uint32_t r1, uint32_t c1, uint32_t r2, uint32_t c2)
+{
+    const char *h = hint_1x1(r1, c1, r2, c2);
+    if (*h) return h;
+    bool fits = (r1 == 1 && c1 == c2) || (c1 == 1 && r1 == r2) || (r2 == 1 && c2 == c1) || (c2 == 1 && r2 == r1);
+    return fits ? " — only scalars broadcast: stretch the row or column with tile(v, A)" : "";
+}
+
 static Value elementwise(Interp *I, Arith kind, Value a, Value b)
 {
     bool aa = is_array(a), ba = is_array(b);
     uint32_t rows, cols;
     if (aa && ba) {
         if (as_arr(a)->rows != as_arr(b)->rows || as_arr(a)->cols != as_arr(b)->cols)
-            runtime_error(I, "shape mismatch: %ux%u vs %ux%u",
-                          as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols);
+            runtime_error(I, "shape mismatch: %ux%u vs %ux%u%s",
+                          as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols,
+                          hint_ew(as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols));
         rows = as_arr(a)->rows; cols = as_arr(a)->cols;
     } else if (aa) { rows = as_arr(a)->rows; cols = as_arr(a)->cols; }
     else           { rows = as_arr(b)->rows; cols = as_arr(b)->cols; }
@@ -756,8 +775,9 @@ static void ew_dims(Interp *I, Value a, Value b, bool *aa, bool *ba, uint32_t *r
     *aa = is_array(a); *ba = is_array(b);
     if (*aa && *ba) {
         if (as_arr(a)->rows != as_arr(b)->rows || as_arr(a)->cols != as_arr(b)->cols)
-            runtime_error(I, "shape mismatch: %ux%u vs %ux%u",
-                          as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols);
+            runtime_error(I, "shape mismatch: %ux%u vs %ux%u%s",
+                          as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols,
+                          hint_ew(as_arr(a)->rows, as_arr(a)->cols, as_arr(b)->rows, as_arr(b)->cols));
         *rows = as_arr(a)->rows; *cols = as_arr(a)->cols;
     } else if (*aa) { *rows = as_arr(a)->rows; *cols = as_arr(a)->cols; }
     else            { *rows = as_arr(b)->rows; *cols = as_arr(b)->cols; }
@@ -816,8 +836,8 @@ static Value matmul(Interp *I, Value a, Value b)
 {
     ArrObj *x = as_arr(a), *y = as_arr(b);
     if (x->cols != y->rows)
-        runtime_error(I, "matmul inner dimensions disagree: %ux%u * %ux%u",
-                      x->rows, x->cols, y->rows, y->cols);
+        runtime_error(I, "matmul inner dimensions disagree: %ux%u * %ux%u%s",
+                      x->rows, x->cols, y->rows, y->cols, hint_1x1(x->rows, x->cols, y->rows, y->cols));
     uint32_t m = x->rows, k = x->cols, nn = y->cols;
     size_t cells = (size_t)m * nn;
     /* entry 10 phase 3 (the owner's 12-second A*A): the boxed loop below
@@ -1062,8 +1082,8 @@ static Value mldivide(Interp *I, Value A, Value B)
     if (a->cols != n)
         return lstsq(I, A, B);          /* non-square: overdetermined least squares (QR) */
     if (b->rows != n)
-        runtime_error(I, "left division dimensions disagree: %ux%u \\ %ux%u",
-                      a->rows, a->cols, b->rows, b->cols);
+        runtime_error(I, "left division dimensions disagree: %ux%u \\ %ux%u%s",
+                      a->rows, a->cols, b->rows, b->cols, hint_1x1(a->rows, a->cols, b->rows, b->cols));
 
     bool real_fast = a->elt != ELT_COMPLEX && b->elt != ELT_COMPLEX
                      && cozy_linalg()->solve_d;
@@ -8395,22 +8415,78 @@ static Value bi_diff(Interp *I, Value *args, uint32_t n)
     return out;
 }
 
-static Value bi_repmat(Interp *I, Value *args, uint32_t n)
+/* v (a scalar or an array) repeated in an M-by-N grid: repmat's whole job, and tile's last step */
+static Value repmat_core(Interp *I, Value v, int64_t M, int64_t N, const char *who)
 {
-    Value v = args[0];
-    int64_t M = as_dim(I, args[1], "repmat");
-    int64_t N = (n == 3) ? as_dim(I, args[2], "repmat") : M;
-    if (M < 0 || N < 0) runtime_error(I, "repmat: negative tile count");
     bool arr = is_array(v);
     uint32_t R = arr ? as_arr(v)->rows : 1, C = arr ? as_arr(v)->cols : 1;
     EltType relt = arr ? as_arr(v)->elt : scalar_elt(I, v);
-    check_cells(I, (int64_t)R * M, (int64_t)C * N, "repmat");   /* also bounds each side */
+    check_cells(I, (int64_t)R * M, (int64_t)C * N, who);   /* also bounds each side */
     uint32_t OR = (uint32_t)((int64_t)R * M), OC = (uint32_t)((int64_t)C * N);
     Value out = val_array(relt, OR, OC); ArrObj *o = as_arr(out);
     for (uint32_t i = 0; i < OR; i++)
         for (uint32_t j = 0; j < OC; j++)
             arr_set(o, (size_t)i * OC + j, arr ? arr_get(as_arr(v), (size_t)(i % R) * C + (j % C)) : v);
     return out;
+}
+
+static Value bi_repmat(Interp *I, Value *args, uint32_t n)
+{
+    int64_t M = as_dim(I, args[1], "repmat");
+    int64_t N = (n == 3) ? as_dim(I, args[2], "repmat") : M;
+    if (M < 0 || N < 0) runtime_error(I, "repmat: negative tile count");
+    return repmat_core(I, args[0], M, N, "repmat");
+}
+
+/* tile(v, A): v stretched to A's shape — the explicit form of row/column
+   broadcasting (only scalars broadcast by themselves). v may be a scalar, a
+   1x1 array, a row as wide as A, a column as tall as A, or already A's shape;
+   anything else is refused, and a row or column lying the wrong way is told so. */
+static Value bi_tile(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    Value v = args[0], like = args[1];
+    if (is_sparse(v)) runtime_error(I, "tile: the value to tile is sparse — dense() it first");
+    uint32_t R = 1, C = 1;
+    if (is_array(like))       { R = as_arr(like)->rows; C = as_arr(like)->cols; }
+    else if (is_sparse(like)) { R = as_sp(like)->rows;  C = as_sp(like)->cols; }
+    else runtime_error(I, "tile: the second argument is the matrix whose shape to match, got %s — "
+                          "for m-by-n copies use repmat(A, m, n)", type_name(like.kind));
+    if (!is_array(v)) return repmat_core(I, v, R, C, "tile");
+    uint32_t r = as_arr(v)->rows, c = as_arr(v)->cols;
+    if (r == R && c == C) return repmat_core(I, v, 1, 1, "tile");
+    if (r == 1 && c == 1) return repmat_core(I, v, R, C, "tile");
+    if (r == 1 && c == C) return repmat_core(I, v, R, 1, "tile");
+    if (c == 1 && r == R) return repmat_core(I, v, 1, C, "tile");
+    if ((r == 1 && c == R) || (c == 1 && r == C))
+        runtime_error(I, "tile: a %ux%u array does not fit %ux%u, but its transpose does — tile(v', A)",
+                      r, c, R, C);
+    runtime_error(I, "tile: a %ux%u array does not fit %ux%u — tile takes a scalar, a 1x%u row or a %ux1 column",
+                  r, c, R, C, C, R);
+    return val_null();
+}
+
+/* scalar(x): the element of a 1x1 array, as a true scalar. A matrix product is
+   always a matrix, so u' * u is [14]: this is the explicit crossing (dense()'s
+   twin). A scalar passes through; any other shape or kind is refused. */
+static Value bi_scalar(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    Value v = args[0];
+    if (is_array(v)) {
+        ArrObj *a = as_arr(v);
+        if (a->rows != 1 || a->cols != 1)
+            runtime_error(I, "scalar: expected a 1x1 array, got %ux%u — index one element, or reduce it (sum, mean, norm)",
+                          a->rows, a->cols);
+        return value_retain(arr_get(a, 0));
+    }
+    if (is_sparse(v)) runtime_error(I, "scalar: the value is sparse — dense() it first");
+    switch (v.kind) {
+    case VAL_RECORD: case VAL_NULL: case VAL_CLOSURE: case VAL_BUILTIN:
+        runtime_error(I, "scalar: expected a 1x1 array or a scalar, got %s", type_name(v.kind));
+    default: break;
+    }
+    return value_retain(v);
 }
 
 static Value bi_flipud(Interp *I, Value *args, uint32_t n)
@@ -8916,6 +8992,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "cumprod", bi_cumprod, 1, 1);
     def_builtin(e, "diff",    bi_diff,    1, 1);
     def_builtin(e, "repmat",  bi_repmat,  2, 3);
+    def_builtin(e, "tile",    bi_tile,    2, 2);
+    def_builtin(e, "scalar",  bi_scalar,  1, 1);
     def_builtin(e, "flipud",  bi_flipud,  1, 1);
     def_builtin(e, "fliplr",  bi_fliplr,  1, 1);
     def_builtin(e, "rng",     bi_rng,     1, 1);
