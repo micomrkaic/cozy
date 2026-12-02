@@ -1,5 +1,48 @@
 # Cozy changelog
 
+## 0.1.65 — the explicit crossings: `scalar` and `tile`
+
+### Added
+- **`scalar(x)`: the element of a 1x1 array, as a true scalar.** A matrix
+  product is always a matrix, so `u' * u` is `[14]`, and a 1x1 array does
+  not broadcast: `(u' * u) * eye(2)` is a shape error. `scalar(u' * u) *
+  eye(2)` is the way to say it.
+  - A scalar passes through. Any other shape, a record, a function or a
+    sparse matrix is refused.
+  - It also serves where a real scalar is required: `if scalar(u' * u) > 3`.
+  - The product stays a matrix on purpose. With one regressor `X' * X` is
+    1x1, and `inv`, `diag` and `chol` go on accepting it.
+- **`tile(v, A)`: `v` stretched to `A`'s shape.** Only scalars broadcast by
+  themselves; this is the explicit form for a row or a column.
+  - `X - tile(mean(X, 1), X)` demeans the columns; `X .* tile(w, X)`
+    weights the rows. In a pipe: `mean(X, 1) |> tile(@, X)`.
+  - `v` may be a scalar, a 1x1 array, a row as wide as `A`, a column as
+    tall, or already `A`'s shape. `A` may be sparse; `v` may not.
+  - A vector lying the wrong way is told that its transpose fits. A count
+    as the second argument is told that that is `repmat`.
+  - It is `repmat` with the counts read off `A` and the fit checked.
+    Strings, complex numbers and duals travel as they do there.
+- **The shape errors name the way out.**
+  - A mismatch with a 1x1 side, in `*`, `\`, `/` and the elementwise
+    operators, ends "a 1x1 array is not a scalar: wrap it in scalar()".
+  - An elementwise mismatch where a row or a column would fit ends "only
+    scalars broadcast: stretch the row or column with tile(v, A)".
+  - Other mismatches read as before.
+- 58 golden cases (`tests/98_scalar_tile.test`); a manual section with
+  executed transcripts; design docket entry 35.
+
+### Changed
+- `repmat`'s one-line description says "A repeated in an m-by-n grid of
+  copies" (it said "tile A into …", which now names another function).
+
+### Why
+- An outside translator (the Economic Modeling Studio) wrote Cozy from the
+  manuals alone and logged the two places where the textbook formula did
+  not carry over: `u' * u` and a column against a matrix. Neither rule
+  changes. Each now has an explicit crossing, and the errors point to it.
+- Returning a scalar from a 1x1 product was considered and rejected:
+  one-regressor code would break (`inv(4)` is an error).
+
 ## 0.1.64 — a quiet sanitizer build
 
 ### Fixed

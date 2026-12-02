@@ -1167,3 +1167,40 @@ pager erases its line or packeur clears) — the engines agreed. RESIDUE:
 the browser's Ctrl-C does not reach inside a single builtin; type-ahead is
 echoed only when read in the browser (a tty echoes at once); no shell in
 the browser. DOCKET CLOSED.
+
+## 35. The explicit crossings: scalar() and tile() — SHIPPED 0.1.65
+(owner's request; the friction transcript came from outside: the Economic
+Modeling Studio translated a Python script into Cozy from the manuals
+alone, and its construct log named the two places where the textbook
+formula did not carry over — "u' * u is a 1x1 array, so the code uses
+sum(u .^ 2)" and "broadcasting a column across a matrix needs repmat").
+Neither is a bug: both rules are documented and both refuse loudly. Both
+cost a newcomer the same thing, an error with no way out named.
+CONSIDERED for the 1x1 product: (a) a matrix product whose result is 1x1
+returns a scalar. REJECTED on evidence: with one regressor X' * X is
+1x1, and inv, diag, chol, det and indexing all reject a true scalar, so
+every generic routine would break at k = 1 — the type of A * B would
+depend on the data's shape. (b) a 1x1 array broadcasts like a scalar.
+Not taken: it removes the arithmetic errors but not the others (a
+condition must be Bool, fmt prints "[14]"), so a cast would be needed
+anyway. (c) a cast. DECIDED (owner's idea): scalar(x), a function, not
+an operator — dense()'s twin, the second explicit crossing. It returns
+the element of a 1x1 array, passes a scalar through, refuses the rest.
+CONSIDERED for rows and columns: NumPy-style broadcasting. Not taken:
+it also builds an n-by-k matrix from a column and a row without a word,
+which is how wrong regressions get written. A narrower rule (a row or a
+column against a matrix along the matching side, never against each
+other) stays PARKED. DECIDED (owner's idea): tile(v, A), v stretched to
+A's shape — sugar over repmat that reads the counts off A and checks the
+fit. A pipe operator for it (X - mean(X, 1) |tile> X) was considered and
+not built: the placeholder pipe already says it, mean(X, 1) |> tile(@, X),
+and syntax is earned, not sugar for sugar.
+THE THIRD PART, without which the first two are not found: the shape
+errors name the way out. A mismatch with a 1x1 side ends "a 1x1 array is
+not a scalar: wrap it in scalar()"; an elementwise mismatch where a row
+or a column would fit ends "only scalars broadcast: stretch the row or
+column with tile(v, A)"; tile given a count says that is repmat; tile
+given a vector lying the wrong way says its transpose fits.
+TRIGGER for the parked broadcasting rule: a transcript in which tile's
+ceremony is itself the friction.
+
