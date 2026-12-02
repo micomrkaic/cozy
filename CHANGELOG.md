@@ -1,5 +1,17 @@
 # Cozy changelog
 
+## 0.1.64 — a quiet sanitizer build
+
+### Fixed
+- **The sanitizer build printed a warning in `eval.c`** (`bi_ksmooth`:
+  "'%d' directive output may be truncated", `-Wformat-truncation`). The
+  buffers for the record keys `P1` … `P400` were 8 bytes, which is enough
+  (the longest key is 5), but at `-O1` GCC cannot see that the index is
+  small. They are 16 bytes now. Nothing changes at run time. The warning
+  had been there since 0.1.59 and only in `make test-asan`: the main build
+  compiles at `-O2`, where GCC does see the bound, so `-Werror` never met
+  it.
+
 ## 0.1.63 — the repository is the release
 
 ### Changed
