@@ -28,6 +28,7 @@ typedef struct Interp {
 } Interp;
 
 void    interp_init(Interp *I);
+void    cozy_set_quiet(bool on);   /* files do not echo: `cozy --quiet`; nested run() inherits it */
 /* append "    in <name> (line N)" frames of the running VM chain to buf (vm.c) */
 void    vm_backtrace(Interp *I, char *buf, size_t cap);
 const char *exe_dir(void);                 /* dir of the running binary ("" in wasm) */

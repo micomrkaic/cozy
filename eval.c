@@ -1991,8 +1991,68 @@ static Value omit_call(Interp *I, BuiltinFn self, Value *args, uint32_t n)
 #define OMIT_HOOK(fn_self)                                                     \
     if (n >= 2 && is_omit(args[n-1])) return omit_call(I, fn_self, args, n);
 
+static Value bi_sum(Interp *I, Value *args, uint32_t n);
+
+/* "omit" together with a dimension: f(A, ..., dim, "omit"). Each column (dim 1)
+ * or row (dim 2) is reduced on its own, without its missing values, by the
+ * function's own all-elements form — so the answer for a strip is by
+ * construction what f(strip, "omit") gives. A strip with nothing left is
+ * missing itself: nan (a sum of nothing is 0, as everywhere).
+ *   dimpos   where dim sits in args (1 for sum/mean/median, 2 for var/std/min/max)
+ *   nextra   how many of the arguments between A and dim the strip form takes
+ *            (var and std pass their w; min and max's [] is only a placeholder) */
+/* one strip's reduction; if it raises, the strip and the half-built result go first */
+static Value strip_reduce(Interp *I, BuiltinFn self, Value *a2, uint32_t n2, Value out)
+{
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        value_release(a2[0]); value_release(out);
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        longjmp(I->jmp, 1);
+    }
+    Value r = self(I, a2, n2);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    return r;
+}
+
+static Value omit_dim_call(Interp *I, BuiltinFn self, Value *args, uint32_t n,
+                           uint32_t dimpos, uint32_t nextra, const char *who)
+{
+    if (!is_array(args[0])) runtime_error(I, "%s: the dim form needs an array", who);
+    int dim = dim_arg(I, args[dimpos], who);
+    ArrObj *a = as_arr(args[0]);
+    if (a->elt != ELT_FLOAT) return self(I, args, n);          /* nothing can be missing */
+    uint32_t R = a->rows, C = a->cols;
+    uint32_t outn = (dim == 1) ? C : R, len = (dim == 1) ? R : C;
+    const double *d = (const double *)a->data;
+    Value out = (dim == 1) ? val_array(ELT_FLOAT, 1, C) : val_array(ELT_FLOAT, R, 1);
+    double *o = (double *)as_arr(out)->data;
+    for (uint32_t k = 0; k < outn; k++) {
+        uint32_t kept = 0;
+        for (uint32_t j = 0; j < len; j++)
+            kept += !isnan(dim == 1 ? d[(size_t)j * C + k] : d[(size_t)k * C + j]);
+        if (kept == 0) { o[k] = (self == bi_sum) ? 0.0 : NAN; continue; }
+        Value strip = val_array(ELT_FLOAT, kept, 1);
+        double *sd = (double *)as_arr(strip)->data; uint32_t w = 0;
+        for (uint32_t j = 0; j < len; j++) {
+            double x = dim == 1 ? d[(size_t)j * C + k] : d[(size_t)k * C + j];
+            if (!isnan(x)) sd[w++] = x;
+        }
+        Value a2[2] = { strip, nextra ? args[1] : val_null() };
+        Value r = strip_reduce(I, self, a2, 1 + nextra, out);
+        o[k] = r.kind == VAL_INT ? (double)r.as.i : r.as.f;
+        value_release(r); value_release(strip);
+    }
+    return out;
+}
+#define OMIT_DIM_HOOK(fn_self, dimpos, nextra, who)                            \
+    if (n == (dimpos) + 2 && is_omit(args[n-1]))                               \
+        return omit_dim_call(I, fn_self, args, n - 1, dimpos, nextra, who);
+
 static Value bi_sum(Interp *I, Value *args, uint32_t n)
 {
+    OMIT_DIM_HOOK(bi_sum, 1, 0, "sum")
+    if (n == 3) runtime_error(I, "sum: the third argument can only be \"omit\"");
     OMIT_HOOK(bi_sum)
     Value a = args[0];
     if (n == 2) {
@@ -3454,21 +3514,48 @@ FILE *fopen_asset(const char *path)
 }
 #undef LR_TRY
 
-static Value bi_load(Interp *I, Value *args, uint32_t n)
+/* Two verbs run a file in the current session, and they differ in two ways.
+ *   load("name")   a package or a library of definitions: found by searching
+ *                  (as given, packages/, $COZY_PATH, beside the binary), run
+ *                  QUIETLY, and its names are grouped under it in who.
+ *   run("file.cz") a script: the path as written, ECHOING every statement
+ *                  that does not end in ';', exactly as `cozy file.cz` does
+ *                  from the shell; its names are simply the workspace's.
+ * Quiet is inherited downward: a script run from inside a quiet file (a
+ * load, a run(..., "quiet"), `cozy --quiet`) is quiet too. */
+static int g_quiet_depth;
+void cozy_set_quiet(bool on) { g_quiet_depth = on ? 1 : 0; }
+
+static bool is_quiet_opt(Value v)
 {
-    (void)n;
-    if (args[0].kind != VAL_STRING)
-        runtime_error(I, "load: expected a file name string, e.g. load(\"stats.cz\")");
-    StrObj *ps = as_str(args[0]);
+    return v.kind == VAL_STRING && as_str(v)->len == 5 && !memcmp(as_str(v)->data, "quiet", 5);
+}
+
+static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
+{
+    const char *who = as_script ? "run" : "load";
+    if (namev.kind != VAL_STRING)
+        runtime_error(I, as_script ? "run: expected a file name string, e.g. run(\"estimate.cz\")"
+                                   : "load: expected a file name string, e.g. load(\"stats.cz\")");
+    StrObj *ps = as_str(namev);
     char given[1024], path[1200];
-    if (ps->len >= sizeof given) runtime_error(I, "load: file name too long");
+    if (ps->len >= sizeof given) runtime_error(I, "%s: file name too long", who);
     memcpy(given, ps->data, ps->len); given[ps->len] = '\0';
 
     if (g_load_depth >= 16)
-        runtime_error(I, "load: nesting too deep (circular load?)");
+        runtime_error(I, "%s: nesting too deep (a file that runs itself?)", who);
 
     char tried[16][1024]; int ntried = 0;
-    if (!load_resolve(given, path, sizeof path, tried, &ntried)) {
+    if (as_script) {                              /* the path as written, and nothing else */
+        FILE *probe = fopen(given, "rb");
+        if (probe) { fclose(probe); snprintf(path, sizeof path, "%s", given); }
+        else if (load_resolve(given, path, sizeof path, tried, &ntried))
+            runtime_error(I, "run: no file '%s' here, but there is a package of that name — load(\"%s\")",
+                          given, given);
+        else
+            runtime_error(I, "run: cannot find '%s' — run takes the path as written (pwd and cd say where you are)",
+                          given);
+    } else if (!load_resolve(given, path, sizeof path, tried, &ntried)) {
         char places[4200]; size_t off = 0;
         for (int k = 0; k < ntried && off + 2 < sizeof places; k++)
             off += (size_t)snprintf(places + off, sizeof places - off,
@@ -3477,13 +3564,13 @@ static Value bi_load(Interp *I, Value *args, uint32_t n)
     }
 
     FILE *f = fopen(path, "rb");
-    if (!f) runtime_error(I, "load: cannot open '%s'", path);
+    if (!f) runtime_error(I, "%s: cannot open '%s'", who, path);
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz < 0) { fclose(f); runtime_error(I, "load: cannot read '%s'", path); }
+    if (sz < 0) { fclose(f); runtime_error(I, "%s: cannot read '%s'", who, path); }
     char *src = malloc((size_t)sz + 1);
-    if (!src) { fclose(f); runtime_error(I, "load: out of memory"); }
+    if (!src) { fclose(f); runtime_error(I, "%s: out of memory", who); }
     size_t got = fread(src, 1, (size_t)sz, f);
     fclose(f);
     src[got] = '\0';
@@ -3497,10 +3584,27 @@ static Value bi_load(Interp *I, Value *args, uint32_t n)
         snprintf(msg, sizeof msg, "%s", p.err_msg);
         uint32_t el = p.err_tok.line, ec = p.err_tok.col;
         arena_free(a); free(src);
-        runtime_error(I, "load: parse error in '%s' at %u:%u: %s", path, el, ec, msg);
+        runtime_error(I, "%s: parse error in '%s' at %u:%u: %s", who, path, el, ec, msg);
     }
 
     load_keep_push(a, src);                       /* owns them from here on */
+
+    if (as_script) {                              /* a script's names are the workspace's: no group */
+        bool echo = !quiet && g_quiet_depth == 0;
+        g_load_depth++; if (!echo) g_quiet_depth++;
+        Value r = vm_eval_program(I, prog, I->globals, echo);
+        if (!echo) g_quiet_depth--;
+        g_load_depth--;
+        value_release(r);
+        if (I->had_error) {
+            char saved[1024];
+            snprintf(saved, sizeof saved, "%s", I->err);
+            if (!strncmp(saved, "load:", 5) || !strncmp(saved, "run:", 4))
+                runtime_error(I, "%s", saved);    /* a nested file already said where */
+            runtime_error(I, "run: error in '%s': %s", path, saved);
+        }
+        return val_null();
+    }
 
     /* who's load groups: snapshot the workspace, remember any prior group
      * for this same path (its names count as "new again" on re-load), and
@@ -3524,9 +3628,9 @@ static Value bi_load(Interp *I, Value *args, uint32_t n)
             pre_nm[pre_n] = ge->names[i]; pre_ln[pre_n] = ge->namelens[i]; pre_n++;
         }
 
-    g_load_depth++;
+    g_load_depth++; g_quiet_depth++;
     Value r = vm_eval_program(I, prog, I->globals, /*echo=*/false);
-    g_load_depth--;
+    g_quiet_depth--; g_load_depth--;
 
     if (pre_nm && pre_ln && g_nlg < 64) {
         LoadGroup ng = {0};
@@ -3572,11 +3676,25 @@ static Value bi_load(Interp *I, Value *args, uint32_t n)
     if (I->had_error) {                           /* re-raise into the outer program */
         char saved[1024];
         snprintf(saved, sizeof saved, "%s", I->err);
-        if (strncmp(saved, "load:", 5) == 0)      /* nested load already labelled: don't wrap again */
+        if (!strncmp(saved, "load:", 5) || !strncmp(saved, "run:", 4))   /* a nested file already said where */
             runtime_error(I, "%s", saved);
         runtime_error(I, "load: error in '%s': %s", path, saved);
     }
     return val_null();
+}
+
+static Value bi_load(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    return run_file(I, args[0], /*as_script=*/false, /*quiet=*/true);
+}
+
+/* run("file.cz") | run("file.cz", "quiet") */
+static Value bi_run(Interp *I, Value *args, uint32_t n)
+{
+    if (n == 2 && !is_quiet_opt(args[1]))
+        runtime_error(I, "run: the second argument can only be \"quiet\"");
+    return run_file(I, args[0], /*as_script=*/true, n == 2);
 }
 
 /* ------------------------------------------------------------------ */
@@ -5813,6 +5931,155 @@ static void help_record(Interp *I, FILE *out, RecObj *r, const char *name, uint3
                 (int)namelen, name, (int)r->keylens[first], r->keys[first]);
 }
 
+/* ---- lookfor: find a function by what it does ----------------------- */
+#include <ctype.h>
+#include "lookfor_index.inc"   /* GENERATED from the packages */
+
+/* does hay contain every word of the query (case-insensitively)? */
+static bool lf_has(const char *hay, const char *w, size_t wl)
+{
+    for (; *hay; hay++) {
+        size_t k = 0;
+        while (k < wl && hay[k] && tolower((unsigned char)hay[k]) == tolower((unsigned char)w[k])) k++;
+        if (k == wl) return true;
+    }
+    return false;
+}
+typedef struct { const char *w[8]; size_t l[8]; int n; } LfQuery;
+static bool lf_match(const LfQuery *q, const char *a, const char *b, const char *c)
+{
+    for (int i = 0; i < q->n; i++)
+        if (!(lf_has(a, q->w[i], q->l[i]) || (b && lf_has(b, q->w[i], q->l[i])) ||
+              (c && lf_has(c, q->w[i], q->l[i])))) return false;
+    return true;
+}
+/* one result line: the name, then as much of the description as fits */
+static void lf_line(FILE *o, const char *name, const char *tag, const char *desc)
+{
+    enum { ROOM = 84 };
+    fprintf(o, "    %-14s ", name);
+    size_t used = 0;
+    if (tag) { fprintf(o, "[%s] ", tag); used = strlen(tag) + 3; }
+    size_t dl = strlen(desc), room = ROOM > used ? ROOM - used : 20;
+    if (dl <= room) { fprintf(o, "%s\n", desc); return; }
+    size_t cut = room - 1;
+    while (cut > room / 2 && desc[cut] != ' ') cut--;             /* break at a word */
+    while (cut > 0 && ((unsigned char)desc[cut] & 0xC0) == 0x80) cut--;   /* never inside a UTF-8 character */
+    fprintf(o, "%.*s…\n", (int)cut, desc);
+}
+
+/* lookfor("words"): every builtin, every package function (loaded or not) and
+ * the books' headings whose name or description mentions all the words. */
+static Value bi_lookfor(Interp *I, Value *args, uint32_t n)
+{
+    FILE *o = vout();
+    if (n == 0 || args[0].kind != VAL_STRING) {
+        if (n == 1 && args[0].kind != VAL_STRING)
+            runtime_error(I, "lookfor: give the words in quotes, e.g. lookfor(\"standard deviation\")");
+        fputs("  lookfor(\"words\") finds things by what they do: it searches the names and\n"
+              "  descriptions of the builtins and of every package function, and the text of the\n"
+              "  manual, the book and the packages guide, section by section. Several words must\n"
+              "  all appear. At the prompt, lookfor words works too.\n", o);
+        return val_null();
+    }
+    char buf[256]; StrObj *s = as_str(args[0]);
+    size_t bl = s->len < sizeof buf - 1 ? s->len : sizeof buf - 1;
+    memcpy(buf, s->data, bl); buf[bl] = '\0';
+    LfQuery q = { .n = 0 };
+    for (char *p = buf; *p && q.n < 8; ) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        q.w[q.n] = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
+        q.l[q.n] = (size_t)(p - q.w[q.n]);
+        q.n++;
+    }
+    if (q.n == 0) runtime_error(I, "lookfor: give at least one word, e.g. lookfor(\"regression\")");
+
+    enum { CAP = 25 };
+    size_t total = 0, shown, hits;
+
+    /* builtins: those whose NAME matches first, then the rest */
+    shown = hits = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < n_builtin_docs; i++) {
+            const BuiltinDoc *d = &builtin_docs[i];
+            bool by_name = lf_match(&q, d->name, nullptr, nullptr);
+            if (by_name != (pass == 0) || !lf_match(&q, d->name, d->sig, d->desc)) continue;
+            if (hits++ == 0) fputs("  builtins — help(name) for the forms and examples\n", o);
+            if (shown < CAP) { lf_line(o, d->name, nullptr, d->desc); shown++; }
+        }
+    if (hits > shown) fprintf(o, "    … and %zu more: add a word to narrow it\n", hits - shown);
+    total += hits;
+
+    shown = hits = 0;
+    size_t npk = sizeof LOOKFOR_PKG / sizeof *LOOKFOR_PKG;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < npk; i++) {
+            bool by_name = lf_match(&q, LOOKFOR_PKG[i].name, nullptr, nullptr);
+            if (by_name != (pass == 0) ||
+                !lf_match(&q, LOOKFOR_PKG[i].name, LOOKFOR_PKG[i].sig, LOOKFOR_PKG[i].desc)) continue;
+            if (hits++ == 0) fputs("  packages — load(\"name\") first, then help(name)\n", o);
+            if (shown < CAP) { lf_line(o, LOOKFOR_PKG[i].name, LOOKFOR_PKG[i].pkg, LOOKFOR_PKG[i].desc); shown++; }
+        }
+    if (hits > shown) fprintf(o, "    … and %zu more: add a word to narrow it\n", hits - shown);
+    total += hits;
+
+    /* the books, as text: a section is a hit when its heading and body
+     * together mention every word. Headings that match by themselves first. */
+    static const struct { const char *doc, *file; } books[] = {
+        { "manual", "MANUAL.md" }, { "book", "BOOK.md" }, { "packages", "PACKAGES.md" },
+    };
+    shown = hits = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t b = 0; b < sizeof books / sizeof *books; b++) {
+            FILE *f = fopen_asset(books[b].file);
+            if (!f) continue;
+            char line[2048], title[200] = "";
+            unsigned seen = 0, all = (1u << q.n) - 1;
+            bool in_title = false, more = true;
+            while (more) {
+                more = fgets(line, sizeof line, f) != nullptr;
+                const char *t = nullptr; size_t tl = 0;
+                if (more) {                                   /* does this line open a section? */
+                    if (line[0] == '#' && line[1] == '#') {
+                        t = line + strspn(line, "#"); t += strspn(t, " ");
+                        tl = strcspn(t, "\n");
+                    } else if (b == 1 && !strncmp(line, "**Problem ", 10)) {
+                        t = line + 2; tl = strcspn(t, "*\n");
+                        while (tl && (t[tl - 1] == '.' || t[tl - 1] == ' ')) tl--;
+                    }
+                }
+                if (t || !more) {                             /* close the section that was open */
+                    if (title[0] && seen == all && in_title == (pass == 0)) {
+                        if (hits++ == 0) fputs("  books — read with: manual, manual book, manual packages\n", o);
+                        if (shown < CAP) { lf_line(o, books[b].doc, nullptr, title); shown++; }
+                    }
+                    if (!more) break;
+                    size_t w = 0;                             /* the new title, without ` and * */
+                    for (size_t k = 0; k < tl && w + 1 < sizeof title; k++)
+                        if (t[k] != '`' && t[k] != '*') title[w++] = t[k];
+                    title[w] = '\0';
+                    seen = 0;
+                    for (int i = 0; i < q.n; i++) if (lf_has(title, q.w[i], q.l[i])) seen |= 1u << i;
+                    in_title = seen == all;
+                    continue;
+                }
+                if (seen != all)
+                    for (int i = 0; i < q.n; i++)
+                        if (!(seen & (1u << i)) && lf_has(line, q.w[i], q.l[i])) seen |= 1u << i;
+            }
+            fclose(f);
+        }
+    if (hits > shown) fprintf(o, "    … and %zu more: add a word to narrow it\n", hits - shown);
+    total += hits;
+
+    if (total == 0)
+        fprintf(o, "  nothing mentions \"%.*s\" — lookfor matches whole or part words in names,\n"
+                   "  descriptions and the books; try a shorter or different word\n", (int)s->len, s->data);
+    return val_null();
+}
+
 static Value bi_help(Interp *I, Value *args, uint32_t n)
 {
     (void)I;
@@ -5956,7 +6223,9 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
                     (pl = strlen(pth)) > 3 && !strcmp(pth + pl - 3, ".cz"))
                     fprintf(vout(), "  '%s' is a package that is not loaded: load(\"%s\"), then help(%s)\n", nm, nm, nm);
                 else
-                    fprintf(vout(), "  no name or loaded package called '%.*s' (who lists both)\n", (int)s->len, s->data);
+                    fprintf(vout(), "  no name or loaded package called '%.*s' (who lists both) — "
+                                    "lookfor(\"%.*s\") searches descriptions\n",
+                            (int)s->len, s->data, (int)s->len, s->data);
             }
         } else if (v.kind == VAL_ARRAY) {
             ArrObj *a = as_arr(v);
@@ -7562,6 +7831,12 @@ static Value bi_rem  (Interp *I, Value *a, uint32_t n) { (void)n; return map_bin
 static Value bi_min(Interp *I, Value *args, uint32_t n)
 {
     if (n == 2 && is_omit(args[1])) return omit_call(I, bi_min, args, n);   /* skip the missing */
+    if (n == 4) {                                     /* min(A, [], dim, "omit") */
+        if (!is_omit(args[3])) runtime_error(I, "min: the fourth argument can only be \"omit\"");
+        if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
+            runtime_error(I, "min: the dim form is min(A, [], dim) or min(A, [], dim, \"omit\")");
+        return omit_dim_call(I, bi_min, args, 3, 2, 0, "min");
+    }
     if (n == 3) {                                     /* min(A, [], dim): axis reduction */
         if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
             runtime_error(I, "min: the 3-argument form is min(A, [], dim)");
@@ -7600,6 +7875,12 @@ static Value bi_min(Interp *I, Value *args, uint32_t n)
 static Value bi_max(Interp *I, Value *args, uint32_t n)
 {
     if (n == 2 && is_omit(args[1])) return omit_call(I, bi_max, args, n);   /* skip the missing */
+    if (n == 4) {                                     /* max(A, [], dim, "omit") */
+        if (!is_omit(args[3])) runtime_error(I, "max: the fourth argument can only be \"omit\"");
+        if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
+            runtime_error(I, "max: the dim form is max(A, [], dim) or max(A, [], dim, \"omit\")");
+        return omit_dim_call(I, bi_max, args, 3, 2, 0, "max");
+    }
     if (n == 3) {                                     /* max(A, [], dim): axis reduction */
         if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
             runtime_error(I, "max: the 3-argument form is max(A, [], dim)");
@@ -8066,12 +8347,25 @@ static Value stat_var_common(Interp *I, Value *args, uint32_t n, StatKernel f, c
     }
     return stat_all(I, args[0], f, w, who);
 }
-static Value bi_var(Interp *I, Value *args, uint32_t n) { return stat_var_common(I, args, n, st_var, "var"); }
+static Value bi_var(Interp *I, Value *args, uint32_t n)
+{
+    OMIT_DIM_HOOK(bi_var, 2, 1, "var")
+    if (n == 4) runtime_error(I, "var: the fourth argument can only be \"omit\"");
+    OMIT_HOOK(bi_var)
+    return stat_var_common(I, args, n, st_var, "var");
+}
 static Value bi_std(Interp *I, Value *args, uint32_t n)
-{ OMIT_HOOK(bi_std) return stat_var_common(I, args, n, st_std, "std"); }
+{
+    OMIT_DIM_HOOK(bi_std, 2, 1, "std")
+    if (n == 4) runtime_error(I, "std: the fourth argument can only be \"omit\"");
+    OMIT_HOOK(bi_std)
+    return stat_var_common(I, args, n, st_std, "std");
+}
 
 static Value bi_median(Interp *I, Value *args, uint32_t n)
 {
+    OMIT_DIM_HOOK(bi_median, 1, 0, "median")
+    if (n == 3) runtime_error(I, "median: the third argument can only be \"omit\"");
     OMIT_HOOK(bi_median)
     if (n == 2) {
         if (!is_array(args[0])) runtime_error(I, "median: the dim form needs an array");
@@ -8110,6 +8404,8 @@ static Value bi_quantile(Interp *I, Value *args, uint32_t n)
 
 static Value bi_mean(Interp *I, Value *args, uint32_t n)
 {
+    OMIT_DIM_HOOK(bi_mean, 1, 0, "mean")
+    if (n == 3) runtime_error(I, "mean: the third argument can only be \"omit\"");
     OMIT_HOOK(bi_mean)
     Value v = args[0];
     if (n == 2) {
@@ -8143,6 +8439,96 @@ static Value bi_mean(Interp *I, Value *args, uint32_t n)
     for (size_t k = 0; k < nn; k++) acc = scalar_arith_k(I, AR_ADD, acc, numify(arr_get(a, k)));   /* numify: masks mean their fraction, like every other reduction */
     return scalar_arith_k(I, AR_DIV, acc, val_int((int64_t)nn));
 }
+static Value bi_abs(Interp *I, Value *args, uint32_t n);
+static Value bi_tile(Interp *I, Value *args, uint32_t n);
+
+/* a (op) b for any mix of scalars and arrays */
+static Value arith2(Interp *I, Arith kind, Value a, Value b)
+{
+    return (is_array(a) || is_array(b)) ? elementwise(I, kind, a, b) : scalar_arith_k(I, kind, a, b);
+}
+
+/* sumsq(A) | sumsq(A, dim) | sumsq(A, "omit") | sumsq(A, dim, "omit")
+ * The sum of squares, which is sum(A .^ 2) said once: u'u as a scalar, the
+ * residual sum of squares, a column's energy. Everything after A is sum's
+ * (the dimension, "omit"), because it IS sum, of the squares. A complex
+ * entry contributes |z|^2, so the answer is real. */
+static Value bi_sumsq(Interp *I, Value *args, uint32_t n)
+{
+    Value a = args[0];
+    if (!is_num(a) && !is_array(a) && a.kind != VAL_BOOL && a.kind != VAL_DUAL)
+        runtime_error(I, "sumsq: expected numbers, got %s", type_name(a.kind));
+    if (is_array(a) && as_arr(a)->elt == ELT_STRING) runtime_error(I, "sumsq: undefined for strings");
+    if (n == 3 && !is_omit(args[2])) runtime_error(I, "sumsq: the third argument can only be \"omit\"");
+    if (n >= 2 && !is_omit(args[1])) (void)dim_arg(I, args[1], "sumsq");
+    if (a.kind == VAL_BOOL) return val_int(a.as.b ? 1 : 0);
+    if (is_array(a) && as_arr(a)->elt == ELT_BOOL)
+        return bi_sum(I, args, n);                    /* a mask's squares are the mask: the count of trues */
+    bool cplx = a.kind == VAL_COMPLEX || (is_array(a) && as_arr(a)->elt == ELT_COMPLEX);
+    Value base = cplx ? bi_abs(I, &a, 1) : value_retain(a);
+    volatile Value sq = val_null();
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {                             /* a bad dim, an overflow: release what was built */
+        value_release(base); value_release(sq);
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        longjmp(I->jmp, 1);
+    }
+    sq = arith2(I, AR_MUL, base, base);
+    Value a2[3] = { sq, n > 1 ? args[1] : val_null(), n > 2 ? args[2] : val_null() };
+    Value r = bi_sum(I, a2, n);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    value_release(base); value_release(sq);
+    return r;
+}
+
+/* demean(v) | demean(A, dim) | demean(..., "omit")
+ * A minus its mean. For a vector that is one number; for a matrix you say
+ * which means: demean(A, 1) takes each column's mean off that column,
+ * demean(A, 2) each row's. A matrix with no dimension is refused rather than
+ * guessed (the grand mean is rarely what was meant). With "omit" the means
+ * skip the missing values, which stay missing in the result. */
+static Value bi_demean(Interp *I, Value *args, uint32_t n)
+{
+    Value a = args[0];
+    bool omit = n >= 2 && is_omit(args[n - 1]);
+    uint32_t m = omit ? n - 1 : n;                    /* arguments without "omit" */
+    if (n == 3 && !omit) runtime_error(I, "demean: the third argument can only be \"omit\"");
+    if (!is_num(a) && !is_array(a) && a.kind != VAL_DUAL)
+        runtime_error(I, "demean: expected numbers, got %s", type_name(a.kind));
+    if (is_array(a) && as_arr(a)->elt == ELT_STRING) runtime_error(I, "demean: undefined for strings");
+    if (is_array(a) && as_arr(a)->elt == ELT_BOOL)
+        runtime_error(I, "demean: the array is a mask (true/false), not numbers");
+    bool matrix = is_array(a) && as_arr(a)->rows != 1 && as_arr(a)->cols != 1;
+    if (m == 1 && matrix)
+        runtime_error(I, "demean: a %ux%u matrix has column means and row means — say which: "
+                         "demean(A, 1) for columns, demean(A, 2) for rows",
+                      as_arr(a)->rows, as_arr(a)->cols);
+    if (m == 2 && !is_array(a)) runtime_error(I, "demean: the dim form needs an array");
+    if (m == 2) (void)dim_arg(I, args[1], "demean");
+    Value ma[3] = { a, val_null(), val_null() }; uint32_t mn = 1;
+    if (m == 2) ma[mn++] = args[1];
+    if (omit)   ma[mn++] = args[n - 1];
+    volatile Value mean = val_null(), stretched = val_null();
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        value_release(mean); value_release(stretched);
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        longjmp(I->jmp, 1);
+    }
+    mean = bi_mean(I, ma, mn);                        /* a scalar, or a row or column of means */
+    Value out;
+    if (is_array(mean)) {
+        Value ta[2] = { mean, a };
+        stretched = bi_tile(I, ta, 2);
+        out = elementwise(I, AR_SUB, a, stretched);
+    } else {
+        out = arith2(I, AR_SUB, a, mean);
+    }
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    value_release(mean); value_release(stretched);
+    return out;
+}
+
 static Value bi_prod(Interp *I, Value *args, uint32_t n)
 {
     Value v = args[0];
@@ -8864,7 +9250,7 @@ EnvObj *globals_new(void)
 {
     EnvObj *e = env_new(nullptr);
     def_builtin(e, "print", bi_print, 0, UINT32_MAX);
-    def_builtin(e, "sum",   bi_sum,   1, 2);
+    def_builtin(e, "sum",   bi_sum,   1, 3);
     def_builtin(e, "size",  bi_size,  1, 1);
     def_builtin(e, "sparse", bi_sparse, 1, 5);
     def_builtin(e, "dense", bi_dense, 1, 1);
@@ -8949,8 +9335,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "hypot",   bi_hypot,   2, 2);
     def_builtin(e, "mod",     bi_mod,     2, 2);
     def_builtin(e, "rem",     bi_rem,     2, 2);
-    def_builtin(e, "min",     bi_min,     1, 3);
-    def_builtin(e, "max",     bi_max,     1, 3);
+    def_builtin(e, "min",     bi_min,     1, 4);
+    def_builtin(e, "max",     bi_max,     1, 4);
     /* mathematical constants (values, not functions; shadowable like builtins) */
     env_define(e, "pi",  2, val_float(3.14159265358979323846));
     env_define(e, "e",   1, val_float(2.71828182845904523536));
@@ -8962,6 +9348,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "pwd",   bi_pwd,   0, 0);
     def_builtin(e, "cd",    bi_cd,    0, 1);
     def_builtin(e, "ls",    bi_ls,    0, 1);
+    def_builtin(e, "run",     bi_run,     1, 2);
+    def_builtin(e, "lookfor", bi_lookfor, 0, 1);
     def_builtin(e, "load",    bi_load,    1, 1);
     def_builtin(e, "eval",    bi_eval_str, 1, 1);
     def_builtin(e, "names",   bi_names,   0, 1);
@@ -8977,11 +9365,13 @@ EnvObj *globals_new(void)
     def_builtin(e, "unique",  bi_unique,  1, 1);
     def_builtin(e, "cov",     bi_cov,     1, 3);
     def_builtin(e, "corr",    bi_corr,    1, 2);
-    def_builtin(e, "var",     bi_var,     1, 3);
-    def_builtin(e, "std",     bi_std,     1, 3);
-    def_builtin(e, "median",  bi_median,  1, 2);
+    def_builtin(e, "var",     bi_var,     1, 4);
+    def_builtin(e, "std",     bi_std,     1, 4);
+    def_builtin(e, "median",  bi_median,  1, 3);
     def_builtin(e, "quantile",bi_quantile,2, 3);
-    def_builtin(e, "mean",    bi_mean,    1, 2);
+    def_builtin(e, "mean",    bi_mean,    1, 3);
+    def_builtin(e, "sumsq",   bi_sumsq,   1, 3);
+    def_builtin(e, "demean",  bi_demean,  1, 3);
     def_builtin(e, "prod",    bi_prod,    1, 2);
     def_builtin(e, "length",  bi_length,  1, 1);
     def_builtin(e, "numel",   bi_numel,   1, 1);

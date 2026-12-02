@@ -721,6 +721,17 @@ int repl_run(void)
                 free(line);
                 continue;
             }
+            if ((arg = match_command(q, "lookfor")) && *arg && *arg != '=') {
+                /* lookfor robust standard errors  ->  lookfor("robust standard errors") */
+                size_t al = strlen(arg);
+                char *call = malloc(2 * al + 16), *w = call;
+                if (call) {
+                    w += sprintf(w, "lookfor(\"");
+                    for (const char *c = arg; *c; c++) { if (*c == '"' || *c == '\\') *w++ = '\\'; *w++ = *c; }
+                    strcpy(w, "\")");
+                    free(line); line = call;
+                }
+            }
             if ((arg = match_command(q, "pretty"))) {
                 if (!strcmp(arg, "on") || !strcmp(arg, "1"))       value_set_multiline(true);
                 else if (!strcmp(arg, "off") || !strcmp(arg, "0")) value_set_multiline(false);

@@ -1,5 +1,73 @@
 # Cozy changelog
 
+## 0.1.67 — scripts that show their work, and finding things
+
+### Added
+- **`run("file.cz")`: run a script from inside a session.** It behaves
+  exactly as `cozy file.cz` does from the shell: every statement that does
+  not end in `;` shows its value. Until now the same file printed its
+  values from the shell and nothing from the prompt, because the only way
+  to run it there was `load`, which is quiet.
+  - `run("file.cz", "quiet")` and `cozy --quiet file.cz` (or `-q`) silence
+    the echo; only `print` writes. A script run from inside a quiet file
+    is quiet too.
+  - `run` takes the path as written. `run("optim")` says that is a package
+    and to `load` it.
+  - A run script's names are plain workspace names; `who` does not group
+    them under the file, as it does for `load`.
+  - `load` is unchanged: quiet, searched for by name. It is the verb for
+    packages and libraries of definitions; `run` is the verb for scripts.
+- **`sumsq(A)`, `sumsq(A, dim)`**: the sum of squares. For a residual
+  vector it is u'u as a true scalar, so `sumsq(u) / (n - k)` needs no cast.
+  A complex entry counts |z|².
+- **`demean(v)`, `demean(A, dim)`**: the data minus its mean. A matrix must
+  say which means (`demean(A, 1)` for columns, `demean(A, 2)` for rows);
+  `demean(A)` on a matrix is an error that says so, not the grand mean.
+- **`"omit"` works together with a dimension**, and on more functions.
+  - New: `mean(X, 1, "omit")`, `sum(X, 2, "omit")`, `median(X, 1, "omit")`,
+    `var(X, 0, 1, "omit")`, `std(X, 0, 1, "omit")`, `min(X, [], 1, "omit")`,
+    `max(X, [], 1, "omit")`. These were errors.
+  - New: `var(x, "omit")`. `std` had it; `var` did not.
+  - `sumsq` and `demean` take `"omit"` too. `demean` leaves the missing
+    values missing.
+  - `"omit"` is always the last argument. A column or row with nothing
+    left gives `nan` (its `sum` is 0).
+- **`lookfor("words")`**, and `lookfor words` at the prompt: find a function
+  by what it does. It searches
+  - the names and descriptions of every builtin;
+  - every documented package function, loaded or not, and says which
+    package to `load`;
+  - the text of the manual, the book and the packages guide, section by
+    section.
+  All the words must appear; case does not matter.
+
+### Changed
+- **Help for the reductions says what they accept.** `sum`, `mean`, `var`,
+  `std`, `median`, `min`, `max` and `prod` now list every form, say which
+  way dimension 1 and 2 go, and show a matrix example along each
+  dimension and with `"omit"`. `mean`, `sum` and `std` accepted `"omit"`
+  before but their help did not mention it.
+- `help` on a name that is not defined ends "lookfor("name") searches
+  descriptions". One golden changed for this (`tests/96_help_bare.test`).
+- `cozy --help` and the man page describe the echo rule and `--quiet`.
+
+### Tests
+- 88 golden cases (`tests/99_reduce_run_lookfor.test`).
+- `tests/run_script.sh`, in `make test`: 46 checks on what the one-line
+  goldens cannot hold — echo from the shell and from `run`, the quiet
+  forms, nesting, error recovery, `who`, and the `lookfor` listings.
+  Five deliberate breaks of the code each turn it red.
+- `tools/gen_lookfor_index.py --check`, in `make test`: the package index
+  `lookfor` searches is generated from the packages' docstrings.
+
+### Why
+- The owner ran an outside script by hand and listed what got in the way:
+  no `demean` or `sumsq`; no way to search by keyword; `help(mean)` silent
+  about `"omit"` and dimensions; and one file printing differently from
+  the shell and the prompt. Ruling on the last: files echo by default
+  everywhere, the semicolon is how a script suppresses a line, and quiet
+  is on request (design docket entry 36).
+
 ## 0.1.66 — the pit from above: a new mark
 
 ### Changed

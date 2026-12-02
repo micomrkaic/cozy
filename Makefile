@@ -175,9 +175,11 @@ test: vmtest $(BIN)
 	@python3 tests/run_doclint.py
 	@python3 tools/check_release.py
 	@bash tests/run_deploy.sh
+	@bash tests/run_script.sh
 	@python3 tools/gen_pkg_hints.py --check
 	@python3 tools/gen_demo.py --check
 	@python3 tools/gen_doc_table.py --check
+	@python3 tools/gen_lookfor_index.py --check
 	@python3 tools/gen_reference.py --check
 	@python3 tools/gen_dsge_page.py --check
 	@python3 tools/gen_banner_mark.py --check
@@ -189,6 +191,7 @@ test: vmtest $(BIN)
 # Same corpus, every input run under AddressSanitizer/UBSan; fails on any leak.
 test-asan: vmtest-asan
 	@bash tests/run.sh --asan
+	@VMTEST=./vmtest-asan bash tests/run_script.sh
 
 # doc/pdf_glyphs.tex supplies the characters Latin Modern lacks (Greek,
 # super/subscripts, a few math signs); without it they print as blanks.

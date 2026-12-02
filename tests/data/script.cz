@@ -1,0 +1,5 @@
+# a small script for the run() tests and examples: one echoed value, one
+# suppressed with a semicolon, one printed
+let a = 6 * 7
+let b = a + 1;
+print("b is {}", b)

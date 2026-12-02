@@ -2,7 +2,7 @@
 # up, not evaluated — a package, an undefined name, a zero-argument function
 # (not run) — while a local variable or parameter is still handed as a value.
 help(nosuch)
-=>   no name or loaded package called 'nosuch' (who lists both)
+=>   no name or loaded package called 'nosuch' (who lists both) — lookfor("nosuch") searches descriptions
 help(dist)
 =>   'dist' is a package that is not loaded: load("dist"), then help(dist)
 let A = ones(2, 3); help(A)

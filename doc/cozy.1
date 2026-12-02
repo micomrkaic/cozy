@@ -1,4 +1,4 @@
-.TH COZY 1 "November 2026" "cozy" "User Commands"
+.TH COZY 1 "December 2026" "cozy" "User Commands"
 .SH NAME
 cozy \- a small functional matrix language for econometrics
 .SH SYNOPSIS
@@ -21,6 +21,15 @@ runs each script in order and exits; the exit code is nonzero if any
 script raises an error, so scripts compose with
 .BR make (1)
 and shell pipelines. Runtime errors name the full closure call chain.
+.PP
+A script is a saved session: every statement shows its value unless it
+ends in a semicolon, exactly as at the prompt.
+.B \-\-quiet
+silences that echo, leaving only what the script prints. Inside a session,
+.B run("file.cz")
+runs a script the same way, and
+.B run("file.cz", "quiet")
+quietly.
 .SH OPTIONS
 .TP
 .B \-\-workbench [port]
@@ -28,6 +37,11 @@ Serve the browser workbench (editor, plots pane, documentation tabs) on
 localhost at the given port (default 8765). The
 .B cozy-workbench
 command does this and opens the browser.
+.TP
+.B \-q, \-\-quiet
+Run the script without echo: only
+.B print()
+writes. Scripts it runs are quiet too.
 .TP
 .B \-\-version
 Print the version, linear-algebra backend, optimization backend, and
@@ -54,14 +68,17 @@ Type
 .B help
 in the REPL for a tour,
 .B help(name)
-for any builtin with executable examples, and
+for any builtin with executable examples,
+.B lookfor words
+to find a function by what it does (it searches the builtins, every
+package and the books), and
 .B manual
 to read the full manual. Every transcript in the manual and the
 accompanying book re-executes at every release; the documentation
 cannot go stale.
 .SH PACKAGES
 .B load("name")
-resolves bare names through the
+runs a package quietly; it resolves bare names through the
 .I packages/
 directory of the development tree, each colon-separated directory in
 .BR COZY_PATH ,

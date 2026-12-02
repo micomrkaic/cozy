@@ -118,12 +118,33 @@ the examples are machine-verified against the interpreter, like this manual:
 
 ```
 cozy> help(median)
-  median(A) | median(A, dim) | median(A, "omit")
-      median of all elements, or along dim; nan propagates, "omit" skips it
-      builtin, 1 to 2 arguments
+  median(A) | median(A, dim) | median(..., "omit")
+      median of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it
+      builtin, 1 to 3 arguments
       e.g.  median([1, 2, 3, 4])              % 2.5
+            median([1, 9; 2, 5; 6, 7], 1)     % [2, 7]
+            median([1, 9; 2, 5; 6, 7], 2)     % [5; 3.5; 6.5]
             median([1, nan, 3], "omit")       % 2
+            median([1, nan; 2, 5; 6, 7], 1, "omit")  % [2, 6]
 ```
+
+When you know what you want but not what it is called, `lookfor` searches by
+description: the builtins, every package function (loaded or not — it says
+which package to `load`), and the text of the manual, the book and the
+packages guide, section by section. Several words must all appear.
+
+```
+cozy> lookfor("kalman")
+  builtins — help(name) for the forms and examples
+    ksmooth        simultaneous Kalman smoother: solves J X = h for the state path of {F, Q, H = [H0,…
+  books — read with: manual, manual book, manual packages
+    manual         State space: the Kalman smoother
+    manual         2. The REPL
+    manual         Linear algebra
+    packages       15. nowcast.cz — nowcasting with a mixed-frequency factor model
+```
+
+At the prompt the words can go bare: `lookfor robust standard errors`.
 
 **Autocall.** A bare name that is a zero-argument builtin or closure is called:
 `who`, `help`, `rand` work without parentheses, and so does your own `let f =
@@ -161,8 +182,9 @@ cozy> cd("..");
 
 **`ans` — the last value you saw and didn't name.** Every echoed
 expression statement rebinds `ans`; `let` statements don't (their result has
-a name), semicolon-suppressed statements don't, and `load()`ed scripts don't
-(they don't echo). One rule: *if a value printed without a name, it's in
+a name), semicolon-suppressed statements don't, and `load()`ed files don't
+(they don't echo; a script you `run` does echo, so it sets `ans` as typing
+it would). One rule: *if a value printed without a name, it's in
 `ans`* — the screen is the spec. `ans` is an ordinary global: it shows in
 `who`, `clear("ans")` removes it, and a `let ans = ...` of your own is legal
 and simply gets overwritten by your next anonymous result.
@@ -252,8 +274,11 @@ everywhere: **it propagates**. Arithmetic with a `nan` is `nan`; so are
 or `quantile` of data that contains one. A `nan` is never a reason to go
 complex (`sqrt(nan)` is `nan`, not a complex number), and `sort` puts
 `nan`s last. To leave the missing values out instead, say so: `"omit"` on
-`sum`, `mean`, `std`, `median`, `quantile`, `min` and `max`, or the mask
-`x[!isnan(x)]`.
+`sum`, `mean`, `var`, `std`, `median`, `quantile`, `min`, `max`, `sumsq` and
+`demean`, or the mask `x[!isnan(x)]`. `"omit"` is always the last argument,
+and it works along a dimension too: `mean(X, 1, "omit")` is each column's
+mean over the values that column has. A column with nothing left is itself
+missing (`nan`; its `sum` is 0).
 
 ```
 cozy> max([3, nan, 4])
@@ -333,7 +358,8 @@ error: shape mismatch: 3x2 vs 1x2 — only scalars broadcast: stretch the row or
 
 `tile` takes a scalar, a row as wide as `A` or a column as tall, and nothing
 else: a vector lying the wrong way is an error that says so, never a guess.
-(`repmat(A, m, n)` is the general form, m-by-n copies of anything.)
+(`repmat(A, m, n)` is the general form, m-by-n copies of anything; and for
+this particular job there is `demean(X, 1)`.)
 
 A matrix product is always a matrix. An inner product or a quadratic form is
 therefore a 1x1 array, not a scalar, and a 1x1 array does not broadcast.
@@ -1096,6 +1122,34 @@ cozy> mean(mask)
 0.6
 ```
 
+### Along a dimension, and around the mean
+
+Every reduction takes a dimension as its second argument: 1 works down each
+column and gives a row, 2 works across each row and gives a column. With no
+dimension it takes all the elements (`mean(X)` is the grand mean).
+
+```
+cozy> let X = [1, 2; 3, 6; 5, 1];
+cozy> mean(X, 1)
+[3, 3]
+cozy> mean(X, 2)
+[1.5; 4.5; 3]
+cozy> demean(X, 1)
+[-2, -1; 0, 3; 2, -2]
+cozy> sumsq(demean(X, 1), 1)
+[8, 14]
+cozy> demean(X)
+error: demean: a 3x2 matrix has column means and row means — say which: demean(A, 1) for columns, demean(A, 2) for rows
+```
+
+`demean` subtracts the mean: of a vector, or of each column (`demean(X, 1)`)
+or row (`demean(X, 2)`) of a matrix — a matrix has to say which. `sumsq` is
+the sum of squares, `sum(A .^ 2)` said once: for a residual vector `u` it is
+`u'u` as a true scalar, so a regression's variance estimate is
+`sumsq(u) / (n - k)`. `var` and `std` take their normalization before the
+dimension (`std(X, 0, 1)`), and `min` and `max` an empty placeholder
+(`max(X, [], 1)`), because their second argument already means something.
+
 ## 12. Random numbers
 
 The generator is xoshiro256** seeded through splitmix64, and it is
@@ -1455,7 +1509,40 @@ cozy> let v = (s.P[5] + s.P[6] + s.P[7] + 2 * (s.P1[6] + s.P1[7] + s.P2[7])) / 9
 ## 16. Scripts and tools
 
 `cozy file.cz` runs a script (top level is a statement sequence; `#`/`%`
-comments). The binary also exposes the compiler pipeline:
+comments). A script is a saved session, and it behaves like one: every
+statement shows its value unless it ends in `;`, exactly as at the prompt.
+The semicolon is how a script keeps a line to itself; `print` is for what it
+means to say.
+
+`run("file.cz")` does the same from inside a session, so a script reads the
+same from the shell and from the prompt, and what it defines stays in the
+workspace:
+
+```
+cozy> run("tests/data/script.cz")
+42
+b is 43
+cozy> b
+43
+cozy> run("tests/data/script.cz", "quiet")
+b is 43
+```
+
+The script there is three lines: `let a = 6 * 7` (echoed), `let b = a + 1;`
+(kept quiet by its semicolon) and a `print`. To silence a whole script
+without editing it, say so: `run("file.cz", "quiet")` at the prompt,
+`cozy --quiet file.cz` (or `-q`) from the shell. A script run from inside a
+quiet one is quiet too.
+
+There are two verbs because there are two kinds of file. **`run` is for
+scripts**: the path as you wrote it, echo on, and the names it makes are
+simply yours. **`load` is for packages and libraries** of definitions: it
+searches for the name (`load("optim")`), runs quietly — a hundred
+definitions should not print a hundred lines — and `who` groups what it
+defined under the file. `load("myfile.cz")` on a script still works and is
+the same as running it quietly.
+
+The binary also exposes the compiler pipeline:
 
 | Invocation | Shows |
 |---|---|
@@ -1610,7 +1697,8 @@ cozy> clear("scatter"); who
 | `whor \| whor("sorted")` | your records only (shorthand for who("records")) |
 | `whos` | the whole workspace, sorted by name (who("sorted")) |
 | `who \| who("functions", "sorted")` | list the workspace; filter by "records"/"functions"/"vars", add "sorted" for name order |
-| `help / help(x) / help("name")` | help lists every builtin; help(name) or help("name") describes a function, lists a record's fields or a loaded package's functions, or follows a path such as norm.cdf; a bare name is looked up, not run |
+| `help / help(x) / help("name")` | help lists every builtin; help(name) or help("name") describes a function, lists a record's fields or a loaded package's functions, or follows a path such as norm.cdf; a bare name is looked up, not run. To find a function by what it does, lookfor("words") |
+| `lookfor("words") \| lookfor words` | find things by what they do: searches the names and descriptions of every builtin and every package function (loaded or not: it says which package to load) and the text of the manual, the book and the packages guide, section by section. Several words must all appear; case does not matter. The bare-words form works at the prompt |
 | `system(cmd)` | run a shell command string; return its exit status |
 | `dis(f)` | disassemble a function's bytecode (compiler/VM introspection) |
 | `format / format(n) / format(mode, digits)` | number display: format(n) sets SIGNIFICANT digits; format("fixed", d) / format("sci", d) / format("auto", d) set the mode and digits explicitly; format() shows the current setting |
@@ -1620,7 +1708,8 @@ cozy> clear("scatter"); who
 | `numel(x)` | number of elements (rows*cols) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
 | `body(f)` | print the source of a user-defined function |
-| `load("name" \| "file.cz")` | run a file in the current session; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried); let-bindings persist |
+| `load("name" \| "file.cz")` | run a package or a library of definitions in the current session, quietly; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried); let-bindings persist and who groups them under the file. For a script that should show its work, run("file.cz") |
+| `run("file.cz") \| run("file.cz", "quiet")` | run a script in the current session, exactly as cozy file.cz does from the shell: every statement that does not end in ; shows its value. The path is taken as written (cd and pwd say where you are). "quiet" silences the echo, leaving only print(); a script run from inside a quiet file is quiet too |
 | `eval("code")` | run a string as Cozy code in this session; returns the last value |
 | `names() \| names("vars"\|"funcs")` | your workspace names as a sorted string column (the programmatic who) |
 | `clear() \| clear("a", ...)` | remove all user variables, or the named ones; clearing a shadow restores the standard-library original |
@@ -1723,17 +1812,19 @@ cozy> clear("scatter"); who
 
 | Signature | Description |
 |---|---|
-| `sum(A) \| sum(A, dim)` | sum of all elements, or along dim (1 = columns, 2 = rows) |
-| `prod(A) \| prod(A, dim)` | product of all elements, or along dim |
+| `sum(A) \| sum(A, dim) \| sum(..., "omit")` | sum of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `prod(A) \| prod(A, dim)` | product of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column |
 | `cov(X[, w]) \| cov(x, y[, w])` | covariance matrix of X's columns (rows = observations), or scalar cov of two vectors; w as in var |
 | `corr(X) \| corr(x, y)` | Pearson correlation matrix of X's columns, or scalar correlation of two vectors |
-| `var(A) \| var(A, w) \| var(A, w, dim)` | variance; w = 0 divides by N-1 (default), w = 1 by N |
-| `std(A) \| std(A, w) \| std(A, w, dim)` | standard deviation (sqrt of var, same normalization) |
-| `median(A) \| median(A, dim) \| median(A, "omit")` | median of all elements, or along dim; nan propagates, "omit" skips it |
+| `var(A) \| var(A, w) \| var(A, w, dim) \| var(..., "omit")` | variance; w = 0 divides by N-1 (the default; [] also means it), w = 1 by N. Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `std(A) \| std(A, w) \| std(A, w, dim) \| std(..., "omit")` | standard deviation (the square root of var, same w and same forms). Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `median(A) \| median(A, dim) \| median(..., "omit")` | median of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `quantile(x, p) \| quantile(x, p, "omit")` | quantile(s) of the data at probability p (scalar or vector); linear interpolation; nan propagates, "omit" skips it |
-| `mean(A) \| mean(A, dim)` | mean of all elements, or along dim |
-| `min(A) \| min(a, b) \| min(A, [], dim) \| min(A, "omit")` | smallest element; elementwise min; or min along dim. nan is missing data and propagates; "omit" skips it |
-| `max(A) \| max(a, b) \| max(A, [], dim) \| max(A, "omit")` | largest element; elementwise max; or max along dim. nan is missing data and propagates; "omit" skips it |
+| `mean(A) \| mean(A, dim) \| mean(..., "omit")` | mean of all elements, or along a dimension: mean(A, 1) is the row of column means, mean(A, 2) the column of row means. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `sumsq(A) \| sumsq(A, dim) \| sumsq(..., "omit")` | sum of squares, sum(A .^ 2) said once: u'u as a scalar, a residual sum of squares. Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. A complex entry counts \|z\|^2. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `demean(v) \| demean(A, dim) \| demean(..., "omit")` | the data minus its mean. A vector needs nothing more; a matrix must say which means: demean(A, 1) takes each column's mean off that column, demean(A, 2) each row's. With "omit" the means skip nan, which stays nan in the result |
+| `min(A) \| min(a, b) \| min(A, [], dim) \| min(..., "omit")` | smallest element; elementwise min of two; or along a dimension (the [] holds the place of b): dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `max(A) \| max(a, b) \| max(A, [], dim) \| max(..., "omit")` | largest element; elementwise max of two; or along a dimension (the [] holds the place of b): dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `any(mask) \| any(mask, dim)` | true if any element is nonzero/true (overall or along dim) |
 | `all(mask) \| all(mask, dim)` | true if every element is nonzero/true (overall or along dim) |
 
