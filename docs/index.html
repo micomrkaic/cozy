@@ -255,7 +255,7 @@
 
 /* the bundle the worker loads, with its content hash: a cached older engine
    can never meet this page. Stamped by tools/gen_dsge_page.py; make test checks it. */
-var COZY_BUNDLE = "cozy.js?v=dff3069bc873";
+var COZY_BUNDLE = "cozy.js?v=5ad1a23855f4";
 
 var $ = function (id) { return document.getElementById(id); };
 var HISTKEY = 'cozy_history_v2', EDKEY = 'cozy_editor_v1';
@@ -351,7 +351,7 @@ var WORKER = function () {
 var term = new Terminal({
   convertEol: true, cursorBlink: true, scrollback: 10000, allowProposedApi: false,
   fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace',
-  fontSize: window.innerWidth < 600 ? 12 : 14, lineHeight: 1.15,
+  fontSize: window.innerWidth < 600 ? 12 : 14, lineHeight: 1.0,   /* 1.0: the banner's half-block logo needs touching rows */
   theme: { background: '#0b0e14', foreground: '#c9d4e3', cursor: '#00c2d6', cursorAccent: '#0b0e14',
            selectionBackground: '#2b3550' }
 });

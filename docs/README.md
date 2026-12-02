@@ -45,6 +45,8 @@ This folder is served by GitHub Pages at
   phones. The SVG favicon and the header mark are inlined in each page, so
   the standalone pages keep them. Sources and the full logo kit:
   [`brand/`](../brand/).
+- `brand/cozy-logo.png` — a copy of the lockup, so the image the manual
+  and the book open with resolves in the docs pane.
 - `.nojekyll` — tells Pages to serve the files as-is (skip Jekyll).
 
 ## Enabling Pages (one time)
