@@ -192,7 +192,7 @@ test-asan: vmtest-asan
 # super/subscripts, a few math signs); without it they print as blanks.
 PDF_GLYPHS = -H doc/pdf_glyphs.tex
 
-# The manual and the book open with a title page carrying the logo
+# The three books open with a title page carrying the logo
 # (doc/titlepage_*.tex, version filled in from version.h); the filter drops
 # the inline logo their Markdown opens with, so it is not printed twice.
 COZY_VERSION_STR := $(shell sed -n 's/^\#define COZY_VERSION *"\(.*\)"/\1/p' version.h)
@@ -212,11 +212,12 @@ manual: build/titlepage_manual.tex
 # All three books. The verdict is the exit code: never pipe these through
 # a filter or silence them — 0.0.18 shipped four releases of stale PDFs
 # behind a > /dev/null (LESSONS: the pandoc that failed in silence).
-pdfs: manual build/titlepage_book.tex
+pdfs: manual build/titlepage_book.tex build/titlepage_packages.tex
 	pandoc BOOK.md -o BOOK.pdf --pdf-engine=xelatex --resource-path=.:docs \
 	  $(PDF_TITLE) --include-before-body=build/titlepage_book.tex \
 	  --toc --toc-depth=1 $(PDF_GLYPHS) -V geometry:margin=2.4cm -V fontsize=10pt -V colorlinks=true
 	pandoc PACKAGES.md -o PACKAGES.pdf --pdf-engine=xelatex --toc --toc-depth=1 $(PDF_GLYPHS) \
+	  $(PDF_TITLE) --include-before-body=build/titlepage_packages.tex \
 	  -V geometry:margin=2.4cm -V fontsize=10pt -V colorlinks=true
 
 run:    $(BIN); ./$(BIN)

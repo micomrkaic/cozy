@@ -37,9 +37,9 @@ standalone pages stay one file.
   alone). `tools/gen_banner_mark.py` draws it; its output is
   `BANNER_MARK` in `repl.c`. The browser terminal runs at line height 1.0 so
   the half-blocks touch.
-- **The manual and the book**: their Markdown opens with the lockup, and
+- **The three books** (manual, book, packages): their Markdown opens with the lockup, and
   their PDFs open with a title page carrying it
-  (`doc/titlepage_manual.tex`, `doc/titlepage_book.tex`; `make pdfs`).
+  (`doc/titlepage_*.tex`; `make pdfs`).
   `doc/pdf_titlepage.lua` drops the inline copy from the PDFs so it is not
   printed twice.
 
