@@ -6579,7 +6579,7 @@ static Value bi_ksmooth(Interp *I, Value *args, uint32_t nargs)
     if (ks_smooth(&M, &res) != 0) ks_raise(I, &bag, "%s", res.msg);
     ksbag_free(&bag);
 
-    static char lagkey[KS_MAXLAG][8];                  /* "P1" .. "P<KS_MAXLAG>", static like literals */
+    static char lagkey[KS_MAXLAG][16];                 /* "P1" .. "P<KS_MAXLAG>", static like literals; 16 holds "P" + any int, so no compiler has to prove k is small */
     if (!lagkey[0][0])
         for (int k = 0; k < KS_MAXLAG; k++) snprintf(lagkey[k], sizeof lagkey[k], "P%d", k + 1);
     uint32_t nf = (M.want_cov ? 7 + res.b : 4) + (M.want_stats ? 1 : 0) + (M.want_fit ? (M.want_cov ? 2 : 1) : 0);
