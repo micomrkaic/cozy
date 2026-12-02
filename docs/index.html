@@ -243,6 +243,7 @@
 <div id="toast"></div>
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
+<script src="vendor/xterm/addon-image.js"></script>
 <script>
 "use strict";
 /* The playground's terminal is the native REPL — repl.c, the isocline
@@ -255,7 +256,7 @@
 
 /* the bundle the worker loads, with its content hash: a cached older engine
    can never meet this page. Stamped by tools/gen_dsge_page.py; make test checks it. */
-var COZY_BUNDLE = "cozy.js?v=a3b28b418d6f";
+var COZY_BUNDLE = "cozy.js?v=90bc0b05928b";
 
 var $ = function (id) { return document.getElementById(id); };
 var HISTKEY = 'cozy_history_v2', EDKEY = 'cozy_editor_v1';
@@ -351,7 +352,7 @@ var WORKER = function () {
 var term = new Terminal({
   convertEol: true, cursorBlink: true, scrollback: 10000, allowProposedApi: false,
   fontFamily: '"SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace',
-  fontSize: window.innerWidth < 600 ? 12 : 14, lineHeight: 1.0,   /* 1.0: the banner's half-block logo needs touching rows */
+  fontSize: window.innerWidth < 600 ? 12 : 14, lineHeight: 1.15,
   theme: { background: '#0b0e14', foreground: '#c9d4e3', cursor: '#00c2d6', cursorAccent: '#0b0e14',
            selectionBackground: '#2b3550' }
 });
@@ -393,6 +394,7 @@ function addPlot(svg) {
 function opened() {
   $('booting').remove();
   term.open($('term'));
+  term.loadAddon(new ImageAddon.ImageAddon());   /* the banner's logo is an inline image (iTerm2 protocol) */
   fit.fit();
 }
 

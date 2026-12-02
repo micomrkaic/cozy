@@ -31,12 +31,15 @@ standalone pages stay one file.
 
 ## Where else the logo appears
 
-- **The REPL's start-up banner**: the mark in half-block pixels and 24-bit
-  colour, beside the ASCII wordmark, when the terminal is colour and at
-  least 72 columns wide (narrower, or `NO_COLOR`, keeps the wordmark
-  alone). `tools/gen_banner_mark.py` draws it; its output is
-  `BANNER_MARK` in `repl.c`. The browser terminal runs at line height 1.0 so
-  the half-blocks touch.
+- **The REPL's start-up banner**: the mark beside the ASCII wordmark, when
+  the terminal is colour and at least 72 columns wide (narrower, or
+  `NO_COLOR`, keeps the wordmark alone). Where the terminal draws inline
+  images it is the real PNG: the browser playground and the workbench
+  (xterm.js with its image addon), iTerm2 and WezTerm (iTerm2 protocol),
+  kitty and Ghostty (kitty protocol). Everywhere else, and inside tmux or
+  screen, it is drawn in half-block pixels. `COZY_BANNER_IMAGE=iterm`,
+  `kitty` or `none` overrides the choice. `tools/gen_banner_mark.py` makes
+  both forms into `banner_mark.inc`.
 - **The three books** (manual, book, packages): their Markdown opens with the lockup, and
   their PDFs open with a title page carrying it
   (`doc/titlepage_*.tex`; `make pdfs`).
