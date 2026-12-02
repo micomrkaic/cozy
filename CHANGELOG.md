@@ -1,5 +1,34 @@
 # Cozy changelog
 
+## 0.1.66 — the pit from above: a new mark
+
+### Changed
+- **The logo mark is redrawn** (owner's idea): three nested squircles
+  around the ember, the conversation pit seen from above, open on one side
+  where you walk in. The opening also makes it a C. The palette, the
+  wordmark and the tagline are unchanged.
+  - The old mark, three nested arcs under the ember, read as a Wi-Fi
+    symbol upside down, left half its tile empty and blurred at 16 px.
+- **Everywhere the mark appears is regenerated**: the kit in `brand/`; the
+  README lockups; the web pages' header mark, favicons and social-preview
+  card; the REPL's start-up banner (inline image and half-block forms); the
+  title pages of the three PDFs.
+  - In the banner the mark is now 16 columns wide (it was 25), so the
+    wordmark sits 9 columns further left. It still appears from 72 columns.
+- **`tools/gen_logo.py` now refreshes every copy under `docs/`** when run
+  with no argument: the three PNG copies, the social-preview card (it had
+  no generator), and the favicon and header mark inlined in `index.html`,
+  `nowcast.html` and `dsge.html`. One command updates the mark everywhere
+  but the banner and the PDFs, which keep their own generators.
+- `BANNER_MARK_COLS` is generated into `banner_mark.inc` with the mark,
+  instead of being restated in `repl.c`.
+
+### Fixed
+- **The pages' inline SVG favicon never loaded.** Its `data:` URI held raw
+  double quotes inside a double-quoted `href`, which ends the attribute at
+  the first one, so browsers fell back to `favicon-32.png`. The generator
+  now writes the URI with single quotes and `%23` for `#`.
+
 ## 0.1.65 — the explicit crossings: `scalar` and `tile`
 
 ### Added
