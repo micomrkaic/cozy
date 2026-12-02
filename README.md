@@ -149,6 +149,21 @@ gamma(2 + 3i)
 => !expected a real number      # => !substr asserts a raised error
 ```
 
+## Releasing
+
+The repository is the source of truth: work arrives on main as merged pull
+requests, and CI runs the suite on Linux, macOS and WebAssembly for each.
+A release is the commit that bumps `version.h`, tagged:
+
+```sh
+git pull --ff-only
+./deploy.sh      # build with this machine's best backends, suite + sanitizers, tag vX.Y.Z
+```
+
+`deploy.sh` changes nothing in the tree. It refuses unless the checkout is
+on main, clean, level with the remote, and the version has a CHANGELOG
+entry and no tag yet.
+
 ## Run
 
 ```

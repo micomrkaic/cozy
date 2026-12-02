@@ -1,57 +1,82 @@
 #!/usr/bin/env bash
-# Note on tag listing: versions past 1.9 sort wrongly as strings (v1.10 before
-# v1.9). One-time fix in this clone:  git config tag.sort version:refname
+# deploy.sh — verify this checkout and tag it as a release.
+#   usage: ./deploy.sh [--no-test]
+#
+# The repository is the source of truth. Work reaches main as commits (pull
+# requests, merged); the commit that carries a version bump is the release.
+# This script proves that commit on this machine and names it:
+#   1. guards  on main, clean tree, CHANGELOG's top entry is version.h's
+#              version, nothing on origin/main that this checkout lacks, and
+#              the tag vX.Y.Z (X.Y.Z from version.h) is free;
+#   2. build   from clean, with the best backends this machine has;
+#   3. test    the full suite on that configuration, then the sanitizers;
+#   4. tag     push main if it is ahead (fast-forward only), tag, push the tag.
+# It never rewrites the tree, never commits, never merges. If the remote has
+# moved it stops and says so: pull, rerun.
+#
+# Superseded at 0.1.63: until then this script took a tarball
+# (./deploy.sh cozy-vX.Y.Z.tar.gz), made the tree EXACTLY that snapshot with
+# rsync --delete, committed it, and on a rejected push merged with -s ours.
+# That was right while the tarball was the complete intended state. Once
+# development moved into the repository, the same two commands would have
+# replaced main with whatever old snapshot was handed in. See LESSONS, "The
+# snapshot that outlived its law".
+#
+# Tag listing: versions past 1.9 sort wrongly as strings (v1.10 before v1.9).
+# One-time fix in a clone:  git config tag.sort version:refname
 # (and 'sort -V' for shell work on release files).
-# deploy.sh — release a Cozy tarball to GitHub, tagged with its version.
-#   usage: ./deploy.sh ~/Downloads/cozy-vX.Y.Z.tar.gz [--no-test]
-# Steps: extract the tarball's version, untar over this repo, build and run
-# the full test suite, commit, push, and tag vX.Y.Z (same as version.h).
 set -euo pipefail
 
-# Self-update safety: this script untars a new tree OVER the repo — including
-# over deploy.sh itself. Re-exec from a temp copy so the running script can
-# never be the one being replaced (the v0.1.1 deploy ran v0.1.0's build steps
-# for exactly this reason: the improved script landed on disk mid-run, unread).
-if [ -z "${COZY_DEPLOY_RELOCATED:-}" ]; then
-    tmp="$(mktemp /tmp/cozy-deploy.XXXXXX.sh)"
-    cp "$0" "$tmp"
-    COZY_DEPLOY_RELOCATED=1 exec bash "$tmp" "$@"
-fi
+die() { echo "deploy: $*" >&2; exit 1; }
 
-TARBALL="${1:?usage: ./deploy.sh path/to/cozy-vX.Y.Z.tar.gz [--no-test]}"
 RUN_TESTS=1
-[[ "${2:-}" == "--no-test" ]] && RUN_TESTS=0
+for arg; do
+    case "$arg" in
+        --no-test) RUN_TESTS=0 ;;
+        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *.tar.gz|*.tgz)
+            die "tarballs are no longer deployed (since 0.1.63) — the repository is the source of truth.
+        Merge the work to main, pull, and run ./deploy.sh with no file." ;;
+        *) die "unknown argument: $arg   (usage: ./deploy.sh [--no-test])" ;;
+    esac
+done
 
-[[ -f "$TARBALL" ]] || { echo "deploy: no such file: $TARBALL" >&2; exit 1; }
-[[ -d .git ]] || { echo "deploy: run from the repo root (no .git here)" >&2; exit 1; }
+# 1. Guards — all of them before the build, so a refusal costs seconds.
+[[ -e .git && -f version.h ]] || die "run from the repo root (no .git or no version.h here)"
 
-# 0. Read the version out of the tarball BEFORE touching the tree.
-VERSION=$(tar xzf "$TARBALL" -O cozy/version.h | sed -n 's/.*COZY_VERSION "\([0-9.]*\)".*/\1/p')
-[[ -n "$VERSION" ]] || { echo "deploy: could not read COZY_VERSION from the tarball" >&2; exit 1; }
+VERSION=$(sed -n 's/.*COZY_VERSION "\([0-9.]*\)".*/\1/p' version.h)
+[[ -n "$VERSION" ]] || die "could not read COZY_VERSION from version.h"
 TAG="v$VERSION"
-echo "deploy: releasing $TAG"
 
-if git rev-parse "$TAG" >/dev/null 2>&1; then
-    echo "deploy: tag $TAG already exists — bump the version in the tarball first" >&2
-    exit 1
+BRANCH=$(git symbolic-ref --short -q HEAD || true)
+[[ "$BRANCH" == "main" ]] || die "releases are tagged from main; this checkout is on '${BRANCH:-a detached HEAD}'"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+    git status --short >&2
+    die "the working tree has uncommitted or untracked files — a release is a commit, not a directory.
+        Commit them (or remove them) and rerun."
 fi
 
-# 1. Make the working tree EXACTLY the snapshot. The tarball is the complete
-# intended state (PLAYBOOK law), so files present here but absent from it are
-# deleted — a plain overlay never deletes, which left .nu ghosts beside their
-# renamed .cz files at v0.0.10 and failed the suite (LESSONS: the overlay
-# that could not delete). .git is preserved.
-TMPD=$(mktemp -d)
-tar xzf "$TARBALL" --strip-components=1 -C "$TMPD"
-rsync -a --delete --exclude='.git' "$TMPD"/ .
-rm -rf "$TMPD"
-echo "deploy: tree synced to snapshot in $(pwd)"
+TOP=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1)
+[[ "$TOP" == "$VERSION" ]] || die "version.h says $VERSION but CHANGELOG.md's top entry is ${TOP:-missing} — write the entry first"
+
+git fetch -q --tags origin main || die "cannot reach origin — a release needs the remote"
+if ! git merge-base --is-ancestor origin/main HEAD; then
+    git log --oneline HEAD..origin/main | sed 's/^/deploy:   missing here: /' >&2
+    die "origin/main has commits this checkout lacks.  git pull --ff-only, then rerun."
+fi
+
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    die "tag $TAG already exists ($(git rev-parse --short "$TAG^{commit}")) — this version is released; bump version.h for new work"
+fi
+
+echo "deploy: releasing $TAG at $(git rev-parse --short HEAD)"
 
 # 2. Build and verify before anything touches the remote.
 if [[ $RUN_TESTS == 1 ]]; then
-    # ---- best-available native build (owner's ruling, 0.1.1): deploy
-    # detects backends and assembles the fastest configuration this
-    # machine supports, flagging every fallback with its remedy. -------
+    # Darwin always has Accelerate. On Linux, link-test for OpenBLAS: present ->
+    # use it; absent -> fall back to tier0 and SAY SO (a deploy that silently
+    # builds the slow configuration is how v0.1.1 went out "all native").
     BACKEND=tier0
     if [ "$(uname -s)" = "Darwin" ]; then
         BACKEND=accelerate
@@ -74,41 +99,30 @@ if [[ $RUN_TESTS == 1 ]]; then
         echo "        For the professional backend: sudo apt install libnlopt-dev  (macOS: brew install nlopt)"
     fi
     echo "deploy: building BACKEND=$BACKEND OPTIM=$OPTIM"
-    make clean >/dev/null && make BACKEND="$BACKEND" OPTIM="$OPTIM" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)" >/dev/null
+    make clean >/dev/null
+    make BACKEND="$BACKEND" OPTIM="$OPTIM" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)" >/dev/null
     make BACKEND="$BACKEND" OPTIM="$OPTIM" test
     make test-asan
+    # What was tested must be what gets tagged: a suite that rewrites a tracked
+    # file, or leaves a new one behind, has tested a tree that is not HEAD.
+    if [[ -n "$(git status --porcelain)" ]]; then
+        git status --short >&2
+        die "the build or the suite changed the tree (above) — what passed is not the commit. Nothing was tagged."
+    fi
     echo "deploy: all tests green"
 else
     echo "deploy: tests SKIPPED (--no-test)"
 fi
 
-# 3. Commit, push, tag.
-# Build artifacts never enter the repo: clean the tree that gets
-# committed (the binaries were just tested; the SOURCES are the release),
-# and evict anything a pre-.gitignore deploy already committed — a
-# Mach-O arena.o from a Mac deploy once linked into a Linux clone.
-make clean >/dev/null
-git rm -r -q --cached build cozy vmtest vmtest-asan 2>/dev/null || true
-git add -A
-if git diff --cached --quiet; then
-    echo "deploy: nothing to commit (tree already at this state)"
-else
-    git commit -m "release $TAG"
-fi
-# Two-workstation safety: releases are full snapshots, so if the remote is
-# ahead (a deploy from another machine), the correct resolution is a merge
-# with strategy "ours" — record the remote history, keep this tree byte-
-# for-byte (its content supersedes all earlier snapshots). Any work unique
-# to another machine that never entered a tarball would be discarded by
-# this; keep unique work out of the release repo.
-if ! git push origin main 2>/dev/null; then
-  echo "deploy: remote is ahead (another machine deployed); merging with -s ours"
-  git fetch origin
-  git log --oneline HEAD..origin/main | sed 's/^/deploy:   superseding /'
-  git merge -s ours origin/main -m "merge remote history (superseded by $VERSION snapshot)"
-  git push origin main
+# 3. Publish: main first (only ever a fast-forward), then the tag.
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+    git push origin HEAD:main || die "the push of main was rejected — the remote moved while this ran.
+        Nothing was tagged.  git pull --ff-only, then rerun."
 fi
 git tag -a "$TAG" -m "Cozy $VERSION"
-git push origin "$TAG"
+if ! git push origin "$TAG"; then
+    git tag -d "$TAG" >/dev/null
+    die "the push of $TAG was rejected; the local tag was removed. Nothing was released."
+fi
 
-echo "deploy: done — $TAG is live (GitHub Pages redeploys docs/ automatically)"
+echo "deploy: done — $TAG is live at $(git rev-parse --short HEAD)"

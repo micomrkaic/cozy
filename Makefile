@@ -174,6 +174,7 @@ test: vmtest $(BIN)
 	@CC="$(CC)" STD=$(STD) BACKEND=$(BACKEND) OPTIM=$(OPTIM) EMBED_LIBS="$(LINALG_LIBS) $(OPTIM_LIBS)" bash tests/run_embed.sh
 	@python3 tests/run_doclint.py
 	@python3 tools/check_release.py
+	@bash tests/run_deploy.sh
 	@python3 tools/gen_pkg_hints.py --check
 	@python3 tools/gen_demo.py --check
 	@python3 tools/gen_doc_table.py --check
