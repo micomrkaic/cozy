@@ -1204,3 +1204,50 @@ given a vector lying the wrong way says its transpose fits.
 TRIGGER for the parked broadcasting rule: a transcript in which tile's
 ceremony is itself the friction.
 
+## 36. Files echo; run and load; the reductions' last two arguments; lookfor — SHIPPED 0.1.67
+(owner's rulings, from his own session with an outside translator's script:
+five frictions noticed in one afternoon of running someone else's file by
+hand.)
+ECHO. The same file printed 24 lines from the shell (cozy file.cz) and one
+from the prompt (load("file.cz")). CONSIDERED: (a) files never echo, print
+is how a script speaks, --echo for the old behaviour; (b) files echo
+everywhere. RULED (b): "files echo by default in both REPL and bash and be
+quiet on demand; the proper way to suppress output is with a semicolon." A
+script is a saved session and behaves like one.
+RUN AND LOAD. The ruling needs a second verb, because load cannot start
+echoing: a package is a hundred definitions without semicolons. DECIDED:
+run("file.cz") is the script verb — the path as written, echo on, its names
+plain workspace names — and load stays the package and library verb —
+searched for, quiet, its names grouped in who. load on a script is not
+forbidden (it is "run it quietly", and existing use). Quiet on demand:
+run(f, "quiet") and cozy --quiet / -q. Quiet is inherited downward (a
+script run from inside a load, a quiet run or --quiet is quiet); echo is
+never forced upward. run("optim") says that is a package and how to load it.
+DEMEAN AND SUMSQ. Builtins, dimension second, as mean and sum have it.
+demean(X) on a matrix with no dimension is REFUSED: following mean it would
+subtract the grand mean, which is almost never meant, and guessing columns
+would break the family's rule that no dimension means all elements. The
+error says both spellings. (Owner did not rule; recorded as the operator's
+choice, to be overturned if it grates.) sumsq is sum of the squares and
+takes everything sum takes; complex entries count |z|^2.
+"OMIT" WITH A DIMENSION. Found while improving help(mean): mean, sum and
+std took "omit" but did not say so, var did not take it, and nothing took
+it together with a dimension (mean(X, 1, "omit") was an arity error).
+DECIDED: "omit" is always the last argument, for sum, mean, var, std,
+median, min, max, sumsq, demean, with or without a dimension. Along a
+dimension each strip is reduced by the function's own all-elements form,
+so the two cannot disagree. A strip with nothing left is nan (its sum is
+0). Left alone: the all-elements form on all-missing data still raises
+("mean: empty array"), as it did.
+LOOKFOR. lookfor("words"), and lookfor words at the prompt: the names and
+descriptions of the builtins (the doc table), of every documented package
+function loaded or not (a generated index, compiled in), and the TEXT of
+the three books, section by section, read where the binary finds them.
+Headings alone were tried first and rejected on the first query: the
+manual says "regression" once, in a body. All words must appear; matching
+is by substring and ignores case; each group is capped at 25. help's
+"no such name" now points to it.
+NOTED, not done: the books barely say "regression" or "standard error" —
+lookfor made that visible. A worked OLS problem (classical and robust
+standard errors) belongs in the book.
+

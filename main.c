@@ -75,6 +75,7 @@ int main(int argc, char **argv)
     enum { M_EVAL, M_AST, M_TOKENS, M_DIS } mode = M_EVAL;
     const char *path = nullptr;
     bool want_sample = false;
+    bool quiet = false;
     for (int i = 1; i < argc; i++) {
         if      (strcmp(argv[i], "--workbench") == 0) {
             extern int cozy_workbench(int port);
@@ -84,7 +85,9 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("usage: cozy [options] [file.cz ...]\n"
                    "  (no arguments)      interactive REPL\n"
-                   "  file.cz             run a script (several run in order)\n"
+                   "  file.cz             run a script (several run in order); a line echoes its\n"
+                   "                      value unless it ends in ';'\n"
+                   "  -q, --quiet         run the script without echo: only print() speaks\n"
                    "  --workbench [port]  the REPL in your browser, natively (default 8765)\n"
                    "  --version           print version and build info\n"
                    "  --tokens | --ast | --dis   compiler introspection on stdin\n"
@@ -100,6 +103,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--ast")    == 0) mode = M_AST;
         else if (strcmp(argv[i], "--dis")    == 0) mode = M_DIS;
         else if (strcmp(argv[i], "--sample") == 0) want_sample = true;
+        else if (strcmp(argv[i], "--quiet") == 0 || strcmp(argv[i], "-q") == 0) quiet = true;
         else path = argv[i];
     }
 
@@ -155,7 +159,8 @@ int main(int argc, char **argv)
         Interp I;
         interp_init(&I);
         EnvObj *globals = globals_new();
-        Value result = vm_eval_program(&I, prog, globals, /*echo=*/true);
+        cozy_set_quiet(quiet);
+        Value result = vm_eval_program(&I, prog, globals, /*echo=*/!quiet);
         if (I.had_error) {
             print_diagnostic(src, I.cur_line, I.cur_col, I.err);
             rc = 1;
