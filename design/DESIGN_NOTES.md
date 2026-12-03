@@ -406,6 +406,8 @@ per multiply): gemm_d/gemm_z seam entries (row-major via the
 C^T = B^T A^T transpose identity, zero copies); typed fallback loops so
 even tier0 gains 8x (12.1s -> 1.49s); int matmul stays exact int64 with
 documented wrap; dual/hyper-dual keep the boxed loop for chain rules.
+(SUPERSEDED 0.1.69, entry 37: dual and hyper-dual products are real
+products of their planes; the boxed loop remains the fallback.)
 OpenBLAS measured: A*A(1000) 12.1s -> 0.045s, 267x. One golden repaired
 on principle: dgemm leaves -1e-17 where the boxed sum left +0, so the
 rounding family now canonicalizes its zero (round(-eps) must not print
@@ -1251,3 +1253,60 @@ NOTED, not done: the books barely say "regression" or "standard error" —
 lookfor made that visible. A worked OLS problem (classical and robust
 standard errors) belongs in the book.
 
+## 37. Arrays of duals without the boxes — SHIPPED 0.1.69; the tape PARKED
+(owner's question: "is our dual numbers implementation efficient or do we
+need a tape?", then his ruling on the answer: "fast paths for dual arrays".)
+MEASURED first, on a Poisson likelihood (OpenBLAS): the answers were exact
+(1e-12 against the analytic gradient) and slow in two separate ways.
+(1) Each operation on a dual array cost 8 to 30 times the Float one: the
+typed loops of entries 10 and 25 stopped at Float, and a dual array went
+through one boxed scalar_arith per element. (2) Forward mode makes one pass
+per parameter, so a gradient costs k passes whatever a pass costs.
+Together: N = 20000, k = 100 took 11 s against 0.03 s for the formula.
+DECIDED: fix (1) now, because it is pure waste and changes no law; put (2)
+to the owner as a separate decision, because a tape is a new mechanism.
+THE LAW the loops keep: the same numbers. The dual algebra is stated once
+(d_mul, d_div, d_pow, hd_mul, hd_inv, hd_pow, hd_chain) and both the scalar
+code and the array loops call it, on operands lifted the same way (a real
+is a dual with zero derivative parts, and its zeros are multiplied, not
+skipped, so inf * 0 is nan in both). Elementwise operators, the functions
+of one variable and the whole-array sums are therefore identical to the
+bit, and the goldens ask for equality. What a loop does not take it hands
+back by returning false, and the general path answers or raises as before:
+no error message is produced in two places.
+THE EXCEPTION, stated: the matrix product. (Av + eps Ae)(Bv + eps Be) =
+Av Bv + eps (Av Be + Ae Bv) is real products for gemm (hyper-duals: plane
+i times plane j lands in plane i|j, and vanishes when i & j != 0). That
+changes the order of summation and skips the zero planes of a real
+operand, so it agrees to rounding, not to the bit — the same standing the
+Float product has had since entry 10 phase 3. Where skipping a zero could
+change the answer (an infinity or a nan in the data) the answer is not
+finite; a non-finite answer is discarded and computed by the general path.
+CONSIDERED and not taken: specialising dual-with-real operations to skip
+the zero parts elementwise as well (about 1.5x on those loops; it would
+break bit-equality at inf and nan, and the gain is small beside the 15x
+already had).
+RESULT: a dual pass costs about twice a Float pass (it moves twice the
+memory), a hyper-dual pass four to eight times. grad went from about 10
+evaluations of f per parameter to about 2: k = 100 from 11.1 s to 0.52 s.
+A side effect: the Float product stopped copying its operands (2.6 ms to
+0.9 ms for 20000x50 times a vector), and Bool times Float, which had read
+the Bool's bytes as a double since 0.0.47, is right.
+A GUARD THAT IS A TIMING, knowingly: tests/100 ends with three cases that
+compare a dual operation's time with the Float one (best of five, limits
+several times the measured ratio). Nothing else can tell "the loop is
+taken" from "the general path gave the same numbers", which it does by
+construction. If it ever flakes on a loaded runner, raise the limits
+before removing it.
+PARKED, for the owner: reverse mode. A tape records the operations of one
+evaluation of f and plays them backwards, giving the whole gradient for 3
+to 5 evaluations of f whatever k is; the Hessian is then k dual passes
+over the taped gradient instead of k(k+1)/2 hyper-dual passes. It is a new
+value kind, a recording VM mode or operator overloading on a taped array
+type, and memory proportional to the work of f. TRIGGER: an estimation
+whose time is the gradient's and whose k is in the hundreds (0.52 s per
+gradient at k = 100 is 50 s for a hundred iterations), or the first model
+with thousands of parameters.
+NOT DONE, small: sum(A, dim), cumsum, comparisons, indexing and transpose
+of dual arrays still go element by element (no arithmetic to speak of,
+but the boxing remains). TRIGGER: a profile that shows them.

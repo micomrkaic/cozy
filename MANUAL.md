@@ -907,6 +907,14 @@ The dense linear-algebra kernels (`eig`, `svd`, `\`, `det`, `norm`)
 gate on dual matrices; autodiff flows through elementwise ops, `*`,
 and reductions, which is what objective functions are made of.
 
+What it costs: an operation on an array of duals takes about twice the
+time of the same operation on plain numbers, and gives the numbers the
+scalar rules give, to the bit. A derivative in one direction is therefore
+about two evaluations of the function. A gradient is one direction per
+parameter, so `grad(f)` on k parameters costs about 2k evaluations of
+`f`: exact, and fine for tens of parameters. With hundreds, a gradient
+written by hand is much cheaper where one is known.
+
 ```
 cozy> dual(3, 1) * dual(3, 1)
 9+6eps

@@ -84,6 +84,14 @@ compiled.
   precision weights `wy`, `wx` are the time-varying part), and the kernel is
   real-valued, so dual numbers do not flow through it (design entry 31).
 
+- **A gradient by dual numbers costs one pass per parameter.** `grad(f)` is
+  exact, and each pass costs about two evaluations of `f` (0.1.69), but k
+  parameters are k passes: about 0.5 s for a Poisson likelihood with
+  N = 20000 and k = 100, where the gradient written by hand takes 0.03 s.
+  `hess` makes k(k+1)/2 hyper-dual passes. Reverse mode (a tape), which
+  gives a gradient for a few evaluations whatever k is, is not built
+  (design entry 37).
+
 ## The browser REPL
 
 - **Ctrl-C reaches loops and calls, not one long builtin.** The browser has

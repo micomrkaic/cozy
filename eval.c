@@ -126,6 +126,40 @@ static HDual  hd_chain(HDual x, double f, double d1, double d2)
 {
     return (HDual){ f, d1 * x.e1, d1 * x.e2, d1 * x.e12 + d2 * x.e1 * x.e2 };
 }
+/* the dual algebra: eps^2 = 0 exactly. Stated once, here: the scalar path and
+ * the array loops (0.1.69) both call these, so they cannot drift apart. */
+static inline Dual d_mul(Dual x, Dual y) { return (Dual){ x.v * y.v, x.v * y.e + x.e * y.v }; }
+static inline Dual d_div(Dual x, Dual y) { return (Dual){ x.v / y.v, (x.e * y.v - x.v * y.e) / (y.v * y.v) }; }
+/* x^y. An integer exponent carrying no eps takes the exact power rule, for a
+ * base of any sign; otherwise a^b = exp(b log a) needs a > 0. False: the
+ * result would be complex (the caller raises). */
+static inline bool d_pow(Dual x, Dual y, Dual *r)
+{
+    if (y.e == 0.0 && y.v == floor(y.v)) {
+        double n2 = y.v;
+        *r = (Dual){ pow(x.v, n2), n2 * pow(x.v, n2 - 1.0) * x.e };
+        return true;
+    }
+    if (x.v <= 0.0) return false;
+    double pv = pow(x.v, y.v);
+    *r = (Dual){ pv, pv * (y.e * log(x.v) + y.v * x.e / x.v) };
+    return true;
+}
+static inline bool hd_pow(HDual x, HDual y, HDual *r)
+{
+    if (y.e1 == 0.0 && y.e2 == 0.0 && y.e12 == 0.0 && y.v == floor(y.v)) {
+        double n2 = y.v, f = pow(x.v, n2);
+        double d1 = n2 * pow(x.v, n2 - 1.0);
+        double d2 = n2 * (n2 - 1.0) * pow(x.v, n2 - 2.0);
+        *r = hd_chain(x, f, d1, d2);
+        return true;
+    }
+    if (x.v <= 0.0) return false;
+    HDual la = hd_chain(x, log(x.v), 1.0 / x.v, -1.0 / (x.v * x.v));
+    HDual e = hd_mul(y, la);
+    *r = hd_chain(e, exp(e.v), exp(e.v), exp(e.v));
+    return true;
+}
 static Cplx   as_cplx(Value v)  { return v.kind == VAL_COMPLEX ? v.as.z
                                        : v.kind == VAL_FLOAT   ? (Cplx){ v.as.f, 0.0 }
                                                                : (Cplx){ (double)v.as.i, 0.0 }; }
@@ -363,20 +397,14 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
         switch (kind) {
         case AR_ADD: return val_dual(x.v + y.v, x.e + y.e);
         case AR_SUB: return val_dual(x.v - y.v, x.e - y.e);
-        case AR_MUL: return val_dual(x.v * y.v, x.v * y.e + x.e * y.v);
-        case AR_DIV: return val_dual(x.v / y.v, (x.e * y.v - x.v * y.e) / (y.v * y.v));
+        case AR_MUL: { Dual r = d_mul(x, y); return val_dual(r.v, r.e); }
+        case AR_DIV: { Dual r = d_div(x, y); return val_dual(r.v, r.e); }
         case AR_POW: {
-            /* integer exponent carrying no eps: the exact power rule works
-             * for any base sign; otherwise a^b = exp(b log a) needs a.v > 0. */
-            if (y.e == 0.0 && y.v == floor(y.v)) {
-                double n2 = y.v;
-                return val_dual(pow(x.v, n2), n2 * pow(x.v, n2 - 1.0) * x.e);
-            }
-            if (x.v <= 0.0)
+            Dual r;
+            if (!d_pow(x, y, &r))
                 runtime_error(I, "dual power: base must be positive for a non-integer "
                                  "or dual exponent (the result would be complex)");
-            double pv = pow(x.v, y.v);
-            return val_dual(pv, pv * (y.e * log(x.v) + y.v * x.e / x.v));
+            return val_dual(r.v, r.e);
         }
         default:     break;
         }
@@ -390,19 +418,10 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
         case AR_MUL: { HDual r = hd_mul(x, y); return val_hdual(r.v, r.e1, r.e2, r.e12); }
         case AR_DIV: { HDual r = hd_mul(x, hd_inv(y)); return val_hdual(r.v, r.e1, r.e2, r.e12); }
         case AR_POW: {
-            if (y.e1 == 0.0 && y.e2 == 0.0 && y.e12 == 0.0 && y.v == floor(y.v)) {
-                double n2 = y.v, f = pow(x.v, n2);
-                double d1 = n2 * pow(x.v, n2 - 1.0);
-                double d2 = n2 * (n2 - 1.0) * pow(x.v, n2 - 2.0);
-                HDual r = hd_chain(x, f, d1, d2);
-                return val_hdual(r.v, r.e1, r.e2, r.e12);
-            }
-            if (x.v <= 0.0)
+            HDual r;
+            if (!hd_pow(x, y, &r))
                 runtime_error(I, "hyper-dual power: base must be positive for a non-integer "
                                  "or seeded exponent (the result would be complex)");
-            HDual la = hd_chain(x, log(x.v), 1.0 / x.v, -1.0 / (x.v * x.v));
-            HDual e = hd_mul(y, la);
-            HDual r = hd_chain(e, exp(e.v), exp(e.v), exp(e.v));
             return val_hdual(r.v, r.e1, r.e2, r.e12);
         }
         default:     break;
@@ -677,6 +696,158 @@ FAST_PATH logical_fast(enum TokenKind op, Value a, Value b, uint32_t rows, uint3
     return true;
 }
 
+/* ---- arrays of duals: the same arithmetic without the boxes (0.1.69) -------
+ * Until here an operation on an array of duals took the general path: every
+ * element boxed into a Value, sent through scalar_arith_k, and the results
+ * packed back into an array. That costs about thirty times what the Float
+ * loops cost, and a gradient by duals is one whole pass per parameter. The
+ * loops below read and write the Dual and HDual cells in place.
+ *
+ * The law they keep: THE SAME NUMBERS. Each loop calls the same d_mul, d_div,
+ * d_pow, hd_mul, hd_inv, hd_pow and hd_chain that the scalar path calls, on
+ * operands lifted the same way (a real is a dual with zero derivative parts),
+ * so the result is the general path's bit for bit — including what a NaN or
+ * an infinity does. Whatever a loop does not take (a Bool or String across
+ * from a dual, dual with hyper-dual, a power that would be complex) it hands
+ * back by returning false, and the general path gives its answer or its error. */
+static_assert(sizeof(Dual) == 2 * sizeof(double) && sizeof(HDual) == 4 * sizeof(double),
+              "dual cells are plain runs of doubles");
+
+/* One operand seen as nc streams of doubles (value, then derivative parts):
+ * an array of duals steps through its cells; a real array steps through its
+ * values and stands on a zero for the rest; a scalar stands still. */
+typedef struct { const double *p[4]; size_t s[4]; double sc[4]; double *own; } DualArg;
+static const double DUAL_ZERO = 0.0;
+
+static bool dual_arg(Value v, int nc, size_t n, DualArg *r)
+{
+    r->own = nullptr;
+    for (int c = 0; c < 4; c++) { r->p[c] = &DUAL_ZERO; r->s[c] = 0; r->sc[c] = 0.0; }
+    if (v.kind == VAL_ARRAY) {
+        const ArrObj *a = as_arr(v);
+        if (a->elt == (nc == 2 ? ELT_DUAL : ELT_HDUAL)) {
+            for (int c = 0; c < nc; c++) { r->p[c] = (const double *)a->data + c; r->s[c] = (size_t)nc; }
+            return true;
+        }
+        if (a->elt == ELT_FLOAT) { r->p[0] = (const double *)a->data; r->s[0] = 1; return true; }
+        if (a->elt == ELT_INT) {
+            r->own = malloc(n * sizeof(double));
+            if (!r->own) return false;
+            for (size_t k = 0; k < n; k++) r->own[k] = (double)((const int64_t *)a->data)[k];
+            r->p[0] = r->own; r->s[0] = 1;
+            return true;
+        }
+        return false;
+    }
+    if (nc == 2 && v.kind == VAL_DUAL)  { r->sc[0] = v.as.d.v; r->sc[1] = v.as.d.e; }
+    else if (nc == 4 && v.kind == VAL_HDUAL) { r->sc[0] = v.as.h.v; r->sc[1] = v.as.h.e1; r->sc[2] = v.as.h.e2; r->sc[3] = v.as.h.e12; }
+    else if (v.kind == VAL_FLOAT) r->sc[0] = v.as.f;
+    else if (v.kind == VAL_INT)   r->sc[0] = (double)v.as.i;
+    else return false;
+    for (int c = 0; c < nc; c++) r->p[c] = &r->sc[c];
+    return true;
+}
+
+/* 2: a dual is in the operation; 4: a hyper-dual; 0: neither, or both (which is an error, raised by the general path) */
+static int dual_width(Value a, Value b)
+{
+    bool d = a.kind == VAL_DUAL  || b.kind == VAL_DUAL  || (is_array(a) && as_arr(a)->elt == ELT_DUAL)
+                                                         || (is_array(b) && as_arr(b)->elt == ELT_DUAL);
+    bool h = a.kind == VAL_HDUAL || b.kind == VAL_HDUAL || (is_array(a) && as_arr(a)->elt == ELT_HDUAL)
+                                                         || (is_array(b) && as_arr(b)->elt == ELT_HDUAL);
+    return d == h ? 0 : d ? 2 : 4;
+}
+
+#define DUAL_AT(A, k)  ((Dual){ (A).p[0][(k) * (A).s[0]], (A).p[1][(k) * (A).s[1]] })
+#define HDUAL_AT(A, k) ((HDual){ (A).p[0][(k) * (A).s[0]], (A).p[1][(k) * (A).s[1]], \
+                                 (A).p[2][(k) * (A).s[2]], (A).p[3][(k) * (A).s[3]] })
+
+/* a (op) b elementwise where a dual or a hyper-dual is in it and the rest is Int or Float */
+FAST_PATH dual_ew_fast(Arith kind, Value a, Value b, uint32_t rows, uint32_t cols, Value *out)
+{
+    size_t n = (size_t)rows * cols;
+    int nc = dual_width(a, b);
+    if (n == 0 || nc == 0) return false;
+    if (kind == AR_LDIV) { Value t = a; a = b; b = t; kind = AR_DIV; }        /* a \ b is b / a */
+    DualArg x, y;
+    if (!dual_arg(a, nc, n, &x)) return false;
+    if (!dual_arg(b, nc, n, &y)) { free(x.own); return false; }
+    Value r = val_array(nc == 2 ? ELT_DUAL : ELT_HDUAL, rows, cols);
+    bool ok = true;
+    if (nc == 2) {
+        Dual *o = (Dual *)as_arr(r)->data;
+        switch (kind) {
+        case AR_ADD: for (size_t k = 0; k < n; k++) { Dual u = DUAL_AT(x, k), v = DUAL_AT(y, k); o[k] = (Dual){ u.v + v.v, u.e + v.e }; } break;
+        case AR_SUB: for (size_t k = 0; k < n; k++) { Dual u = DUAL_AT(x, k), v = DUAL_AT(y, k); o[k] = (Dual){ u.v - v.v, u.e - v.e }; } break;
+        case AR_MUL: for (size_t k = 0; k < n; k++) o[k] = d_mul(DUAL_AT(x, k), DUAL_AT(y, k)); break;
+        case AR_DIV: for (size_t k = 0; k < n; k++) o[k] = d_div(DUAL_AT(x, k), DUAL_AT(y, k)); break;
+        case AR_POW: for (size_t k = 0; k < n && ok; k++) ok = d_pow(DUAL_AT(x, k), DUAL_AT(y, k), &o[k]); break;
+        default:     ok = false; break;
+        }
+    } else {
+        HDual *o = (HDual *)as_arr(r)->data;
+        switch (kind) {
+        case AR_ADD: for (size_t k = 0; k < n; k++) { HDual u = HDUAL_AT(x, k), v = HDUAL_AT(y, k);
+                         o[k] = (HDual){ u.v + v.v, u.e1 + v.e1, u.e2 + v.e2, u.e12 + v.e12 }; } break;
+        case AR_SUB: for (size_t k = 0; k < n; k++) { HDual u = HDUAL_AT(x, k), v = HDUAL_AT(y, k);
+                         o[k] = (HDual){ u.v - v.v, u.e1 - v.e1, u.e2 - v.e2, u.e12 - v.e12 }; } break;
+        case AR_MUL: for (size_t k = 0; k < n; k++) o[k] = hd_mul(HDUAL_AT(x, k), HDUAL_AT(y, k)); break;
+        case AR_DIV: for (size_t k = 0; k < n; k++) o[k] = hd_mul(HDUAL_AT(x, k), hd_inv(HDUAL_AT(y, k))); break;
+        case AR_POW: for (size_t k = 0; k < n && ok; k++) ok = hd_pow(HDUAL_AT(x, k), HDUAL_AT(y, k), &o[k]); break;
+        default:     ok = false; break;
+        }
+    }
+    free(x.own); free(y.own);
+    if (!ok) { value_release(r); return false; }       /* a complex power: the general path names it */
+    *out = r;
+    return true;
+}
+
+/* the sum of every cell of an array of duals: the same additions in the same order, from zero */
+static bool dual_sum(const ArrObj *a, Value *out)
+{
+    size_t n = (size_t)a->rows * a->cols;
+    if (n == 0) return false;
+    if (a->elt == ELT_DUAL) {
+        const Dual *d = (const Dual *)a->data;
+        Dual s = { 0.0, 0.0 };
+        for (size_t k = 0; k < n; k++) { s.v += d[k].v; s.e += d[k].e; }
+        *out = val_dual(s.v, s.e);
+        return true;
+    }
+    if (a->elt == ELT_HDUAL) {
+        const HDual *d = (const HDual *)a->data;
+        HDual s = { 0.0, 0.0, 0.0, 0.0 };
+        for (size_t k = 0; k < n; k++) { s.v += d[k].v; s.e1 += d[k].e1; s.e2 += d[k].e2; s.e12 += d[k].e12; }
+        *out = val_hdual(s.v, s.e1, s.e2, s.e12);
+        return true;
+    }
+    return false;
+}
+
+/* A function of one variable over an array of duals: the kernel applies the
+ * chain rule to each cell (the expression the scalar function uses). It
+ * returns false for an element outside the real domain, and may raise (the
+ * functions whose derivative has a pole, or no second derivative yet). */
+typedef bool (*DualKernel)(Interp *I, const Dual *in, Dual *out, size_t n);
+typedef bool (*HDualKernel)(Interp *I, const HDual *in, HDual *out, size_t n);
+
+[[gnu::noinline]] static bool map_dual(Interp *I, const ArrObj *a, DualKernel dk, HDualKernel hk, Value *res)
+{
+    size_t nn = (size_t)a->rows * a->cols;
+    if (nn == 0 || (a->elt == ELT_DUAL ? dk == nullptr : hk == nullptr)) return false;
+    Value out = val_array(a->elt, a->rows, a->cols);  /* pre-setjmp: the handler releases it */
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) { value_release(out);
+        memcpy(I->jmp, saved, sizeof(jmp_buf)); longjmp(I->jmp, 1); }
+    bool ok = a->elt == ELT_DUAL ? dk(I, (const Dual *)a->data, (Dual *)as_arr(out)->data, nn)
+                                 : hk(I, (const HDual *)a->data, (HDual *)as_arr(out)->data, nn);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    if (!ok) { value_release(out); return false; }
+    *res = out;
+    return true;
+}
+
 /* A function of one real variable over a real array. The kernel writes
  * f(in[k]) to out[k] and returns false if an element's result is not a real
  * number (the general path then builds the complex array); in and out may
@@ -685,11 +856,14 @@ FAST_PATH logical_fast(enum TokenKind op, Value a, Value b, uint32_t rows, uint3
 typedef bool (*RealKernel)(const double *in, double *out, size_t n);
 static Value map_unary(Interp *I, Value v, Value (*f)(Interp *, Value));
 
-static Value map_real(Interp *I, Value v, Value (*f)(Interp *, Value), RealKernel kernel, bool ints)
+static Value map_real(Interp *I, Value v, Value (*f)(Interp *, Value), RealKernel kernel, bool ints,
+                      DualKernel dk, HDualKernel hk)
 {
     if (is_array(v)) {
         const ArrObj *a = as_arr(v);
         size_t nn = (size_t)a->rows * a->cols;
+        Value dres;
+        if ((a->elt == ELT_DUAL || a->elt == ELT_HDUAL) && map_dual(I, a, dk, hk, &dres)) return dres;
         if (nn > 0 && (a->elt == ELT_FLOAT || (ints && a->elt == ELT_INT))) {
             Value out = val_array(ELT_FLOAT, a->rows, a->cols);
             double *o = (double *)as_arr(out)->data;
@@ -752,6 +926,7 @@ static Value elementwise(Interp *I, Arith kind, Value a, Value b)
 
     Value fast;
     if (ew_fast(kind, a, b, rows, cols, &fast)) return fast;
+    if (dual_ew_fast(kind, a, b, rows, cols, &fast)) return fast;
     size_t n = (size_t)rows * cols;
     Value *tmp = n ? malloc(n * sizeof *tmp) : nullptr;
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
@@ -832,6 +1007,135 @@ static int64_t as_int_raw(const ArrObj *a, size_t q)
     if (a->elt == ELT_INT)  return ((const int64_t *)a->data)[q];
     return ((const unsigned char *)a->data)[q] ? 1 : 0;   /* ELT_BOOL */
 }
+/* C = A (m x k) * B (k x n) on doubles, row-major: the backend's gemm, or the plain loops */
+static void gemm_real(const double *A, const double *B, double *C, uint32_t m, uint32_t k, uint32_t n)
+{
+    if (cozy_linalg()->gemm_d) { cozy_linalg()->gemm_d(A, B, C, m, k, n); return; }
+    for (uint32_t i = 0; i < m; i++)
+        for (uint32_t j = 0; j < n; j++) {
+            double acc = 0.0;
+            for (uint32_t t = 0; t < k; t++) acc += A[(size_t)i*k + t] * B[(size_t)t*n + j];
+            C[(size_t)i*n + j] = acc;
+        }
+}
+
+/* A real matrix as doubles. A Float matrix is read where it lies; Int and
+ * Bool are converted into *own (a Bool is 1 or 0), which the caller frees. */
+static const double *real_plane(const ArrObj *a, size_t n, double **own)
+{
+    *own = nullptr;
+    if (a->elt == ELT_FLOAT) return (const double *)a->data;
+    *own = malloc((n ? n : 1) * sizeof(double));
+    if (!*own) abort();
+    if (a->elt == ELT_INT) for (size_t q = 0; q < n; q++) (*own)[q] = (double)((const int64_t *)a->data)[q];
+    else                   for (size_t q = 0; q < n; q++) (*own)[q] = ((const unsigned char *)a->data)[q] ? 1.0 : 0.0;
+    return *own;
+}
+
+/* A matrix product with duals in it, as real matrix products (0.1.69).
+ * A matrix of duals is its value plane plus eps times its derivative plane,
+ * and eps^2 = 0, so
+ *     (Av + eps Ae)(Bv + eps Be) = Av Bv + eps (Av Be + Ae Bv),
+ * each term a real product for gemm. A real matrix has no derivative plane
+ * and its terms are skipped. Hyper-duals have four planes (v, e1, e2, e12):
+ * numbering them 0..3, plane i times plane j lands in plane i|j and vanishes
+ * when i & j != 0 (that is eps1^2 = eps2^2 = 0).
+ *
+ * Unlike the elementwise loops this is NOT the general path's arithmetic to
+ * the bit: gemm sums in its own order, and a skipped term is a zero the
+ * general path would have multiplied. So the answer is checked: if any cell
+ * of it is not finite, it is thrown away and the general path computes the
+ * product (0 * inf is NaN there, and stays so). Finite answers agree with
+ * the general path to rounding, as the Float product already does. */
+[[gnu::noinline]] static bool matmul_dual(const ArrObj *x, const ArrObj *y, Value *res)
+{
+    bool xr = x->elt == ELT_INT || x->elt == ELT_FLOAT, yr = y->elt == ELT_INT || y->elt == ELT_FLOAT;
+    bool xd = x->elt == ELT_DUAL, yd = y->elt == ELT_DUAL, xh = x->elt == ELT_HDUAL, yh = y->elt == ELT_HDUAL;
+    int nc = (xd || yd) && !(xh || yh) ? 2 : (xh || yh) && !(xd || yd) ? 4 : 0;
+    if (nc == 0 || !(xr || xd || xh) || !(yr || yd || yh)) return false;
+    uint32_t m = x->rows, k = x->cols, nn = y->cols;
+    size_t na = (size_t)m * k, nb = (size_t)k * nn, cells = (size_t)m * nn;
+    if (cells == 0 || k == 0) return false;
+    int ncx = xr ? 1 : nc, ncy = yr ? 1 : nc;
+
+    /* the planes of each side: a real matrix as it lies, a dual one unzipped */
+    double *ownx = nullptr, *owny = nullptr;
+    const double *A[4] = { 0 }, *B[4] = { 0 };
+    if (xr) A[0] = real_plane(x, na, &ownx);
+    else {
+        ownx = malloc(na * (size_t)nc * sizeof(double));
+        if (!ownx) abort();
+        const double *d = (const double *)x->data;
+        for (int c = 0; c < nc; c++) { double *pl = ownx + (size_t)c * na; A[c] = pl;
+            for (size_t q = 0; q < na; q++) pl[q] = d[q * (size_t)nc + (size_t)c]; }
+    }
+    if (yr) B[0] = real_plane(y, nb, &owny);
+    else {
+        owny = malloc(nb * (size_t)nc * sizeof(double));
+        if (!owny) abort();
+        const double *d = (const double *)y->data;
+        for (int c = 0; c < nc; c++) { double *pl = owny + (size_t)c * nb; B[c] = pl;
+            for (size_t q = 0; q < nb; q++) pl[q] = d[q * (size_t)nc + (size_t)c]; }
+    }
+
+    double *C = calloc(cells * (size_t)nc, sizeof(double));     /* the result's planes */
+    double *T = malloc(cells * sizeof(double));                 /* one term */
+    if (!C || !T) abort();
+    for (int i = 0; i < ncx; i++)
+        for (int j = 0; j < ncy; j++) {
+            if (i & j) continue;
+            gemm_real(A[i], B[j], T, m, k, nn);
+            double *pl = C + (size_t)(i | j) * cells;
+            for (size_t q = 0; q < cells; q++) pl[q] += T[q];
+        }
+    free(T); free(ownx); free(owny);
+
+    bool finite = true;
+    for (size_t q = 0; q < cells * (size_t)nc && finite; q++) finite = isfinite(C[q]);
+    if (!finite) { free(C); return false; }
+
+    Value out = val_array(nc == 2 ? ELT_DUAL : ELT_HDUAL, m, nn);
+    double *o = (double *)as_arr(out)->data;
+    for (int c = 0; c < nc; c++) { const double *pl = C + (size_t)c * cells;
+        for (size_t q = 0; q < cells; q++) o[q * (size_t)nc + (size_t)c] = pl[q]; }
+    free(C);
+    *res = out;
+    return true;
+}
+
+/* The general product: one boxed scalar operation per multiply and per add.
+ * It is the definition, and what computes the products the typed paths hand
+ * back; it is also where a mixture that has no product raises (dual with
+ * complex, a Bool across from a dual), so the cells built so far are released
+ * on the way out. (Until 0.1.69 they were not: the error leaked them.) Kept
+ * out of line so that matmul itself holds nothing across a setjmp. */
+[[gnu::noinline]] static Value matmul_boxed(Interp *I, const ArrObj *x, const ArrObj *y)
+{
+    uint32_t m = x->rows, k = x->cols, nn = y->cols;
+    size_t cells = (size_t)m * nn;
+    Value *tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    volatile size_t done = 0;
+    if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* a product raised */
+    for (uint32_t i = 0; i < m; i++)
+        for (uint32_t j = 0; j < nn; j++) {
+            Value acc = val_int(0);
+            for (uint32_t t = 0; t < k; t++) {
+                Value aik = arr_get(x, (size_t)i * k + t);
+                Value bkj = arr_get(y, (size_t)t * nn + j);
+                Value prod = scalar_arith_k(I, AR_MUL, aik, bkj);
+                Value sum  = scalar_arith_k(I, AR_ADD, acc, prod);
+                acc = sum;
+            }
+            tmp[(size_t)i * nn + j] = acc;
+            done = (size_t)i * nn + j + 1;
+        }
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    Value r = pack_array(tmp, cells, m, nn);
+    free(tmp);
+    return r;
+}
+
 static Value matmul(Interp *I, Value a, Value b)
 {
     ArrObj *x = as_arr(a), *y = as_arr(b);
@@ -839,11 +1143,12 @@ static Value matmul(Interp *I, Value a, Value b)
         runtime_error(I, "matmul inner dimensions disagree: %ux%u * %ux%u%s",
                       x->rows, x->cols, y->rows, y->cols, hint_1x1(x->rows, x->cols, y->rows, y->cols));
     uint32_t m = x->rows, k = x->cols, nn = y->cols;
-    size_t cells = (size_t)m * nn;
     /* entry 10 phase 3 (the owner's 12-second A*A): the boxed loop below
      * runs one refcounted scalar_arith per multiply — typed paths first.
-     * dual/hyper-dual (and anything odd) keep the boxed loop for its
-     * chain rules; int stays int with the documented wrap semantics. */
+     * Int stays int with the documented wrap semantics. Duals and
+     * hyper-duals kept the boxed loop until 0.1.69; they are now real
+     * products of their planes (matmul_dual), and the boxed loop is what
+     * remains for whatever that hands back. */
     bool xa_num = x->elt == ELT_BOOL || x->elt == ELT_INT || x->elt == ELT_FLOAT;
     bool ya_num = y->elt == ELT_BOOL || y->elt == ELT_INT || y->elt == ELT_FLOAT;
     bool xa_int = x->elt == ELT_BOOL || x->elt == ELT_INT;
@@ -867,26 +1172,16 @@ static Value matmul(Interp *I, Value a, Value b)
         value_release(out);                          /* redo in mathematics */
     }
     if (xa_num && ya_num) {                          /* real: doubles, gemm if present */
-        double *Ad = malloc((((size_t)m * k) != 0 ? (size_t)m * k : 1) * sizeof *Ad);
-        double *Bd = malloc((((size_t)k * nn) != 0 ? (size_t)k * nn : 1) * sizeof *Bd);
+        double *ownA, *ownB;                         /* a Float matrix is read where it lies */
+        const double *Ad = real_plane(x, (size_t)m * k, &ownA);
+        const double *Bd = real_plane(y, (size_t)k * nn, &ownB);
         Value out = val_array(ELT_FLOAT, m, nn);
-        double *C = (double *)as_arr(out)->data;
-        if ((!Ad || !Bd)) abort();
-        for (size_t q = 0; q < (size_t)m * k; q++)  Ad[q] = as_double(arr_get(x, q));
-        for (size_t q = 0; q < (size_t)k * nn; q++) Bd[q] = as_double(arr_get(y, q));
-        if (cozy_linalg()->gemm_d)
-            cozy_linalg()->gemm_d(Ad, Bd, C, m, k, nn);
-        else
-            for (uint32_t i = 0; i < m; i++)
-                for (uint32_t j = 0; j < nn; j++) {
-                    double acc = 0.0;
-                    for (uint32_t t = 0; t < k; t++)
-                        acc += Ad[(size_t)i*k + t] * Bd[(size_t)t*nn + j];
-                    C[(size_t)i*nn + j] = acc;
-                }
-        free(Ad); free(Bd);
+        gemm_real(Ad, Bd, (double *)as_arr(out)->data, m, k, nn);
+        free(ownA); free(ownB);
         return out;
     }
+    Value dres;
+    if (matmul_dual(x, y, &dres)) return dres;
     if ((xa_num || x->elt == ELT_COMPLEX) && (ya_num || y->elt == ELT_COMPLEX)) {
         Cplx *Az = malloc((((size_t)m * k) != 0 ? (size_t)m * k : 1) * sizeof *Az);
         Cplx *Bz = malloc((((size_t)k * nn) != 0 ? (size_t)k * nn : 1) * sizeof *Bz);
@@ -910,22 +1205,7 @@ static Value matmul(Interp *I, Value a, Value b)
         free(Az); free(Bz);
         return out;
     }
-    Value *tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
-    for (uint32_t i = 0; i < m; i++)
-        for (uint32_t j = 0; j < nn; j++) {
-            Value acc = val_int(0);
-            for (uint32_t t = 0; t < k; t++) {
-                Value aik = arr_get(x, (size_t)i * k + t);
-                Value bkj = arr_get(y, (size_t)t * nn + j);
-                Value prod = scalar_arith_k(I, AR_MUL, aik, bkj);
-                Value sum  = scalar_arith_k(I, AR_ADD, acc, prod);
-                acc = sum;
-            }
-            tmp[(size_t)i * nn + j] = acc;
-        }
-    Value r = pack_array(tmp, cells, m, nn);
-    free(tmp);
-    return r;
+    return matmul_boxed(I, x, y);
 }
 
 static Value mldivide(Interp *I, Value A, Value B);
@@ -2081,6 +2361,8 @@ static Value bi_sum(Interp *I, Value *args, uint32_t n)
         while (k < nn && !__builtin_add_overflow(s, d[k], &s)) k++;
         if (k == nn) return val_int(s);
     }
+    Value dsum;
+    if (dual_sum(arr, &dsum)) return dsum;
     Value acc = val_int(0);
     for (size_t k = 0; k < nn; k++) {
         Value e = arr_get(arr, k);
@@ -2594,8 +2876,42 @@ static bool rk_sqrt(const double *in, double *o, size_t n)
     }
     return true;
 }
-static Value bi_abs(Interp *I, Value *args, uint32_t n)  { (void)n; return map_real(I, args[0], abs_scalar, rk_abs, false); }
-static Value bi_sqrt(Interp *I, Value *args, uint32_t n) { (void)n; return map_real(I, args[0], sqrt_scalar, rk_sqrt, true); }
+static bool dk_abs(Interp *I, const Dual *in, Dual *o, size_t n)
+{
+    (void)I;
+    for (size_t k = 0; k < n; k++) { double x = in[k].v, s = (x > 0) - (x < 0); o[k] = (Dual){ fabs(x), in[k].e * s }; }
+    return true;
+}
+static bool hk_abs(Interp *I, const HDual *in, HDual *o, size_t n)
+{
+    (void)I;
+    for (size_t k = 0; k < n; k++) { double x = in[k].v, s = (x > 0) - (x < 0); o[k] = hd_chain(in[k], fabs(x), s, 0.0); }
+    return true;
+}
+static bool dk_sqrt(Interp *I, const Dual *in, Dual *o, size_t n)
+{
+    (void)I;
+    for (size_t k = 0; k < n; k++) {
+        double x = in[k].v;
+        if (x < 0.0) return false;                    /* the general path raises, naming it */
+        double r = sqrt(x);
+        o[k] = (Dual){ r, in[k].e / (2.0 * r) };
+    }
+    return true;
+}
+static bool hk_sqrt(Interp *I, const HDual *in, HDual *o, size_t n)
+{
+    (void)I;
+    for (size_t k = 0; k < n; k++) {
+        double x = in[k].v;
+        if (x < 0.0) return false;
+        double r0 = sqrt(x);
+        o[k] = hd_chain(in[k], r0, 0.5 / r0, -0.25 / (r0 * x));
+    }
+    return true;
+}
+static Value bi_abs(Interp *I, Value *args, uint32_t n)  { (void)n; return map_real(I, args[0], abs_scalar, rk_abs, false, dk_abs, hk_abs); }
+static Value bi_sqrt(Interp *I, Value *args, uint32_t n) { (void)n; return map_real(I, args[0], sqrt_scalar, rk_sqrt, true, dk_sqrt, hk_sqrt); }
 
 static Value fill_array(Interp *I, Value *args, double fill)
 {
@@ -7386,8 +7702,16 @@ static void want_numeric(Interp *I, const char *name, Value v)
     static bool rk_##name(const double *in, double *o, size_t n) {                    \
         for (size_t k = 0; k < n; k++) o[k] = rfn(in[k]);                             \
         return true; }                                                                \
+    static bool dk_##name(Interp *I, const Dual *in, Dual *o, size_t n) { (void)I;    \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v, dx = in[k].e;            \
+            o[k] = (Dual){ rfn(x), dx * (dexpr) }; }                                  \
+        return true; }                                                                \
+    static bool hk_##name(Interp *I, const HDual *in, HDual *o, size_t n) { (void)I;  \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v;                          \
+            o[k] = hd_chain(in[k], rfn(x), (dexpr), (d2expr)); }                      \
+        return true; }                                                                \
     static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n; want_numeric(I, #name, a[0]);          \
-        return map_real(I, a[0], sc_##name, rk_##name, true); }
+        return map_real(I, a[0], sc_##name, rk_##name, true, dk_##name, hk_##name); }
 ENTIRE_UNARY(exp,   exp,   c_expz,   exp(x),  exp(x))
 ENTIRE_UNARY(sin,   sin,   c_sinz,   cos(x),  -sin(x))
 ENTIRE_UNARY(cos,   cos,   c_cosz,   -sin(x), -cos(x))
@@ -7422,8 +7746,18 @@ ENTIRE_UNARY(asinh, asinh, c_asinhz, 1.0 / sqrt(x * x + 1.0), -x / pow(x * x + 1
             if (!((indomain) || isnan(x))) return false;      /* complex: not here */ \
             o[k] = rfn(x); }                                                          \
         return true; }                                                                \
+    static bool dk_##name(Interp *I, const Dual *in, Dual *o, size_t n) { (void)I;    \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v;                          \
+            if (!(indomain) && !isnan(x)) return false;   /* the general path raises */ \
+            o[k] = (Dual){ rfn(x), in[k].e * (dexpr) }; }                             \
+        return true; }                                                                \
+    static bool hk_##name(Interp *I, const HDual *in, HDual *o, size_t n) { (void)I;  \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v;                          \
+            if (!(indomain) && !isnan(x)) return false;                               \
+            o[k] = hd_chain(in[k], rfn(x), (dexpr), (d2expr)); }                      \
+        return true; }                                                                \
     static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n; want_numeric(I, #name, a[0]);          \
-        return map_real(I, a[0], sc_##name, rk_##name, true); }
+        return map_real(I, a[0], sc_##name, rk_##name, true, dk_##name, hk_##name); }
 TOWER_UNARY(log,   log,   c_logz,   x >= 0.0,             1.0 / x,               -1.0 / (x * x))
 TOWER_UNARY(asin,  asin,  c_asinz,  x >= -1.0 && x <= 1.0, 1.0 / sqrt(1.0 - x * x),  x / pow(1.0 - x * x, 1.5))
 TOWER_UNARY(acos,  acos,  c_acosz,  x >= -1.0 && x <= 1.0, -1.0 / sqrt(1.0 - x * x), -x / pow(1.0 - x * x, 1.5))
@@ -7452,8 +7786,18 @@ TOWER_UNARY(atanh, atanh, c_atanhz, x > -1.0 && x < 1.0,   1.0 / (1.0 - x * x), 
             if (x < 0.0) return false;                                                \
             o[k] = log(x)/l; }                                                        \
         return true; }                                                                \
+    static bool dk_##name(Interp *I, const Dual *in, Dual *o, size_t n) { (void)I; double l = log((double)base); \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v, dx = in[k].e;            \
+            if (x < 0.0) return false;                    /* the general path raises */ \
+            o[k] = (Dual){ log(x)/l, dx / (x * l) }; }                                \
+        return true; }                                                                \
+    static bool hk_##name(Interp *I, const HDual *in, HDual *o, size_t n) { (void)I; double l = log((double)base); \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v;                          \
+            if (x < 0.0) return false;                                                \
+            o[k] = hd_chain(in[k], log(x)/l, 1.0/(x*l), -1.0/(x*x*l)); }              \
+        return true; }                                                                \
     static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n; want_numeric(I, #name, a[0]);          \
-        return map_real(I, a[0], sc_##name, rk_##name, true); }
+        return map_real(I, a[0], sc_##name, rk_##name, true, dk_##name, hk_##name); }
 LOGB_UNARY(log10, 10.0)
 LOGB_UNARY(log2,   2.0)
 #undef LOGB_UNARY
@@ -7472,8 +7816,14 @@ LOGB_UNARY(log2,   2.0)
     static bool rk_##name(const double *in, double *o, size_t n) {                    \
         for (size_t k = 0; k < n; k++) { double r0 = rfn(in[k]); o[k] = r0 == 0.0 ? 0.0 : r0; } \
         return true; }                                                                \
+    static bool dk_##name(Interp *I, const Dual *in, Dual *o, size_t n) { (void)I;    \
+        for (size_t k = 0; k < n; k++) o[k] = (Dual){ rfn(in[k].v), 0.0 };            \
+        return true; }                                                                \
+    static bool hk_##name(Interp *I, const HDual *in, HDual *o, size_t n) { (void)I;  \
+        for (size_t k = 0; k < n; k++) o[k] = (HDual){ rfn(in[k].v), 0.0, 0.0, 0.0 }; \
+        return true; }                                                                \
     static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n; want_numeric(I, #name, a[0]);          \
-        return map_real(I, a[0], sc_##name, rk_##name, false); }
+        return map_real(I, a[0], sc_##name, rk_##name, false, dk_##name, hk_##name); }
 ROUND_UNARY(floor, floor)
 ROUND_UNARY(ceil,  ceil)
 ROUND_UNARY(round, round)
@@ -7495,7 +7845,16 @@ static const double AD_2_SQRTPI = 1.1283791670955126;  /* 2/sqrt(pi): d/dx erf *
     static bool rk_##name(const double *in, double *o, size_t n) {                    \
         for (size_t k = 0; k < n; k++) o[k] = rfn(in[k]);                             \
         return true; }                                                                \
-    static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n; return map_real(I, a[0], sc_##name, rk_##name, true); }
+    static bool dk_##name(Interp *I, const Dual *in, Dual *o, size_t n) { (void)I;    \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v, dx = in[k].e;            \
+            o[k] = (Dual){ rfn(x), dx * (dexpr) }; }                                  \
+        return true; }                                                                \
+    static bool hk_##name(Interp *I, const HDual *in, HDual *o, size_t n) { (void)I;  \
+        for (size_t k = 0; k < n; k++) { double x = in[k].v;                          \
+            o[k] = hd_chain(in[k], rfn(x), (dexpr), (d2expr)); }                      \
+        return true; }                                                                \
+    static Value bi_##name(Interp *I, Value *a, uint32_t n) { (void)n;                \
+        return map_real(I, a[0], sc_##name, rk_##name, true, dk_##name, hk_##name); }
 #define HD_NO_D2(name) (runtime_error(I, #name ": second derivative needs trigamma, " \
         "which is not implemented — docket residue"), 0.0)
 REAL_ONLY(cbrt,   cbrt,   1.0 / (3.0 * cbrt(x) * cbrt(x)), -2.0 / (9.0 * x * cbrt(x) * cbrt(x)))
@@ -8436,7 +8795,8 @@ static Value bi_mean(Interp *I, Value *args, uint32_t n)
         return val_float(s / (double)nn);
     }
     Value acc = val_int(0);
-    for (size_t k = 0; k < nn; k++) acc = scalar_arith_k(I, AR_ADD, acc, numify(arr_get(a, k)));   /* numify: masks mean their fraction, like every other reduction */
+    if (!dual_sum(a, &acc))
+        for (size_t k = 0; k < nn; k++) acc = scalar_arith_k(I, AR_ADD, acc, numify(arr_get(a, k)));   /* numify: masks mean their fraction, like every other reduction */
     return scalar_arith_k(I, AR_DIV, acc, val_int((int64_t)nn));
 }
 static Value bi_abs(Interp *I, Value *args, uint32_t n);

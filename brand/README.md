@@ -4,20 +4,22 @@
 
 The name comes from admiration for 1970s interiors — the conversation pit: a
 sunken circle of curved orange sectional around a hearth, under a dusk
-window. [The painting](reference-painting.png) that fixed the reference can't
-be a logo (it dies at 16 px and in one color), so the logo keeps its motif and
-its palette and puts them where the name already has a circle: **the o of
-"cozy" is the pit**, seen from above. The letter's own ring is the edge of
-the sunken floor; inside it is a ring of sectional, burnt orange; at the
-centre is the hearth's ember. The word is set in URW Gothic Demi — the free
-ITC Avant Garde, the 1970s typeface — whose o is a true circle, which is what
-lets the letter be the drawing. Where a mark is needed alone (app icon,
-favicon, the REPL banner) it is that o by itself, cream on the indigo tile.
+window ([the painting](reference-painting.png) that fixed the reference). The
+logo is the word itself, set the way that decade set warm words: a fat, soft
+serif with two stacked drop shadows, in the painting's palette — burnt
+orange, ember, dusk indigo, plaster cream. There is no emblem; the letters
+carry it. Where a mark is needed alone (app icon, favicon, the REPL banner)
+it is the **c**, cream on the indigo tile.
 
-Earlier marks sat beside the word, not in it. Until 0.1.65: three nested
-arcs under the ember, which read as a Wi-Fi symbol upside down. In 0.1.66
-and 0.1.67: three nested squircles open on one side, which needed explaining
-and blurred at 16 px.
+The word is set in Caprasimo, a face in the manner of Cooper Black, and the
+tagline in Poppins Light. Both are under the SIL Open Font License and are
+kept in [`fonts/`](fonts/) with their licences.
+
+Earlier logos drew the pit. Until 0.1.65: three nested arcs under an ember,
+which read as a Wi-Fi symbol upside down. In 0.1.66 and 0.1.67: three nested
+squircles open on one side. In 0.1.68: the o of the word as rings around an
+ember; it was dropped because a ringed dot is a bullseye, and that shape is
+another company's well-known mark.
 
 ## Files
 
@@ -25,9 +27,11 @@ and blurred at 16 px.
 |---|---|
 | `cozy-logo.svg` / `.png` | the wordmark on cream, with the tagline — README, documents |
 | `cozy-logo-dark.svg` / `.png` | the wordmark on indigo — dark backgrounds, workbench header |
-| `cozy-mark.svg` / `.png` | the o alone on its tile — app icon, avatars, small placements |
-| `cozy-mark-mono.svg` | the o in one color, no background — print, stamps, embossing |
+| `cozy-logo-mono.svg` | the word alone in one color, no shadows — print, stamps, embossing |
+| `cozy-mark.svg` / `.png` | the c on its tile — app icon, avatars, small placements |
+| `cozy-mark-mono.svg` | the c in one color, no background |
 | `cozy-favicon.svg`, `cozy-favicon-{16,32,180}.png` | favicons (180 px = Apple touch icon) |
+| `fonts/` | the two typefaces and their licences (SIL OFL 1.1) |
 | `reference-painting.png` | the source painting; reference only, not for use as a logo |
 | `banner-ascii.png` | the old ASCII banner (the REPL's start-up banner), kept for history |
 
@@ -41,7 +45,7 @@ standalone pages stay one file.
 
 - **The web pages** (`docs/`): the header mark, the favicons, and the
   social-preview card.
-- **The REPL's start-up banner**: the mark (the o on its tile) beside the ASCII wordmark, when
+- **The REPL's start-up banner**: the mark (the c on its tile) beside the ASCII wordmark, when
   the terminal is colour and at least 72 columns wide (narrower, or
   `NO_COLOR`, keeps the wordmark alone). Where the terminal draws inline
   images it is the real PNG: the browser playground and the workbench
@@ -60,12 +64,12 @@ standalone pages stay one file.
 
 | name | hex | role |
 |---|---|---|
-| indigo | `#2b2a4a` | the dusk window — tile and dark background |
-| cream | `#f3e6d3` | plaster — light background |
-| ember | `#f4a63a` | the hearth, tagline on indigo |
-| sectional | `#d9552a` | the ring of sectional inside the o |
+| indigo | `#2b2a4a` | the dusk window — tile, dark background, the deepest shadow on cream |
+| cream | `#f3e6d3` | plaster — light background, the letters on indigo |
+| ember | `#f4a63a` | the hearth — middle shadow on cream, tagline on indigo |
+| sectional | `#d9552a` | the letters on cream, middle shadow on indigo |
 | terracotta | `#9b4f36` | tagline on cream |
-| tile | `#8e3318` | not in the logo; kept for accents (captions, rules) |
+| tile | `#8e3318` | the deepest shadow on indigo |
 
 ## Regenerating
 
@@ -83,5 +87,6 @@ use: `docs/favicon-32.png`, `docs/apple-touch-icon.png`, `docs/og-card.png`,
 `docs/index.html`, `nowcast.html` and `dsge.html`. Given a directory
 (`gen_logo.py somewhere`) it writes only the kit there.
 
-It needs fontTools and the `fonts-urw-base35` package; with `rsvg-convert`
-on the PATH it also renders the PNGs. Don't edit the SVGs by hand.
+It needs fontTools; with `rsvg-convert` on the PATH it also renders the PNGs.
+The typefaces come from `fonts/`, so nothing has to be installed. Don't edit
+the SVGs by hand.
