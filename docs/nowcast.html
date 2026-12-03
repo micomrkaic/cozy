@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nowcast — Cozy</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'%3E%0A%3Crect x='3.9' y='3.9' width='56.2' height='56.2' rx='9.4' fill='%232b2a4a'/%3E%0A%3Cpath d='M 51.07 46.90 C 48.85 51.97, 43.69 52.70, 32.00 52.70 C 13.18 52.70, 11.30 50.82, 11.30 32.00 C 11.30 13.18, 13.18 11.30, 32.00 11.30 C 43.69 11.30, 48.85 12.03, 51.07 17.10' fill='none' stroke='%23d9552a' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%0A%3Cpath d='M 45.27 42.37 C 43.72 45.89, 40.14 46.40, 32.00 46.40 C 18.91 46.40, 17.60 45.09, 17.60 32.00 C 17.60 18.91, 18.91 17.60, 32.00 17.60 C 40.14 17.60, 43.72 18.11, 45.27 21.63' fill='none' stroke='%239b4f36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%0A%3Cpath d='M 39.46 37.83 C 38.59 39.82, 36.58 40.10, 32.00 40.10 C 24.64 40.10, 23.90 39.36, 23.90 32.00 C 23.90 24.64, 24.64 23.90, 32.00 23.90 C 36.58 23.90, 38.59 24.18, 39.46 26.17' fill='none' stroke='%238e3318' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%0A%3Ccircle cx='32' cy='32' r='2.9' fill='%23f4a63a'/%3E%0A%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'%3E%0A%3Crect x='3.9' y='3.9' width='56.2' height='56.2' rx='9.4' fill='%232b2a4a'/%3E%0A%3Ccircle cx='32.00' cy='32.00' r='16.16' fill='none' stroke='%23f3e6d3' stroke-width='9.52'/%3E%0A%3Ccircle cx='32.00' cy='32.00' r='6.84' fill='none' stroke='%23d9552a' stroke-width='2.74'/%3E%0A%3Ccircle cx='32.00' cy='32.00' r='2.51' fill='%23f4a63a'/%3E%0A%3C/svg%3E">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="description" content="Nowcast GDP from daily, weekly and monthly indicators in your browser: a mixed-frequency dynamic factor model estimated by EM, nowcasts with standard errors, and the news decomposition of each data release. Your data never leave your computer.">
@@ -128,7 +128,7 @@
 </head>
 <body>
 <header class="site">
-  <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="3.9 3.9 56.2 56.2" width="22" height="22" aria-hidden="true"><rect x="3.9" y="3.9" width="56.2" height="56.2" rx="9.4" fill="#2b2a4a"/><path d="M 51.07 46.90 C 48.85 51.97, 43.69 52.70, 32.00 52.70 C 13.18 52.70, 11.30 50.82, 11.30 32.00 C 11.30 13.18, 13.18 11.30, 32.00 11.30 C 43.69 11.30, 48.85 12.03, 51.07 17.10" fill="none" stroke="#d9552a" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M 45.27 42.37 C 43.72 45.89, 40.14 46.40, 32.00 46.40 C 18.91 46.40, 17.60 45.09, 17.60 32.00 C 17.60 18.91, 18.91 17.60, 32.00 17.60 C 40.14 17.60, 43.72 18.11, 45.27 21.63" fill="none" stroke="#9b4f36" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M 39.46 37.83 C 38.59 39.82, 36.58 40.10, 32.00 40.10 C 24.64 40.10, 23.90 39.36, 23.90 32.00 C 23.90 24.64, 24.64 23.90, 32.00 23.90 C 36.58 23.90, 38.59 24.18, 39.46 26.17" fill="none" stroke="#8e3318" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="32" r="2.9" fill="#f4a63a"/></svg><a class="logo" href="index.html">cozy</a>
+  <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="3.9 3.9 56.2 56.2" width="22" height="22" aria-hidden="true"><rect x="3.9" y="3.9" width="56.2" height="56.2" rx="9.4" fill="#2b2a4a"/><circle cx="32.00" cy="32.00" r="16.16" fill="none" stroke="#f3e6d3" stroke-width="9.52"/><circle cx="32.00" cy="32.00" r="6.84" fill="none" stroke="#d9552a" stroke-width="2.74"/><circle cx="32.00" cy="32.00" r="2.51" fill="#f4a63a"/></svg><a class="logo" href="index.html">cozy</a>
   <span class="where">nowcast</span>
   <nav>
     <span id="engine" class="busy">loading engine…</span>
@@ -391,7 +391,7 @@ function cozyName(raw, idx) {
 /* the bundle the worker loads, with its content hash: a browser or CDN
    cache can never pair this page with an older engine. Stamped by
    tools/gen_dsge_page.py whenever docs/cozy.js changes; make test checks it. */
-var COZY_BUNDLE = "cozy.js?v=dbd8450337b4";
+var COZY_BUNDLE = "cozy.js?v=263cfc2de7a9";
 const Engine = (() => {
   const WORKER = `
     self.window = self;

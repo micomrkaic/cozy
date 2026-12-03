@@ -306,8 +306,9 @@ static const char *match_command(const char *line, const char *word)
 }
 
 /* ------------------------------------------------------------------ */
-/* The logo mark (brand/): the conversation pit from above, three nested
- * squircles around the hearth's ember, open on one side. It is set
+/* The logo mark (brand/): the o of "cozy" as the conversation pit from
+ * above (the letter's ring, a ring of sectional, the ember), on its
+ * indigo tile. It is set
  * beside the wordmark when the terminal is colour and wide enough. Where
  * the terminal draws inline images it is the real PNG, smooth curves and
  * all; elsewhere half-block pixels. Both come from banner_mark.inc,

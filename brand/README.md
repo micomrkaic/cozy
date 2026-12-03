@@ -5,25 +5,28 @@
 The name comes from admiration for 1970s interiors — the conversation pit: a
 sunken circle of curved orange sectional around a hearth, under a dusk
 window. [The painting](reference-painting.png) that fixed the reference can't
-be a logo (it dies at 16 px and in one color), so the mark keeps its motif and
-its palette: the pit seen from above, drawn in the decade's own shape, the
-rounded square. Three nested squircles (the steps and the sectional's rows)
-go down to the hearth's ember and are open on one side, as the sectional is:
-that is where you walk in, and it makes the mark a C. Burnt orange /
-terracotta on dusk indigo, with the wordmark set in URW Gothic Demi — the
-free ITC Avant Garde, the 1970s typeface.
+be a logo (it dies at 16 px and in one color), so the logo keeps its motif and
+its palette and puts them where the name already has a circle: **the o of
+"cozy" is the pit**, seen from above. The letter's own ring is the edge of
+the sunken floor; inside it is a ring of sectional, burnt orange; at the
+centre is the hearth's ember. The word is set in URW Gothic Demi — the free
+ITC Avant Garde, the 1970s typeface — whose o is a true circle, which is what
+lets the letter be the drawing. Where a mark is needed alone (app icon,
+favicon, the REPL banner) it is that o by itself, cream on the indigo tile.
 
-Until 0.1.65 the mark was three nested arcs under the ember. It read as a
-Wi-Fi symbol upside down, left half the tile empty and blurred at 16 px.
+Earlier marks sat beside the word, not in it. Until 0.1.65: three nested
+arcs under the ember, which read as a Wi-Fi symbol upside down. In 0.1.66
+and 0.1.67: three nested squircles open on one side, which needed explaining
+and blurred at 16 px.
 
 ## Files
 
 | file | use |
 |---|---|
-| `cozy-logo.svg` / `.png` | horizontal lockup on cream, with the tagline — README, documents |
-| `cozy-logo-dark.svg` / `.png` | the lockup on indigo — dark backgrounds, workbench header |
-| `cozy-mark.svg` / `.png` | the tile alone — app icon, avatars, small placements |
-| `cozy-mark-mono.svg` | one color, no background — print, stamps, embossing |
+| `cozy-logo.svg` / `.png` | the wordmark on cream, with the tagline — README, documents |
+| `cozy-logo-dark.svg` / `.png` | the wordmark on indigo — dark backgrounds, workbench header |
+| `cozy-mark.svg` / `.png` | the o alone on its tile — app icon, avatars, small placements |
+| `cozy-mark-mono.svg` | the o in one color, no background — print, stamps, embossing |
 | `cozy-favicon.svg`, `cozy-favicon-{16,32,180}.png` | favicons (180 px = Apple touch icon) |
 | `reference-painting.png` | the source painting; reference only, not for use as a logo |
 | `banner-ascii.png` | the old ASCII banner (the REPL's start-up banner), kept for history |
@@ -38,7 +41,7 @@ standalone pages stay one file.
 
 - **The web pages** (`docs/`): the header mark, the favicons, and the
   social-preview card.
-- **The REPL's start-up banner**: the mark beside the ASCII wordmark, when
+- **The REPL's start-up banner**: the mark (the o on its tile) beside the ASCII wordmark, when
   the terminal is colour and at least 72 columns wide (narrower, or
   `NO_COLOR`, keeps the wordmark alone). Where the terminal draws inline
   images it is the real PNG: the browser playground and the workbench
@@ -60,16 +63,14 @@ standalone pages stay one file.
 | indigo | `#2b2a4a` | the dusk window — tile and dark background |
 | cream | `#f3e6d3` | plaster — light background |
 | ember | `#f4a63a` | the hearth, tagline on indigo |
-| sectional | `#d9552a` | outer ring |
-| terracotta | `#9b4f36` | middle ring, tagline on cream |
-| tile | `#8e3318` | inner ring |
+| sectional | `#d9552a` | the ring of sectional inside the o |
+| terracotta | `#9b4f36` | tagline on cream |
+| tile | `#8e3318` | not in the logo; kept for accents (captions, rules) |
 
 ## Regenerating
 
-All SVGs are generated. The wordmark's glyphs are converted to paths, so it
-needs no font to display; the tagline is live text in URW Gothic and falls
-back to the viewer's sans-serif, so where exact rendering matters (GitHub,
-PDFs) use the PNGs:
+All SVGs are generated. Every glyph, the tagline's included, is converted to
+paths, so the SVGs need no font to display:
 
     python3 tools/gen_logo.py            # brand/, and every copy under docs/
     python3 tools/gen_banner_mark.py     # the REPL banner (banner_mark.inc)
