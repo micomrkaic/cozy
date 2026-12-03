@@ -1,5 +1,29 @@
 # Cozy changelog
 
+## 0.1.68 — the o is the pit: the logo, again
+
+### Changed
+- **The logo is redrawn** (owner's choice, from six candidates): the o of
+  "cozy" is the conversation pit seen from above. The letter's own ring is
+  the edge of the floor, inside it a ring of sectional, at the centre the
+  ember. There is no separate mark beside the word any more; where one is
+  needed alone (app icon, favicon, REPL banner) it is that o on the indigo
+  tile. The typeface, the palette and the tagline are unchanged.
+  - The mark of 0.1.66 (three nested squircles) needed explaining and
+    blurred at 16 px. This one is a letter of the name, and is the
+    clearest of the candidates at 16 px.
+- **Everywhere the logo appears is regenerated**: the kit in `brand/`; the
+  README; the web pages' header mark, favicons and social-preview card;
+  the REPL's start-up banner (inline image and half-block forms); the
+  title pages of the three PDFs.
+  - The wordmark sits centred in a band of the old width, so the README,
+    the books and the title pages needed no layout change.
+  - The banner now draws the tile too, so the cream ring has its ground
+    on a light terminal as on a dark one. Its width is unchanged (16
+    columns).
+- **The tagline is paths, not live text.** The lockup SVGs no longer
+  depend on a font being installed to look right.
+
 ## 0.1.67 — scripts that show their work, and finding things
 
 ### Added

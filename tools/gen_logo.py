@@ -4,26 +4,29 @@
 The name comes from admiration for 1970s interiors — the conversation
 pit: a sunken circle of curved orange sectional around a hearth, under a
 dusk window. The painting that fixed the reference can't be a logo (it
-dies at 16 px and in one color), so the mark keeps its motif and its
-palette: the pit seen from above, drawn in the decade's own shape, the
-rounded square — three nested squircles, the steps and the sectional's
-rows going down to the hearth's ember, open on one side as the sectional
-is, where you walk in. The opening also makes the mark a C. Burnt orange /
-terracotta on dusk indigo, with the wordmark set in URW Gothic Demi — the
-free ITC Avant Garde, the 1970s typeface. Glyphs are converted to paths so
-the SVGs are self-contained.
+dies at 16 px and in one color), so the logo keeps its motif and its
+palette and puts them where the name already has a circle: THE O OF
+"cozy" IS THE PIT. The letter's own ring is the sunken floor's edge,
+seen from above; inside it a ring of sectional, burnt orange; at the
+centre the hearth's ember. The word is set in URW Gothic Demi — the free
+ITC Avant Garde, the 1970s typeface — whose o is a true circle, which is
+what lets the letter be the drawing. Glyphs are converted to paths so
+the SVGs are self-contained. The mark, where one is needed alone (app
+icon, favicon, banner), is that o by itself on the dusk-indigo tile.
 
-(Until 0.1.65 the mark was three nested arcs under the ember. It read as a
-Wi-Fi symbol upside down, left half the tile empty and blurred at 16 px.)
+(Earlier marks, both drawn beside the word and not in it: until 0.1.65
+three nested arcs under the ember, which read as a Wi-Fi symbol upside
+down; in 0.1.66-0.1.67 three nested squircles open on one side, which
+needed explaining and blurred at 16 px.)
 
 Outputs (in the directory given, default brand/):
-  cozy-mark.svg / .png      the tile alone — app icon, README corner
+  cozy-logo.svg / .png      the wordmark on cream, with the tagline
+  cozy-logo-dark.svg / .png the wordmark on indigo (workbench header)
+  cozy-mark.svg / .png      the o alone on its tile — app icon, README corner
   cozy-favicon-{16,32,180}.png favicons, 180 = apple-touch (also cozy-favicon.svg)
-  cozy-mark-mono.svg        one color, no background — print, stamps
-  cozy-logo.svg / .png      horizontal lockup on cream, with the tagline
-  cozy-logo-dark.svg / .png the lockup on indigo (workbench header)
+  cozy-mark-mono.svg        the o in one color, no background — print, stamps
 With the default directory it also refreshes what the web pages use, so one
-command updates every copy of the mark:
+command updates every copy:
   docs/favicon-32.png, docs/apple-touch-icon.png, docs/brand/cozy-logo.png
   docs/og-card.png          the social-preview card, 1200 x 630
   docs/{index,nowcast,dsge}.html   the inline SVG favicon and header mark
@@ -35,9 +38,11 @@ import os, re, sys, subprocess, shutil
 from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.recordingPen import RecordingPen
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "brand"
 FONT = "/usr/share/fonts/opentype/urw-base35/URWGothic-Demi.otf"
+FONT_TAG = "/usr/share/fonts/opentype/urw-base35/URWGothic-Book.otf"   # the tagline
 
 # Palette — sampled from the painting (median-cut), then tuned to print.
 INDIGO = "#2b2a4a"   # the dusk window
@@ -47,71 +52,64 @@ ARCS   = ("#d9552a", "#9b4f36", "#8e3318")   # sectional orange -> terracotta ->
 TAGLINE = "A HEAVIER NUMERICAL LANGUAGE, WARMLY HELD"
 
 
-def word_paths(text, size, track=-0.01):
-    f = TTFont(FONT)
+def glyph_paths(font_path, text, size, track, x0, y0):
+    """glyph outlines as path data with the baseline at (x0, y0); returns (paths, advance)"""
+    f = TTFont(font_path)
     gs, cmap, upm, hmtx = f.getGlyphSet(), f.getBestCmap(), f['head'].unitsPerEm, f['hmtx']
-    s, x, out = size / upm, 0.0, []
+    s, x, out = size / upm, x0, []
     for ch in text:
         g = cmap[ord(ch)]
         pen = SVGPathPen(gs)
-        gs[g].draw(TransformPen(pen, (s, 0, 0, -s, x, 0)))
-        out.append(pen.getCommands())
+        gs[g].draw(TransformPen(pen, (s, 0, 0, -s, x, y0)))
+        if pen.getCommands():
+            out.append(pen.getCommands())
         x += hmtx[g][0] * s + track * size
-    return out, x
+    return out, x - x0
 
 
-# The mark's geometry, in units of R (the tile is 2.5 R wide). One place: the
-# REPL banner's pixel version (tools/gen_banner_mark.py) restates the idea at
-# 16 px, where these proportions cannot hold.
-RINGS   = (0.92, 0.64, 0.36)    # half-width of each squircle, outside in
-STROKE  = 0.15
-EMBER_R = 0.13
-OPENING = 0.72                  # the way in: this fraction of each ring's right side is left open
-SQ_K    = 0.909                 # cubic control distance: one Bezier per quarter that passes through
-                                # the superellipse |x|^4 + |y|^4 = 1 on the diagonal (a circle is 0.5523)
+def o_metrics():
+    """The o of the wordmark face, in em units: its box, advance, and stem
+    (half the difference between its outer and inner contours' widths)."""
+    f = TTFont(FONT)
+    gs, upm = f.getGlyphSet(), f['head'].unitsPerEm
+    g = f.getBestCmap()[ord("o")]
+    rp = RecordingPen(); gs[g].draw(rp)
+    conts, cur = [], []
+    for op, args in rp.value:
+        if op == "moveTo": cur = [args[0]]
+        elif op in ("lineTo", "curveTo", "qCurveTo"): cur += list(args)
+        elif op in ("closePath", "endPath"): conts.append(cur); cur = []
+    xs = sorted((min(p[0] for p in c), max(p[0] for p in c)) for c in conts)
+    ys = [p[1] for c in conts for p in c]
+    (xo0, xo1), (xi0, xi1) = xs[0], xs[-1]          # outer contour is the widest
+    return dict(xmin=xo0 / upm, xmax=xo1 / upm, ymin=min(ys) / upm, ymax=max(ys) / upm,
+                adv=f['hmtx'][g][0] / upm, stem=((xo1 - xo0) - (xi1 - xi0)) / 2 / upm)
 
 
-def _split(p0, p1, p2, p3, t):
-    """de Casteljau: the two halves of a cubic at t"""
-    lerp = lambda a, b: (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-    a, b, c = lerp(p0, p1), lerp(p1, p2), lerp(p2, p3)
-    d, e = lerp(a, b), lerp(b, c)
-    f = lerp(d, e)
-    return (p0, a, d, f), (f, e, c, p3)
+# The pit, in units of the o's counter radius (the hole inside the letter):
+SOFA_R, SOFA_W = 0.60, 0.24     # the ring of sectional: its radius and thickness
+EMBER_R = 0.22                  # the hearth
 
 
-def squircle_c(cx, cy, a):
-    """A squircle of half-width a, open on the right: path data, 4 cubics."""
-    k = SQ_K * a
-    q1 = ((a, 0), (a, k), (k, a), (0, a))           # right -> bottom (y grows downward)
-    q2 = ((0, a), (-k, a), (-a, k), (-a, 0))        # bottom -> left
-    q3 = ((-a, 0), (-a, -k), (-k, -a), (0, -a))     # left -> top
-    q4 = ((0, -a), (k, -a), (a, -k), (a, 0))        # top -> right
-    lo, hi = 0.0, 1.0                               # where q1 reaches y = OPENING * a
-    for _ in range(40):
-        t = (lo + hi) / 2
-        y = 3 * (1 - t) ** 2 * t * k + 3 * (1 - t) * t * t * a + t ** 3 * a   # q1's y: 0, k, a, a
-        lo, hi = (t, hi) if y < OPENING * a else (lo, t)
-    t = (lo + hi) / 2
-    first = _split(*q1, t)[1]                       # q1 from the opening's lower lip
-    last = _split(*q4, 1 - t)[0]                    # q4 up to its upper lip
-    pt = lambda p: f"{cx + p[0]:.2f} {cy + p[1]:.2f}"
-    d = "M " + pt(first[0])
-    for seg in (first, q2, q3, last):
-        d += " C " + ", ".join(pt(p) for p in seg[1:])
-    return d
+def pit_o(cx, cy, r_out, stem, ink, mono=None):
+    """The letter o as the conversation pit from above: the letter's ring, a
+    ring of sectional inside it, the ember at the centre."""
+    rc = r_out - stem
+    return (f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r_out - stem/2:.2f}" fill="none" stroke="{mono or ink}" stroke-width="{stem:.2f}"/>\n'
+            f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{rc*SOFA_R:.2f}" fill="none" stroke="{mono or ARCS[0]}" stroke-width="{rc*SOFA_W:.2f}"/>\n'
+            f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{rc*EMBER_R:.2f}" fill="{mono or EMBER}"/>')
 
 
 def pit_mark(cx, cy, R, mono=None, tile=None):
-    """The conversation pit from above: three squircles around an ember, open where you walk in."""
+    """The mark: the o alone, cream on the indigo tile (or in one color, no tile)."""
+    m = o_metrics()
+    r_out = R * 0.93
+    stem = r_out * m["stem"] / ((m["xmax"] - m["xmin"]) / 2)      # the letter's own proportion
     el = []
     if tile:
         el.append(f'<rect x="{cx-R*1.25:.1f}" y="{cy-R*1.25:.1f}" width="{R*2.5:.1f}" '
                   f'height="{R*2.5:.1f}" rx="{R*0.42:.1f}" fill="{tile}"/>')
-    for r, col in zip(RINGS, ARCS):
-        el.append(f'<path d="{squircle_c(cx, cy, R * r)}" fill="none" stroke="{mono or col}" '
-                  f'stroke-width="{R*STROKE:.1f}" stroke-linecap="round" stroke-linejoin="round"/>')
-    el.append(f'<circle cx="{cx}" cy="{cy}" r="{R*EMBER_R:.1f}" fill="{mono or EMBER}"/>')
+    el.append(pit_o(cx, cy, r_out, stem, CREAM, mono))
     return "\n".join(el)
 
 
@@ -120,28 +118,57 @@ def svg(w, h, body, bg=None):
             + (f'<rect width="{w}" height="{h}" fill="{bg}"/>\n' if bg else '') + body + '\n</svg>\n')
 
 
-def lockup(bg, ink, tag_ink, tile):
-    paths, ww = word_paths("cozy", 150)
-    wm = "\n".join(f'<path d="{p}" fill="{ink}"/>' for p in paths)
-    body = pit_mark(118, 118, 72, tile=tile)
-    body += f'\n<g transform="translate(236 158)">{wm}</g>'
-    body += (f'\n<text x="239" y="234" font-family="URW Gothic, ITC Avant Garde Gothic, sans-serif" '
-             f'font-size="21" letter-spacing="3" fill="{tag_ink}">{TAGLINE}</text>')
-    return svg(880, 262, body, bg=bg)
+WORD_SIZE, WORD_X, WORD_BASE, WORD_TRACK = 190, 60.0, 172.0, -0.01
+TAG_TRACK = 0.14                 # the tagline's letterspacing, in em
+
+
+def wordmark(ink):
+    """c, the pit, z, y — returns (svg body, x where the word ends)"""
+    m, x, body = o_metrics(), WORD_X, []
+    f = TTFont(FONT); cmap, hmtx, upm = f.getBestCmap(), f['hmtx'], f['head'].unitsPerEm
+    for ch in "cozy":
+        if ch == "o":
+            r = (m["xmax"] - m["xmin"]) / 2 * WORD_SIZE
+            cx = x + (m["xmin"] + m["xmax"]) / 2 * WORD_SIZE
+            cy = WORD_BASE - (m["ymin"] + m["ymax"]) / 2 * WORD_SIZE
+            body.append(pit_o(cx, cy, r, m["stem"] * WORD_SIZE, ink))
+        else:
+            ds, _ = glyph_paths(FONT, ch, WORD_SIZE, 0, x, WORD_BASE)
+            body += [f'<path d="{d}" fill="{ink}"/>' for d in ds]
+        x += hmtx[cmap[ord(ch)]][0] / upm * WORD_SIZE + WORD_TRACK * WORD_SIZE
+    return "\n".join(body), x
+
+
+def tagline(x, y, width, color, cap=21.0):
+    """the tagline as paths, set to span `width` (never larger than cap)"""
+    _, w100 = glyph_paths(FONT_TAG, TAGLINE, 100, TAG_TRACK, 0, 0)
+    size = min(cap, 100 * width / w100)
+    ds, _ = glyph_paths(FONT_TAG, TAGLINE, size, TAG_TRACK, x, y)
+    return "\n".join(f'<path d="{d}" fill="{color}"/>' for d in ds)
+
+
+def lockup_body(ink, tag_ink):
+    word, x_end = wordmark(ink)
+    return word + "\n" + tagline(WORD_X + 6, 248, x_end - WORD_X - 14, tag_ink), x_end + 54, 286
+
+
+LOCKUP_W = 880                   # the band the word is centred in: the width every placement was laid out for
+
+
+def lockup(bg, ink, tag_ink):
+    body, w, h = lockup_body(ink, tag_ink)
+    return svg(LOCKUP_W, h, f'<g transform="translate({(LOCKUP_W - w) / 2:.1f} 0)">\n{body}\n</g>', bg=bg)
 
 
 def og_card():
-    """The social-preview card: the dark lockup, larger, over one line of what Cozy is."""
-    paths, _ = word_paths("cozy", 150)
-    wm = "\n".join(f'<path d="{p}" fill="{CREAM}"/>' for p in paths)
-    body = ('<g transform="translate(56 120.5) scale(1.237)">\n' + pit_mark(118, 118, 72)
-            + f'\n<g transform="translate(236 158)">{wm}</g>'
-            + f'\n<text x="239" y="234" font-family="URW Gothic, ITC Avant Garde Gothic, sans-serif" '
-              f'font-size="21" letter-spacing="3" fill="{EMBER}">{TAGLINE}</text>\n</g>'
-            + f'\n<text x="600" y="543" text-anchor="middle" font-family="DejaVu Sans, Verdana, sans-serif" '
-              f'font-size="24" fill="{CREAM}" fill-opacity="0.78">functional matrix language  ·  C23  ·  '
-              f'runs in your browser</text>')
-    return svg(1200, 630, body, bg=INDIGO)
+    """The social-preview card: the dark wordmark, larger, over one line of what Cozy is."""
+    body, w, h = lockup_body(CREAM, EMBER)
+    k = 1.2
+    return svg(1200, 630,
+               f'<g transform="translate({(1200 - w * k) / 2:.1f} 96) scale({k})">\n{body}\n</g>'
+               f'\n<text x="600" y="543" text-anchor="middle" font-family="DejaVu Sans, Verdana, sans-serif" '
+               f'font-size="24" fill="{CREAM}" fill-opacity="0.78">functional matrix language  ·  C23  ·  '
+               f'runs in your browser</text>', bg=INDIGO)
 
 
 def inline_in_pages(favicon_svg):
@@ -167,8 +194,8 @@ files = {
     "cozy-mark.svg":      svg(256, 256, pit_mark(128, 128, 90, tile=INDIGO)),
     "cozy-favicon.svg":   svg(64, 64, pit_mark(32, 32, 22.5, tile=INDIGO)),
     "cozy-mark-mono.svg": svg(256, 256, pit_mark(128, 128, 90, mono="#000000")),
-    "cozy-logo.svg":      lockup(CREAM, INDIGO, ARCS[1], INDIGO),
-    "cozy-logo-dark.svg": lockup(INDIGO, CREAM, EMBER, None),
+    "cozy-logo.svg":      lockup(CREAM, INDIGO, ARCS[1]),
+    "cozy-logo-dark.svg": lockup(INDIGO, CREAM, EMBER),
 }
 for name, content in files.items():
     open(os.path.join(OUT, name), "w").write(content)

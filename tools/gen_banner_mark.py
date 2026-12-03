@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """gen_banner_mark.py — the logo mark for the REPL's start-up banner.
 
-Writes banner_mark.inc, which repl.c includes, with the mark (brand/: the
-conversation pit from above — three nested squircles around the hearth's
-ember, open on one side) in two forms:
+Writes banner_mark.inc, which repl.c includes, with the mark (brand/: the o
+of "cozy" as the conversation pit from above — the letter's ring, a ring of
+sectional, the hearth's ember — on its dusk-indigo tile) in two forms:
 
   BANNER_MARK_PNG   the mark itself, a small palette PNG (base64), for
                     terminals that draw inline images — the browser
@@ -11,9 +11,10 @@ ember, open on one side) in two forms:
                     curves, scaled by the terminal to 8 rows.
   BANNER_MARK       the fallback everywhere else: the mark in half-block
                     pixels and 24-bit colour, 8 rows by 16 columns (16 x 16
-                    pixels). Each ring is one pixel thick with two clear
-                    pixels to the next, so they stay separate at this size
-                    (a straight downscale of the SVG blurs them together).
+                    pixels). The tile is drawn too, so the cream ring has
+                    its ground on a light terminal as on a dark one. The
+                    rings sit on pixel boundaries (a straight downscale of
+                    the SVG blurs them together).
   BANNER_MARK_COLS  its width, which repl.c lays the wordmark out beside.
 
     python3 tools/gen_banner_mark.py           # regenerate banner_mark.inc
@@ -24,11 +25,14 @@ re-derives the block rows and compares, so it needs neither.
 """
 import math
 
-ARCS = [(0xd9, 0x55, 0x2a), (0x9b, 0x4f, 0x36), (0x8e, 0x33, 0x18)]  # brand palette
-EMBER = (0xf4, 0xa6, 0x3a)
+INDIGO, CREAM = (0x2b, 0x2a, 0x4a), (0xf3, 0xe6, 0xd3)                # brand palette
+ORANGE, EMBER = (0xd9, 0x55, 0x2a), (0xf4, 0xa6, 0x3a)
 SIZE = 16                                # pixels each way: 8 text rows of half-blocks
-HALF = (7.5, 4.5, 1.5)                   # each ring's half-width: pixel centres, 3 apart
-SW, EMBER_HALF, OPENING = 1.0, 1.0, 0.72 # stroke; the ember is the centre 2 x 2; the way in (as in gen_logo.py)
+# Distances from the centre, in pixels, chosen so every edge falls between pixels:
+EMBER_R = 1.0                            # the centre 2 x 2
+SOFA = (1.9, 2.9)                        # the ring of sectional: one pixel
+LETTER = (3.9, 6.1)                      # the o itself: two pixels
+CORNER = 2.6                             # the tile's corner radius
 SS, THRESHOLD = 8, 0.5                   # supersampling, coverage to light a pixel
 
 
@@ -36,14 +40,15 @@ def pixels():
     c = SIZE / 2
 
     def colour(x, y):
-        dx, dy = x - c, y - c
-        if max(abs(dx), abs(dy)) <= EMBER_HALF:
-            return EMBER
-        d = (dx ** 4 + dy ** 4) ** 0.25                      # the squircle's own distance
-        for a, col in zip(HALF, ARCS):
-            if abs(d - a) <= SW / 2 and not (dx > 0 and abs(dy) < OPENING * a):
-                return col
-        return None
+        dx, dy = abs(x - c), abs(y - c)
+        qx, qy = dx - (c - CORNER), dy - (c - CORNER)        # the rounded corners of the tile
+        if qx > 0 and qy > 0 and qx * qx + qy * qy > CORNER * CORNER:
+            return None
+        d = (dx * dx + dy * dy) ** 0.5
+        if d <= EMBER_R: return EMBER
+        if SOFA[0] <= d <= SOFA[1]: return ORANGE
+        if LETTER[0] <= d <= LETTER[1]: return CREAM
+        return INDIGO
 
     grid = []
     for j in range(SIZE):
@@ -88,8 +93,8 @@ def c_rows(grid):
     return rows
 
 
-# The PNG: the favicon's geometry, cropped to the rings, on no background.
-CROP = "9.3 9.3 45.4 45.4"            # x y w h in the 64-unit favicon space
+# The PNG: the favicon itself, cropped to its tile (the corners stay transparent).
+CROP = "3.9 3.9 56.2 56.2"            # x y w h in the 64-unit favicon space
 PNG_WIDTH = 420                       # sharp at 8 rows on a 2x screen
 
 
@@ -98,7 +103,6 @@ def png_bytes():
     from PIL import Image
     svg = open("brand/cozy-favicon.svg").read()
     svg = svg.replace('viewBox="0 0 64 64" width="64" height="64"', f'viewBox="{CROP}"')
-    svg = "\n".join(l for l in svg.split("\n") if not l.startswith("<rect"))   # drop the tile
     png = subprocess.run(["rsvg-convert", "-w", str(PNG_WIDTH)], input=svg.encode(),
                          capture_output=True, check=True).stdout
     img = Image.open(io.BytesIO(png)).convert("RGBA")
