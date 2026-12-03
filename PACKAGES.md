@@ -531,7 +531,9 @@ sparse design waited for, solved without ever forming a dense matrix.
 
 Derivatives as exact language values (design entry 4a). `d(f)` returns
 the derivative of a scalar function as a function; `grad(f)` returns the
-gradient of `f : R^n -> R`, one dual pass per component. Both are
+gradient of `f : R^n -> R`, one dual pass per component (so its cost is
+about 2n evaluations of `f`; `hess` makes n(n+1)/2 passes, each a few
+times dearer). Both are
 machine-exact — dual numbers apply the chain rule through the numeric
 tower itself, so closures, conditionals, and composition all just work.
 This is the gradient infrastructure the optimization capability builds

@@ -1,0 +1,164 @@
+# 0.1.69 — arrays of duals take typed loops instead of one boxed scalar
+# operation per element. The law: THE SAME NUMBERS as the scalar path, bit for
+# bit. So each case here does the operation on the array and again element by
+# element (a scalar operation never enters the array loops), and asks for
+# equality of both parts, not closeness. The data are dyadic (halves,
+# quarters), so matrix products are exact too, in any order of summation.
+let A = dual([1.5; -2; 0.25; 3], [1; 0.5; -2; 7]); let B = dual([2; 4; -0.5; 1.25], [0.5; -1; 3; 2]); let F = [0.5; -4; 2; 0.25]; let K = [2; -1; 3; 4]; let P = dual([1.5; 2; 0.25; 3], [1; 0.5; -2; 7]); let U = dual([0.25; 0.75; 0.125; 0.5], [1; -2; 0.5; 3]); let idx = (1:4)'; let same = fn X, Y -> all(dualval(X) == dualval(Y)) & all(dualeps(X) == dualeps(Y)); let at = fn X, i -> if numel(X) == 1 then X else X[i] end; let ew = fn f, X, Y -> same(f(X, Y), map(fn i -> f(at(X, i), at(Y, i)), idx)); let shapes = fn f -> ew(f, A, B) & ew(f, A, F) & ew(f, F, A) & ew(f, A, K) & ew(f, K, A) & ew(f, A, 2) & ew(f, 2, A) & ew(f, A, 2.5) & ew(f, 2.5, A) & ew(f, A, dual(2, 3)) & ew(f, dual(2, 3), A) & ew(f, F, dual(2, 3)) & ew(f, dual(2, 3), K); let un = fn f, X -> same(f(X), map(fn i -> f(X[i]), idx)); A .* B
+=> [3+2.75eps; -8+4eps; -0.125+1.75eps; 3.75+14.75eps]
+# every shape of operands: dual array with dual array, Float array, Int array,
+# Int, Float and dual scalars, each on either side
+.. shapes(fn x, y -> x + y)
+=> true
+.. shapes(fn x, y -> x - y)
+=> true
+.. shapes(fn x, y -> x .* y)
+=> true
+.. shapes(fn x, y -> x ./ y)
+=> true
+.. shapes(fn x, y -> x .\ y)
+=> true
+.. same(-A, map(fn i -> -A[i], idx))
+=> true
+.. same(A * 2, map(fn i -> A[i] * 2, idx)) & same(2 * A, map(fn i -> 2 * A[i], idx)) & same(A / 4, map(fn i -> A[i] / 4, idx))
+=> true
+# powers: a whole exponent takes the power rule for a base of any sign; anything else needs a positive base
+.. ew(fn x, y -> x .^ y, A, 2) & ew(fn x, y -> x .^ y, A, 3.0) & ew(fn x, y -> x .^ y, A, K) & ew(fn x, y -> x .^ y, A, -1)
+=> true
+.. ew(fn x, y -> x .^ y, P, B) & ew(fn x, y -> x .^ y, P, F) & ew(fn x, y -> x .^ y, P, 0.5) & ew(fn x, y -> x .^ y, P, dual(1.5, 2)) & ew(fn x, y -> x .^ y, 2, A) & ew(fn x, y -> x .^ y, 2.5, A) & ew(fn x, y -> x .^ y, dual(2, 3), A) & ew(fn x, y -> x .^ y, [0.5; 4; 2; 0.25], A)
+=> true
+.. A .^ 2
+=> [2.25+3eps; 4-2eps; 0.0625-1eps; 9+42eps]
+# the functions of one variable
+.. un(exp, A) & un(sin, A) & un(cos, A) & un(tan, A) & un(sinh, A) & un(cosh, A) & un(tanh, A) & un(atan, A) & un(asinh, A)
+=> true
+.. un(log, P) & un(log10, P) & un(log2, P) & un(sqrt, P) & un(asin, U) & un(acos, U) & un(atanh, U) & un(acosh, 1 + P)
+=> true
+.. un(floor, A) & un(ceil, A) & un(round, A) & un(trunc, A) & un(abs, A) & un(cbrt, P) & un(erf, A) & un(erfc, A) & un(gamma, P) & un(lgamma, P)
+=> true
+.. exp(dual([0; 1], [1; 2])) ./ exp(1)
+=> [0.367879+0.367879eps; 1+2eps]
+.. abs(dual([-3; 0; 2], [1; 5; 1]))
+=> [3-1eps; 0+0eps; 2+1eps]
+# missing data stays missing, and stays real: nan is not "outside the domain"
+.. isnan(dualval(log(dual([nan; 1], [1; 1]))))
+=> [true; false]
+# sums: the same additions in the same order, from zero
+.. same(sum(A), 0 + A[1] + A[2] + A[3] + A[4]) & same(mean(A), (0 + A[1] + A[2] + A[3] + A[4]) / 4)
+=> true
+.. sum(A)
+=> 2.75+6.5eps
+.. sumsq(A)
+=> 15.3125+42eps
+.. dual(zeros(0, 1), zeros(0, 1)) + 1
+=> []
+# the general path's arithmetic at the edges: a real is a dual with zero eps, and inf * 0 is nan
+.. let z = dual([inf; 1], [1; 1]) .* [0; 2]; isnan(dualval(z)) & isnan(dualeps(z))
+=> [true; false]
+.. let z = [2; 2] .* dual([inf; 1], [1; 1]); isnan(dualeps(z))
+=> [true; false]
+.. let z = [2; 2] .* dual([inf; 1], [1; 1]); dualval(z)
+=> [inf; 2]
+# matrix products: real products of the value and derivative planes
+.. let M = [1, 2, -0.5, 4; 0.25, -1, 3, 2; 2, 0.5, 1, -3]; same(M * A, map(fn i -> 0 + M[i, 1] * A[1] + M[i, 2] * A[2] + M[i, 3] * A[3] + M[i, 4] * A[4], (1:3)'))
+=> true
+.. let M = [1, 2, -0.5, 4; 0.25, -1, 3, 2; 2, 0.5, 1, -3]; same(A' * M', (M * A)') & same(scalar(B' * A), 0 + B[1] * A[1] + B[2] * A[2] + B[3] * A[3] + B[4] * A[4])
+=> true
+.. let M = dual([1, 2; 3, 4], [1, 0; 0, 1]); let N = dual([0.5, -1; 2, 0.25], [0, 1; 1, 0]); M * N
+=> [4.5+2.5eps, -0.5+0eps; 9.5+6eps, -2+3.25eps]
+.. [1, 2; 3, 4] * dual([1; 2], [1; 0])
+=> [5+1eps; 11+3eps]
+.. dual([1, 2], [1, 0]) * [1, 2; 3, 4]
+=> [7+1eps, 10+2eps]
+.. [1, 2; 3, 4] * dual([1.5; 2], [1; 0])
+=> [5.5+1eps; 12.5+3eps]
+# an answer that is not finite is not trusted to the planes: the general path computes it (0 * inf is nan there)
+.. isnan(dualeps([1, 2; 3, 4] * dual([inf; 1], [1; 1])))
+=> [true; true]
+.. dualval([1, 2; 3, 4] * dual([inf; 1], [1; 1]))
+=> [inf; inf]
+# what the loops do not take goes to the general path, which gives its answer or its error
+dual([1; -1], [1; 1]) .^ 0.5
+=> !dual power: base must be positive
+sqrt(dual([4; -1], [1; 1]))
+=> !sqrt: dual input is negative
+log(dual([1; -1], [1; 1]))
+=> !log: dual input outside the real domain
+log2(dual([1; -1], [1; 1]))
+=> !log2: dual input outside the real domain
+gamma(dual([2; 0], [1; 1]))
+=> !digamma: pole
+dual([1; 2; 3; 4], [1; 1; 1; 1]) + [true; false; true; true]
+=> !arithmetic on non-numbers (Dual, Bool)
+dual([1; 2; 3; 4], [1; 1; 1; 1]) + hdual([1; 2; 3; 4], [1; 0; 0; 0], [0; 1; 0; 0])
+=> !dual and hyper-dual do not mix
+dual([1; 2; 3; 4], [1; 1; 1; 1]) + [1+2i; 3; 4; 5]
+=> !dual and complex do not mix
+dual([1; 2; 3; 4], [1; 1; 1; 1]) + [1; 2; 3]
+=> !shape mismatch: 4x1 vs 3x1
+dual([1, 2], [1, 1]) * hdual([1; 2], [1; 0], [0; 1])
+=> !dual and hyper-dual do not mix
+dual([1, 2], [1, 1]) * [1+2i; 3]
+=> !dual and complex do not mix
+dual([1, 2], [1, 1]) * dual([1; 2; 3], [1; 1; 1])
+=> !matmul inner dimensions disagree: 1x2 * 3x1
+# a Bool matrix across from a Float one multiplies as ones and zeros (it read as garbage until 0.1.69)
+[true, false] * [1.5; 2.5]
+=> [1.5]
+[1.5, 2.5] * [true; true]
+=> [4]
+# ---- hyper-duals: the same, with all four parts compared ----
+let A = hdual([1.5; -2; 0.25; 3], [1; 0.5; -2; 7], [0.5; 1; 2; -1], [3; -1; 0.5; 2]); let B = hdual([2; 4; -0.5; 1.25], [0.5; -1; 3; 2], [1; 0.25; -2; 4]); let F = [0.5; -4; 2; 0.25]; let K = [2; -1; 3; 4]; let P = hdual([1.5; 2; 0.25; 3], [1; 0.5; -2; 7], [0.5; 1; 2; -1]); let U = hdual([0.25; 0.75; 0.125; 0.5], [1; -2; 0.5; 3], [2; 1; -1; 0.5]); let S = hdual(2, 3, -1); let idx = (1:4)'; let e1 = fn X -> map(fn i -> hdual12(at(X, i) * hdual(0, 0, 1)), (1:numel(X))'); let e2 = fn X -> map(fn i -> hdual12(at(X, i) * hdual(0, 1, 0)), (1:numel(X))'); let at = fn X, i -> if numel(X) == 1 then X else X[i] end; let same = fn X, Y -> all(hdualval(X) == hdualval(Y)) & all(hdual12(X) == hdual12(Y)) & all(e1(X) == e1(Y)) & all(e2(X) == e2(Y)); let ew = fn f, X, Y -> same(f(X, Y), map(fn i -> f(at(X, i), at(Y, i)), idx)); let shapes = fn f -> ew(f, A, B) & ew(f, A, F) & ew(f, F, A) & ew(f, A, K) & ew(f, K, A) & ew(f, A, 2) & ew(f, 2, A) & ew(f, A, 2.5) & ew(f, 2.5, A) & ew(f, A, S) & ew(f, S, A) & ew(f, F, S) & ew(f, S, K); let un = fn f, X -> same(f(X), map(fn i -> f(X[i]), idx)); A .* B
+=> [3+2.75eps1+2.5eps2+7.25eps12; -8+4eps1+3.5eps2-4.875eps12; -0.125+1.75eps1-1.5eps2+9.75eps12; 3.75+14.75eps1+10.75eps2+28.5eps12]
+.. [e1(A)', e2(A)']
+=> [1, 0.5, -2, 7, 0.5, 1, 2, -1]
+.. shapes(fn x, y -> x + y) & shapes(fn x, y -> x - y)
+=> true
+.. shapes(fn x, y -> x .* y)
+=> true
+.. shapes(fn x, y -> x ./ y) & shapes(fn x, y -> x .\ y)
+=> true
+.. same(-A, map(fn i -> -A[i], idx))
+=> true
+.. ew(fn x, y -> x .^ y, A, 2) & ew(fn x, y -> x .^ y, A, 3.0) & ew(fn x, y -> x .^ y, A, K) & ew(fn x, y -> x .^ y, A, -1)
+=> true
+.. ew(fn x, y -> x .^ y, P, B) & ew(fn x, y -> x .^ y, P, F) & ew(fn x, y -> x .^ y, P, 0.5) & ew(fn x, y -> x .^ y, P, S) & ew(fn x, y -> x .^ y, 2, A) & ew(fn x, y -> x .^ y, 2.5, A) & ew(fn x, y -> x .^ y, S, A)
+=> true
+.. un(exp, A) & un(sin, A) & un(cos, A) & un(tan, A) & un(sinh, A) & un(cosh, A) & un(tanh, A) & un(atan, A) & un(asinh, A)
+=> true
+.. un(log, P) & un(log10, P) & un(log2, P) & un(sqrt, P) & un(asin, U) & un(acos, U) & un(atanh, U) & un(acosh, 1 + P)
+=> true
+.. un(floor, A) & un(ceil, A) & un(round, A) & un(trunc, A) & un(abs, A) & un(cbrt, P) & un(erf, A) & un(erfc, A)
+=> true
+.. same(sum(A), 0 + A[1] + A[2] + A[3] + A[4]) & same(mean(A), (0 + A[1] + A[2] + A[3] + A[4]) / 4)
+=> true
+.. sum(A)
+=> 2.75+6.5eps1+2.5eps2+4.5eps12
+.. let M = [1, 2, -0.5, 4; 0.25, -1, 3, 2; 2, 0.5, 1, -3]; same(M * A, map(fn i -> 0 + M[i, 1] * A[1] + M[i, 2] * A[2] + M[i, 3] * A[3] + M[i, 4] * A[4], (1:3)')) & same(A' * M', (M * A)') & same(scalar(B' * A), 0 + B[1] * A[1] + B[2] * A[2] + B[3] * A[3] + B[4] * A[4])
+=> true
+.. hdual12([1, 2; 3, 4] * hdual([inf; 1], [1; 1], [1; 1]))
+=> [nan; nan]
+# the gradient and the Hessian of a likelihood, through the loops, against the formulas
+load("autodiff"); let X = [1, 0.5; 1, -1; 1, 2; 1, 0.25]; let c = [1; 0; 3; 1]; let f = fn t -> -sum(c .* (X * t) - exp(X * t)); let t0 = [0.25; 0.5]; max(abs(grad(f)(t0) + X' * (c - exp(X * t0)))) < 1e-14
+=> true
+.. max(max(abs(hess(f)(t0) - X' * (tile(exp(X * t0), X) .* X)))) < 1e-13
+=> true
+
+# what the loops do not take goes to the general path, which gives its answer or its error
+hdual([1; -1], [1; 1], [1; 1]) .^ 0.5
+=> !hyper-dual power: base must be positive
+sqrt(hdual([4; -1], [1; 1], [1; 1]))
+=> !sqrt: dual input is negative
+log(hdual([1; -1], [1; 1], [1; 1]))
+=> !log: dual input outside the real domain
+lgamma(hdual([2.0; 3.0], [1; 1], [1; 1]))
+=> !lgamma: second derivative needs trigamma
+# and the loops are taken. A dual operation on 400000 elements costs about twice the Float
+# one (it moves twice the memory); through the general path it cost twenty to thirty times.
+# Each time is the best of five runs, so a busy machine does not decide it.
+let v = rand(400000, 1); let d = dual(v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); r(8, fn -> v - v, fn -> d - d) & r(8, fn -> v .* v, fn -> d .* d) & r(8, fn -> sum(v), fn -> sum(d)) & r(5, fn -> exp(v), fn -> exp(d))
+=> true
+let v = rand(400000, 1); let d = hdual(v, v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); r(15, fn -> v - v, fn -> d - d) & r(10, fn -> sum(v), fn -> sum(d))
+=> true
+let X = rand(2000, 40); let t = rand(40, 1); let d = dual(t, t); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); best(fn -> X * d) < 5 * best(fn -> X * t)
+=> true

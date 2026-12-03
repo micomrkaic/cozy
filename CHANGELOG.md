@@ -1,5 +1,69 @@
 # Cozy changelog
 
+## 0.1.69 — the word is the logo; arrays of duals at speed
+
+### Changed
+- **Gradients and Hessians by dual numbers are about twenty times faster.**
+  An operation on an array of duals used to box every element and send it
+  through the scalar code. It now runs in a typed loop, as Float arrays do.
+  Measured on a Poisson likelihood with OpenBLAS (N observations, k
+  parameters; the analytic gradient is there for scale):
+
+  | | 0.1.68 | 0.1.69 |
+  |---|---|---|
+  | `grad`, N = 2000, k = 20 | 48 ms | 3 ms |
+  | `hess`, N = 2000, k = 20 | 628 ms | 64 ms |
+  | `grad`, N = 20000, k = 50 | 3.0 s | 0.14 s |
+  | `grad`, N = 20000, k = 100 | 11.1 s | 0.52 s (analytic: 0.03 s) |
+
+  - What takes the loops, for duals and hyper-duals alike: `+ - .* ./ .\ .^`
+    and unary minus (array with array, with a Float or Int array, with a
+    scalar on either side); `exp log log2 log10 sqrt abs sin cos tan sinh
+    cosh tanh asin acos atan asinh acosh atanh cbrt erf erfc gamma lgamma
+    floor ceil round trunc`; `sum(A)`, `mean(A)`, `sumsq(A)`; and the
+    matrix product `*`.
+  - **The numbers do not change.** The elementwise loops, the functions and
+    the sums call the same arithmetic as the scalar code, on the same
+    operands in the same order, so results are identical to the bit
+    (`tests/100_dual_arrays.test` checks every operator, every operand shape
+    and every function against the element-by-element computation, for
+    equality). Anything a loop does not handle (a Bool or a String across
+    from a dual, dual with hyper-dual, a power or a root that would be
+    complex) goes to the old code, which gives the same answer or the same
+    error as before.
+  - The matrix product is the one exception: it is computed as real
+    products of the value and derivative parts (through the BLAS when there
+    is one), so it agrees with the old code to rounding, as the Float
+    product already did. If any entry of the answer is not finite, the old
+    code computes the product instead, so `inf` and `nan` behave as before.
+  - What is not changed: `grad` still makes one pass per parameter, so its
+    cost grows with k (about 2 evaluations of f per parameter now; it was
+    about 10). Removing that needs reverse mode (a tape), which is a
+    separate decision (design entry 37).
+  - Still on the old code for dual arrays: `sum(A, dim)` and the other
+    reductions, comparisons, indexing, transpose.
+- **A Float matrix product no longer copies its operands.** `X * t` with a
+  20000-by-50 `X` took 2.6 ms and takes 0.9 ms.
+- **The logo is the word alone** (owner's choice): "cozy" in a fat soft
+  serif with two stacked drop shadows, in the same palette. The ringed o of
+  0.1.68 is dropped: a ringed dot is a bullseye, and that is another
+  company's well-known mark.
+  - Where a mark is needed alone (app icon, favicon, REPL banner) it is the
+    **c**, cream on the indigo tile.
+  - The typefaces are Caprasimo (the word) and Poppins Light (the tagline),
+    both under the SIL Open Font License and kept in `brand/fonts/` with
+    their licences. The generator no longer needs a font installed.
+  - New file: `brand/cozy-logo-mono.svg`, the word in one color without
+    shadows.
+  - Regenerated everywhere the logo appears: `brand/`, the README, the web
+    pages' header mark, favicons and social card, the REPL banner, the title
+    pages of the three PDFs.
+
+### Fixed
+- **A Bool matrix times a Float matrix gave garbage.** `[true, false] *
+  [1.5; 2.5]` printed `[9.88131e-324]`; it is `[1.5]`. (Bool with Int was
+  right.) Found while rewriting the product; in the language since 0.0.47.
+
 ## 0.1.68 — the o is the pit: the logo, again
 
 ### Changed

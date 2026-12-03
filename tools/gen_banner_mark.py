@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """gen_banner_mark.py — the logo mark for the REPL's start-up banner.
 
-Writes banner_mark.inc, which repl.c includes, with the mark (brand/: the o
-of "cozy" as the conversation pit from above — the letter's ring, a ring of
-sectional, the hearth's ember — on its dusk-indigo tile) in two forms:
+Writes banner_mark.inc, which repl.c includes, with the mark (brand/: the c
+of the wordmark, cream with its orange shadow, on the dusk-indigo tile) in
+two forms:
 
   BANNER_MARK_PNG   the mark itself, a small palette PNG (base64), for
                     terminals that draw inline images — the browser
@@ -11,10 +11,10 @@ sectional, the hearth's ember — on its dusk-indigo tile) in two forms:
                     curves, scaled by the terminal to 8 rows.
   BANNER_MARK       the fallback everywhere else: the mark in half-block
                     pixels and 24-bit colour, 8 rows by 16 columns (16 x 16
-                    pixels). The tile is drawn too, so the cream ring has
-                    its ground on a light terminal as on a dark one. The
-                    rings sit on pixel boundaries (a straight downscale of
-                    the SVG blurs them together).
+                    pixels). The c is drawn by hand for this size (ART,
+                    below): a downscale of the real letter is ten pixels of
+                    mush. The tile is drawn too, so the cream letter has
+                    its ground on a light terminal as on a dark one.
   BANNER_MARK_COLS  its width, which repl.c lays the wordmark out beside.
 
     python3 tools/gen_banner_mark.py           # regenerate banner_mark.inc
@@ -25,43 +25,46 @@ re-derives the block rows and compares, so it needs neither.
 """
 import math
 
-INDIGO, CREAM = (0x2b, 0x2a, 0x4a), (0xf3, 0xe6, 0xd3)                # brand palette
-ORANGE, EMBER = (0xd9, 0x55, 0x2a), (0xf4, 0xa6, 0x3a)
-SIZE = 16                                # pixels each way: 8 text rows of half-blocks
-# Distances from the centre, in pixels, chosen so every edge falls between pixels:
-EMBER_R = 1.0                            # the centre 2 x 2
-SOFA = (1.9, 2.9)                        # the ring of sectional: one pixel
-LETTER = (3.9, 6.1)                      # the o itself: two pixels
-CORNER = 2.6                             # the tile's corner radius
-SS, THRESHOLD = 8, 0.5                   # supersampling, coverage to light a pixel
+INDIGO, CREAM, ORANGE = (0x2b, 0x2a, 0x4a), (0xf3, 0xe6, 0xd3), (0xd9, 0x55, 0x2a)   # brand palette
+
+# The tile and the letter, one character per pixel: ' ' nothing (the tile's
+# rounded corners), '.' tile, 'C' the letter. The shadow is not drawn here:
+# it is the letter moved one pixel down and right, wherever the letter is not.
+# The top terminal is a pixel heavier than the bottom one, as the typeface's
+# ball terminal is.
+ART = [
+    "  ............  ",
+    " .............. ",
+    "................",
+    ".....CCCCCC.....",
+    "....CCCCCCCC....",
+    "...CCCC..CCCC...",
+    "...CCC...CCCC...",
+    "...CCC..........",
+    "...CCC..........",
+    "...CCC....CCC...",
+    "...CCCC..CCCC...",
+    "....CCCCCCCC....",
+    ".....CCCCCC.....",
+    "................",
+    " .............. ",
+    "  ............  ",
+]
 
 
 def pixels():
-    c = SIZE / 2
-
-    def colour(x, y):
-        dx, dy = abs(x - c), abs(y - c)
-        qx, qy = dx - (c - CORNER), dy - (c - CORNER)        # the rounded corners of the tile
-        if qx > 0 and qy > 0 and qx * qx + qy * qy > CORNER * CORNER:
-            return None
-        d = (dx * dx + dy * dy) ** 0.5
-        if d <= EMBER_R: return EMBER
-        if SOFA[0] <= d <= SOFA[1]: return ORANGE
-        if LETTER[0] <= d <= LETTER[1]: return CREAM
-        return INDIGO
-
+    n = len(ART)
+    assert all(len(r) == n for r in ART) and n % 2 == 0
+    letter = lambda i, j: 0 <= i < n and 0 <= j < n and ART[j][i] == "C"
     grid = []
-    for j in range(SIZE):
+    for j in range(n):
         row = []
-        for i in range(SIZE):
-            hits = {}
-            for a in range(SS):
-                for b in range(SS):
-                    col = colour(i + (a + .5) / SS, j + (b + .5) / SS)
-                    if col:
-                        hits[col] = hits.get(col, 0) + 1
-            lit = hits and sum(hits.values()) >= THRESHOLD * SS * SS
-            row.append(max(hits, key=hits.get) if lit else None)
+        for i in range(n):
+            ch = ART[j][i]
+            if ch == " ": row.append(None)
+            elif ch == "C": row.append(CREAM)
+            elif letter(i - 1, j - 1): row.append(ORANGE)
+            else: row.append(INDIGO)
         grid.append(row)
     return grid
 
