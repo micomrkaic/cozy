@@ -63,6 +63,10 @@
 - **A Bool matrix times a Float matrix gave garbage.** `[true, false] *
   [1.5; 2.5]` printed `[9.88131e-324]`; it is `[1.5]`. (Bool with Int was
   right.) Found while rewriting the product; in the language since 0.0.47.
+- **A matrix product that ended in an error leaked memory.** A product with
+  no meaning (dual with complex, a Bool matrix with a dual one) raised its
+  error without releasing the cells it had built. Found by the sanitizer
+  run on the new tests; as old as the product.
 
 ## 0.1.68 — the o is the pit: the logo, again
 

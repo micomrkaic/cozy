@@ -1103,6 +1103,39 @@ static const double *real_plane(const ArrObj *a, size_t n, double **own)
     return true;
 }
 
+/* The general product: one boxed scalar operation per multiply and per add.
+ * It is the definition, and what computes the products the typed paths hand
+ * back; it is also where a mixture that has no product raises (dual with
+ * complex, a Bool across from a dual), so the cells built so far are released
+ * on the way out. (Until 0.1.69 they were not: the error leaked them.) Kept
+ * out of line so that matmul itself holds nothing across a setjmp. */
+[[gnu::noinline]] static Value matmul_boxed(Interp *I, const ArrObj *x, const ArrObj *y)
+{
+    uint32_t m = x->rows, k = x->cols, nn = y->cols;
+    size_t cells = (size_t)m * nn;
+    Value *tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    volatile size_t done = 0;
+    if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* a product raised */
+    for (uint32_t i = 0; i < m; i++)
+        for (uint32_t j = 0; j < nn; j++) {
+            Value acc = val_int(0);
+            for (uint32_t t = 0; t < k; t++) {
+                Value aik = arr_get(x, (size_t)i * k + t);
+                Value bkj = arr_get(y, (size_t)t * nn + j);
+                Value prod = scalar_arith_k(I, AR_MUL, aik, bkj);
+                Value sum  = scalar_arith_k(I, AR_ADD, acc, prod);
+                acc = sum;
+            }
+            tmp[(size_t)i * nn + j] = acc;
+            done = (size_t)i * nn + j + 1;
+        }
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    Value r = pack_array(tmp, cells, m, nn);
+    free(tmp);
+    return r;
+}
+
 static Value matmul(Interp *I, Value a, Value b)
 {
     ArrObj *x = as_arr(a), *y = as_arr(b);
@@ -1110,7 +1143,6 @@ static Value matmul(Interp *I, Value a, Value b)
         runtime_error(I, "matmul inner dimensions disagree: %ux%u * %ux%u%s",
                       x->rows, x->cols, y->rows, y->cols, hint_1x1(x->rows, x->cols, y->rows, y->cols));
     uint32_t m = x->rows, k = x->cols, nn = y->cols;
-    size_t cells = (size_t)m * nn;
     /* entry 10 phase 3 (the owner's 12-second A*A): the boxed loop below
      * runs one refcounted scalar_arith per multiply — typed paths first.
      * Int stays int with the documented wrap semantics. Duals and
@@ -1173,22 +1205,7 @@ static Value matmul(Interp *I, Value a, Value b)
         free(Az); free(Bz);
         return out;
     }
-    Value *tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
-    for (uint32_t i = 0; i < m; i++)
-        for (uint32_t j = 0; j < nn; j++) {
-            Value acc = val_int(0);
-            for (uint32_t t = 0; t < k; t++) {
-                Value aik = arr_get(x, (size_t)i * k + t);
-                Value bkj = arr_get(y, (size_t)t * nn + j);
-                Value prod = scalar_arith_k(I, AR_MUL, aik, bkj);
-                Value sum  = scalar_arith_k(I, AR_ADD, acc, prod);
-                acc = sum;
-            }
-            tmp[(size_t)i * nn + j] = acc;
-        }
-    Value r = pack_array(tmp, cells, m, nn);
-    free(tmp);
-    return r;
+    return matmul_boxed(I, x, y);
 }
 
 static Value mldivide(Interp *I, Value A, Value B);
