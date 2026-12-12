@@ -58,7 +58,7 @@ jobs:
     # owner's machines run distributions ahead of ubuntu-24.04, and 0.1.69 did
     # not build on one of them: a -Wclobbered that GCC 13 and 14 do not raise
     # (PLAYBOOK, "Trap: the warning that follows the register allocator").
-    # gcc:15 is that machine's compiler (15.2); gcc:latest is whatever comes next.
+    # gcc:15 is that machine's series (it runs 15.2); gcc:latest is whatever comes next.
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
