@@ -928,7 +928,7 @@ static Value elementwise(Interp *I, Arith kind, Value a, Value b)
     if (ew_fast(kind, a, b, rows, cols, &fast)) return fast;
     if (dual_ew_fast(kind, a, b, rows, cols, &fast)) return fast;
     size_t n = (size_t)rows * cols;
-    Value *tmp = n ? malloc(n * sizeof *tmp) : nullptr;
+    Value *volatile tmp = n ? malloc(n * sizeof *tmp) : nullptr;
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     volatile size_t done = 0;
     if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* mixed-kind element raises */
@@ -1113,7 +1113,7 @@ static const double *real_plane(const ArrObj *a, size_t n, double **own)
 {
     uint32_t m = x->rows, k = x->cols, nn = y->cols;
     size_t cells = (size_t)m * nn;
-    Value *tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
+    Value *volatile tmp = cells ? malloc(cells * sizeof *tmp) : nullptr;
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     volatile size_t done = 0;
     if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* a product raised */
@@ -2065,7 +2065,7 @@ static Value map_unary(Interp *I, Value v, Value (*f)(Interp *, Value))
     if (is_array(v)) {
         ArrObj *a = as_arr(v);
         size_t nn = (size_t)a->rows * a->cols;
-        Value *tmp = nn ? malloc(nn * sizeof *tmp) : nullptr;
+        Value *volatile tmp = nn ? malloc(nn * sizeof *tmp) : nullptr;
         jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
         volatile size_t done = 0;
         if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* an element raised */
@@ -2198,7 +2198,7 @@ static Value reduce_dim(Interp *I, ArrObj *a, int dim, Value init,
     if (seed && ((dim == 1 && R == 0) || (dim == 2 && C == 0)))
         runtime_error(I, "reduction over an empty dimension");
     uint32_t outn = (dim == 1) ? C : R;
-    Value *tmp = malloc(sizeof(Value) * (outn ? outn : 1));
+    Value *volatile tmp = malloc(sizeof(Value) * (outn ? outn : 1));
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     volatile size_t done = 0;
     if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* a fold raised */
@@ -8069,7 +8069,7 @@ static Value bi_kron(Interp *I, Value *args, uint32_t n)
     if (R > 100000000ULL || C > 100000000ULL || R * C > 100000000ULL)
         runtime_error(I, "kron: result too large (%llux%llu)", (unsigned long long)R, (unsigned long long)C);
     size_t cells = (size_t)(R * C);
-    Value *tmp = malloc((cells ? cells : 1) * sizeof *tmp);
+    Value *volatile tmp = malloc((cells ? cells : 1) * sizeof *tmp);
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     volatile size_t done = 0;
     if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);
@@ -8141,7 +8141,7 @@ static Value map_binary(Interp *I, Value a, Value b, Value (*f)(Interp *, Value,
     bool aa, ba; uint32_t rows, cols;
     ew_dims(I, a, b, &aa, &ba, &rows, &cols);
     size_t nn = (size_t)rows * cols;
-    Value *tmp = nn ? malloc(nn * sizeof *tmp) : nullptr;
+    Value *volatile tmp = nn ? malloc(nn * sizeof *tmp) : nullptr;
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     volatile size_t done = 0;
     if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);
