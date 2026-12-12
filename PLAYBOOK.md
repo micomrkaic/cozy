@@ -512,3 +512,22 @@ builds with GCC 15 and with the newest GCC (the gcc-latest job, images
 gcc:15 and gcc:latest), because the owner's machines run distributions
 ahead of the runner's. Remedy on a
 machine that meets a new warning before CI does: make WERROR=.
+
+### Trap: the polite skip that needed the tool to say so (0.1.70)
+
+The browser tests skip when Playwright is absent, and said so in their
+first lines of JavaScript. The recipe ran them as `node tests/...js`. On
+the owner's X1, which has no node, `./deploy.sh` passed 2381 goldens and
+every other check and then died: "make: node: No such file or directory".
+The skip was written inside the thing that could not start. CI never saw
+it: every runner has node. (Same shape as the emacs drift check, 0.0.12:
+that one was dead where emacs was missing; this one was fatal.)
+
+Laws. (1) The suite requires bash, sh, python3 and timeout, and nothing
+else by name. An optional tool is reached through a script that looks for
+it first (tests/run_browser.sh, tests/run_emacs.sh) and decides: skip, or
+fail where the environment says the tool is required. (2) The rule is
+checked, not remembered: tools/check_suite_tools.py reads the test recipe
+and refuses any other program name, and runs the wrapper with an empty
+PATH for both verdicts. (3) A skip is tested where the thing is missing;
+"it skips politely" claimed from a machine that has the tool is a guess.

@@ -24,6 +24,18 @@
   - Nothing changes at run time. On a machine that meets a new warning
     before CI does: `make WERROR=` (PLAYBOOK, "Trap: the warning that
     follows the register allocator").
+- **`make test`, and so `./deploy.sh`, failed on a machine without node.**
+  The browser tests skip when Playwright is missing, but the recipe named
+  `node` itself, so with no node installed make stopped with "node: No such
+  file or directory" after everything else had passed. They now run through
+  `tests/run_browser.sh`, which looks for node first and skips without it
+  (or fails where `COZY_REQUIRE_BROWSER` is set, as in CI). A new check in
+  the suite, `tools/check_suite_tools.py`, refuses a `test` recipe that
+  names any program other than bash, sh, python3 or timeout, and runs the
+  wrapper with an empty PATH to see that it skips.
+- A `.cozy_history` file had been committed at the top of the repository (a
+  session's history, written there because HOME was unset). It is removed
+  and ignored.
 
 ## 0.1.69 — the word is the logo; arrays of duals at speed
 

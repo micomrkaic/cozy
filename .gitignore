@@ -8,3 +8,6 @@ vmtest-asan
 *.o
 *.d
 __pycache__/
+# the REPL writes its history to $HOME; with HOME unset it lands in the
+# current directory, and one such file was committed by accident (0.1.69)
+.cozy_history
