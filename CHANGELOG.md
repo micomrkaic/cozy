@@ -1,5 +1,30 @@
 # Cozy changelog
 
+## 0.1.70 — a build that does not depend on the register allocator
+
+### Fixed
+- **0.1.69 did not build on one of the owner's machines.** GCC there stopped
+  in `eval.c` (`matmul_boxed`: "variable 'tmp' might be clobbered by
+  'longjmp'", `-Wclobbered`, an error under `-Werror`). CI's GCC 13 and 14
+  do not raise it at `-O2`. The warning is decided after register
+  allocation, so which locals it names depends on the compiler version and
+  the `-O` level: at `-O1`, GCC 13 and 14 name `st` in `vm_take`, GCC 14 also
+  `m` in `bi_demean`, and neither names `tmp`. All three are set before
+  their `setjmp` and not changed after it, which C defines; the binary was
+  never wrong.
+  - The buffer pointer the error handler reads is now `Value *volatile tmp`
+    at all six `array_build_abort` sites, beside `volatile size_t done`.
+    Everything the handler reads is volatile; no compiler has to be trusted
+    with it.
+  - `-Wclobbered` stays a warning and is no longer an error
+    (`-Wno-error=clobbered`), where the compiler has it. Clang does not, and
+    refuses the flag under `-Werror`, so the Makefile asks first.
+  - CI has a new job that builds both configurations with the newest GCC
+    (the `gcc:latest` image), warnings as errors.
+  - Nothing changes at run time. On a machine that meets a new warning
+    before CI does: `make WERROR=` (PLAYBOOK, "Trap: the warning that
+    follows the register allocator").
+
 ## 0.1.69 — the word is the logo; arrays of duals at speed
 
 ### Changed

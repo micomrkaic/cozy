@@ -485,3 +485,29 @@ Two laws. A version is released when its tag exists, and a tag is made
 only by deploy.sh on a tree that just passed. And a release tool may read
 the tree it certifies but must not write it — a tool that edits what it is
 about to stamp is certifying its own output.
+
+### Trap: the warning that follows the register allocator (0.1.70)
+
+0.1.69 passed CI and would not build on the owner's X1: `eval.c: variable
+'tmp' might be clobbered by 'longjmp'` in matmul_boxed, fatal under
+-Werror. -Wclobbered (part of GCC's -Wextra) is computed after register
+allocation: it names a local that is live across a setjmp and happens to
+have landed in a register. Its verdict is therefore a property of the
+compiler version and the -O level, not of the source. Measured: at -O2,
+GCC 13 and 14 name nothing; at -O1 and -Os both name `st` in vm_take, GCC
+14 also `m` in bi_demean, and neither names `tmp`; the X1's GCC names
+`tmp` at -O2. All three
+are assigned before their setjmp and never after, which C defines (only a
+non-volatile local CHANGED between setjmp and longjmp is indeterminate).
+The setjmp bugs this project did have (LESSONS, four of them) were of the
+other kind: assigned after the setjmp, read in the handler.
+
+Laws. (1) In the guard idiom everything the handler reads is volatile:
+`Value *volatile tmp` (the pointer is volatile, so the word goes after the
+star) beside `volatile size_t done`. (2) A warning whose verdict depends
+on the register allocator is not an error: -Wno-error=clobbered, where the
+compiler has it. Clang does not and refuses the flag under -Werror, so the
+Makefile probes for it — any compiler-specific flag gets a probe. (3) CI
+builds with the newest GCC (the gcc-latest job, image gcc:latest), because
+the owner's machines run distributions ahead of the runner's. Remedy on a
+machine that meets a new warning before CI does: make WERROR=.

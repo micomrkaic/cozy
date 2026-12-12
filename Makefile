@@ -14,6 +14,17 @@ CC      ?= cc
 STD     ?= c2x
 WERROR  ?= -Werror
 CFLAGS   = -std=$(STD) -Wall -Wextra $(WERROR) -O2
+# -Wclobbered (in GCC's -Wextra) is decided after register allocation: which
+# locals it names changes with the GCC version and the -O level, and every
+# one it has named here was set before its setjmp and not changed after
+# (PLAYBOOK, "Trap: the warning that follows the register allocator"). It
+# stays a warning and stops being an error. Clang has no such warning and
+# refuses the flag under -Werror, so the compiler is asked first.
+ifneq ($(WERROR),)
+  ifeq ($(shell $(CC) -Werror -Wno-error=clobbered -E -xc /dev/null >/dev/null 2>&1 && echo yes),yes)
+    CFLAGS += -Wno-error=clobbered
+  endif
+endif
 ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 LDFLAGS ?=
 SRCS     = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c repl.c lineedit.c main.c sparse.c kalman.c linalg_tier0.c serve.c
