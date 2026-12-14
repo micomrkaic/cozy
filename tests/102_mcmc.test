@@ -1,0 +1,145 @@
+# packages/dist.cz — MCMC (0.1.71, design entry 38): mcmc.metropolis, mcmc.ess,
+# mcmc.rhat, mcmc.summary.
+#
+# The diagnostics are exact functions of the draws, so they are held to
+# ArviZ's values (ess method "mean", rhat method "split") on a file of chains
+# that tests/ref_dist.py --golden writes: tests/data/mcmc_chains.csv, four
+# AR(1) chains of 250, one after another.
+#
+# The sampler is held to posteriors known in closed form. Its draws are
+# reproducible under rng on one machine, but an accept/reject decision can
+# turn on the last bit of an exp or a matrix product, so across backends and
+# platforms the chains may differ: every assertion on draws is closeness to
+# the exact answer with a margin of five standard errors or more, never
+# printed digits.
+
+# --- ess and rhat against ArviZ ---
+load("packages/dist.cz"); let x = readcsv("tests/data/mcmc_chains.csv"); abs(mcmc.ess(x, 4)[1] - 109.6080374) < 1e-6
+=> true
+.. abs(mcmc.rhat(x, 4)[1] - 1.02465311) < 1e-8
+=> true
+# the same 1000 draws read as ONE chain (split in two halves)
+.. abs(mcmc.ess(x)[1] - 115.9036705) < 1e-6
+=> true
+.. abs(mcmc.rhat(x)[1] - 1.009787769) < 1e-8
+=> true
+# chains that disagree (chain c shifted by c - 1): rhat far from 1, ess collapses
+.. let s = x + kron([0.0; 1; 2; 3], ones(250, 1)); abs(mcmc.ess(s, 4)[1] - 7.010730104) < 1e-7
+=> true
+.. abs(mcmc.rhat(s, 4)[1] - 1.592767112) < 1e-8
+=> true
+# one entry per column; a row of draws is one parameter
+.. size(mcmc.ess([x, s], 4))
+=> [1, 2]
+.. abs(mcmc.ess([x, s], 4)[2] - 7.010730104) < 1e-7
+=> true
+.. abs(mcmc.ess(x', 4)[1] - 109.6080374) < 1e-6
+=> true
+# independent draws are worth about their number; a constant chain has no answer
+load("packages/dist.cz"); rng(5); let e = mcmc.ess(randn(4000, 1), 4)[1]; (e > 3400) && (e < 4700)
+=> true
+load("packages/dist.cz"); rng(5); abs(mcmc.rhat(randn(4000, 1), 4)[1] - 1) < 0.005
+=> true
+load("packages/dist.cz"); isnan(mcmc.ess(ones(100, 1))[1]) && isnan(mcmc.rhat(ones(100, 1))[1])
+=> true
+# so a chain that rejected every proposal cannot report a healthy sample
+load("packages/dist.cz"); rng(21); let r = mcmc.metropolis(fn x -> if x == 0 then 0 else -inf end, 0, 100, {chains = 1}); (r.accept[1] == 0) && isnan(r.ess[1]) && isnan(r.rhat[1])
+=> true
+# refusals
+load("packages/dist.cz"); mcmc.ess(ones(1000, 1), 3)
+=> !mcmc: 1000 draws do not make 3 chains of at least 4
+load("packages/dist.cz"); mcmc.rhat([1.0; 2; 3])
+=> !mcmc: 3 draws do not make 1 chains of at least 4
+
+# --- the sampler: shape of the result, reproducibility ---
+load("packages/dist.cz"); rng(1); let r = mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 500); [size(r.draws), size(r.logp), size(r.accept), r.n, r.burn, r.chains]
+=> [2000, 1, 2000, 1, 1, 4, 500, 500, 4]
+.. fields(r)'
+=> ["draws", "logp", "accept", "mean", "sd", "ess", "rhat", "n", "burn", "chains"]
+# logp is the log density at each draw
+.. abs(r.logp[1234] - norm.logpdf(r.draws[1234, 1], 3, 2)) < 1e-12
+=> true
+.. (abs(r.mean[1] - mean(r.draws)) < 1e-12) && (abs(r.ess[1] - mcmc.ess(r.draws, 4)[1]) < 1e-9) && (abs(r.rhat[1] - mcmc.rhat(r.draws, 4)[1]) < 1e-12)
+=> true
+.. all(r.accept > 0.2) && all(r.accept < 0.7)
+=> true
+# the summary table: one row per parameter; mean, sd, 2.5%, 50%, 97.5%, ess, rhat
+.. let T = mcmc.summary(r); size(T)
+=> [1, 7]
+.. (T[1, 1] == r.mean[1]) && (T[1, 2] == r.sd[1]) && (T[1, 6] == r.ess[1]) && (T[1, 7] == r.rhat[1])
+=> true
+.. (T[1, 3] < T[1, 4]) && (T[1, 4] < T[1, 5]) && (abs(T[1, 4] - median(r.draws)) < 1e-12)
+=> true
+# the same seed gives the same chains
+load("packages/dist.cz"); rng(9); let a = mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 300); rng(9); let b = mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 300); all(a.draws == b.draws)
+=> true
+
+# --- the sampler against posteriors known in closed form ---
+# beta-binomial: prior betadist(2, 2), 7 successes in 20 trials -> betadist(9, 15)
+load("packages/dist.cz"); rng(11); let r = mcmc.metropolis(fn th -> betadist.logpdf(th, 2, 2) + binom.logpmf(7, 20, th), 0.5, 4000); (abs(r.mean[1] - 9 / 24) < 0.012) && (abs(r.sd[1] - sqrt(9 * 15 / (24^2 * 25))) < 0.01)
+=> true
+.. (r.rhat[1] < 1.02) && (r.ess[1] > 1500)
+=> true
+.. let T = mcmc.summary(r); (abs(T[1, 3] - betadist.inv(0.025, 9, 15)) < 0.02) && (abs(T[1, 5] - betadist.inv(0.975, 9, 15)) < 0.02)
+=> true
+# the support is respected without being told: the density is -inf outside (0, 1)
+.. all(r.draws > 0) && all(r.draws < 1)
+=> true
+# gamma-Poisson: prior gam(2, 1), eight counts summing to 28 -> gam(30, 9)
+load("packages/dist.cz"); let y = [3; 5; 2; 4; 6; 3; 1; 4]; rng(12); let r = mcmc.metropolis(fn lam -> gam.logpdf(lam, 2, 1) + sum(y ~> (fn yi -> poisson.logpmf(yi, lam))), 1.0, 4000); (abs(r.mean[1] - 30 / 9) < 0.07) && (abs(r.sd[1] - sqrt(30) / 9) < 0.06) && (r.rhat[1] < 1.02)
+=> true
+# two correlated parameters on different scales: mean (1, -2), standard deviations (1, 3), correlation 0.9
+load("packages/dist.cz"); let P = inv([1.0, 2.7; 2.7, 9]); let mu = [1.0; -2]; rng(13); let r = mcmc.metropolis(fn x -> -0.5 * ((x - mu)' * P * (x - mu))[1], [0.0; 0.0], 5000); (abs(r.mean[1] - 1) < 0.15) && (abs(r.mean[2] + 2) < 0.45) && (abs(r.sd[1] - 1) < 0.12) && (abs(r.sd[2] - 3) < 0.36)
+=> true
+.. let C = corr(r.draws); abs(C[1, 2] - 0.9) < 0.03
+=> true
+.. all(r.rhat < 1.02) && all(r.ess > 800) && all(r.accept > 0.15) && all(r.accept < 0.6)
+=> true
+.. size(mcmc.summary(r))
+=> [2, 7]
+
+# --- options ---
+# starts given as the columns of a matrix: one chain per column (here three starts of a one-parameter target)
+load("packages/dist.cz"); rng(14); let r = mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), [-3.0, 0, 3], 1000, {burn = 500}); [r.chains, r.burn, numel(r.logp)]
+=> [3, 500, 3000]
+.. (abs(r.mean[1]) < 0.2) && (abs(r.sd[1] - 1) < 0.15) && (r.rhat[1] < 1.03)
+=> true
+# chains, a scale per parameter, and a k x m matrix of starts
+load("packages/dist.cz"); rng(15); let r = mcmc.metropolis(fn x -> norm.logpdf(x[1], 0, 1) + norm.logpdf(x[2], 100, 20), [0.0; 100], 1000, {chains = 2, scale = [1; 20]}); [r.chains, size(r.draws)]
+=> [2, 2000, 2]
+.. (abs(r.mean[2] - 100) < 6) && (abs(r.sd[2] - 20) < 4)
+=> true
+load("packages/dist.cz"); rng(16); let r = mcmc.metropolis(fn x -> norm.logpdf(x[1], 0, 1) + norm.logpdf(x[2], 0, 1), [0.0, 1, -1; 0, -1, 1], 200); [r.chains, size(r.draws)]
+=> [3, 600, 2]
+# adapt = false keeps the proposal as given; burn = 0 keeps every iteration
+load("packages/dist.cz"); rng(17); let r = mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 2000, {adapt = false, scale = 2.4, burn = 0, chains = 1}); (r.burn == 0) && (r.accept[1] > 0.35) && (r.accept[1] < 0.53) && (abs(r.sd[1] - 1) < 0.15)
+=> true
+# a draw count written as a Float is accepted when it is whole
+load("packages/dist.cz"); rng(18); size(mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 1e2, {chains = 2.0}).draws)
+=> [200, 1]
+
+# --- what the sampler is told by the log density ---
+# -inf and nan are "not here": the proposal is rejected and the chain goes on
+load("packages/dist.cz"); rng(19); let r = mcmc.metropolis(fn x -> if x > 1 then nan else norm.logpdf(x, 0, 1) end, 0, 1000); all(r.draws <= 1) && all(isfinite(r.logp))
+=> true
+# chains that stay in separate modes: rhat says so
+load("packages/dist.cz"); rng(20); let r = mcmc.metropolis(fn x -> ln(0.5 * norm.pdf(x, -10, 1) + 0.5 * norm.pdf(x, 10, 1)), [-10.0, 10, -10, 10], 1000); (r.rhat[1] > 2) && (r.ess[1] < 20)
+=> true
+
+# --- refusals ---
+load("packages/dist.cz"); mcmc.metropolis(fn x -> gam.logpdf(x, 2, 1), -1.0, 100)
+=> !mcmc.metropolis: the log density is not finite at the starting point
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 2)
+=> !mcmc.metropolis: need a whole number of draws n >= 4, got 2
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 10.5)
+=> !mcmc.metropolis: need a whole number of draws n >= 4, got 10.5
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 100, {burn = -1})
+=> !mcmc.metropolis: opts.burn must be a whole number >= 0, got -1
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 100, {chains = 0})
+=> !mcmc.metropolis: opts.chains must be a whole number >= 1, got 0
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x[1], 0, 1) + norm.logpdf(x[2], 0, 1), [0.0; 0], 100, {scale = [1; 2; 3]})
+=> !mcmc.metropolis: opts.scale must be positive, a scalar or one per parameter (2)
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), 0, 100, {scale = -1})
+=> !mcmc.metropolis: opts.scale must be positive
+load("packages/dist.cz"); mcmc.metropolis(fn x -> norm.logpdf(x, 0, 1), [0.0, 5, nan], 100)
+=> !mcmc.metropolis: the log density is not finite at the start of chain 3

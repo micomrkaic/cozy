@@ -92,6 +92,36 @@ compiled.
   gives a gradient for a few evaluations whatever k is, is not built
   (design entry 37).
 
+- **`mcmc.metropolis` is a random walk, tuned only in burn-in.** Its
+  efficiency falls as one over the number of parameters: about a fifth of
+  the draws are worth keeping for one parameter, a few percent for ten, and
+  by a few dozen it is the wrong tool (Hamiltonian Monte Carlo on the exact
+  gradients is parked with its trigger, design entry 38). The parameters are
+  continuous. A density with separated modes is not crossed; chains started
+  in different modes are caught by R-hat, chains started in one are not.
+  When the parameters differ by orders of magnitude and no `scale` is given
+  the tuning finds the scales but spends burn-in on it — with a 5000-step
+  burn-in and standard deviations of 0.001 and 1000, R-hat was still 1.09.
+  The random numbers for a chain are drawn up front, `(burn + n) x k`
+  doubles of memory per chain.
+- **`mcmc.ess` and `mcmc.rhat` are the classic estimators.** Split R-hat and
+  the Geyer-truncated effective size of BDA3 (ArviZ's `method = "split"` and
+  `method = "mean"`), not the rank-normalized versions: on a heavy-tailed
+  posterior they can look better than they should. For a chain that has not
+  converged the effective size needs every autocovariance, and without an
+  FFT that is about a second per parameter at 80000 draws.
+- **The distributions take one `x` at a time.** `norm.pdf(x, 0, 1)` wants a
+  scalar; over an array, `xs ~> (fn x -> norm.pdf(x, 0, 1))`. Quantiles
+  with no closed form are roots of the CDF by `fzero` and are right to about
+  1e-12 in probability, which in a flat tail is not many digits of the
+  quantile (F(1, 1) at p = 1 - 1e-6 is 4e11, correct to five digits).
+  `rand` is inversion: exact, reproducible, one uniform per draw, and a
+  microsecond or two per draw for the ones measured (`binom`, `gam`).
+- **There is no conversion from a whole Float to an Int.** `floor`, `round`
+  and `/` give Floats, while dimensions and indices must be Int, so
+  `zeros(n / 2, 1)` is refused even for even `n`. `numel(1 : v)` is the
+  idiom (the length of a range is an Int).
+
 ## The browser REPL
 
 - **Ctrl-C reaches loops and calls, not one long builtin.** The browser has

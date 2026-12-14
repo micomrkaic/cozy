@@ -1310,3 +1310,104 @@ with thousands of parameters.
 NOT DONE, small: sum(A, dim), cumsum, comparisons, indexing and transpose
 of dual arrays still go element by element (no arithmetic to speak of,
 but the boxing remains). TRIGGER: a profile that shows them.
+
+## 38. Discrete distributions, priors and MCMC in dist.cz — SHIPPED 0.1.71; HMC PARKED
+(owner: "one thing i missed is discrete distributions and MCMC in the dist
+package. let's add them". Three scope questions were put to him before any
+code; his answers: adaptive Metropolis now with HMC written up and parked;
+six discrete distributions; and the four prior families added in the same
+release.)
+WHAT SHIPPED. Discrete: binom, poisson, geom, nbinom, hyper, dunif, each
+{pmf, cdf, inv, rand, logpmf}. Continuous: gam, invgam, betadist, lognorm,
+each {pdf, cdf, inv, rand, logpdf}, and logpdf on the six that existed.
+mcmc = {metropolis, ess, rhat, summary}. All of it in Cozy, in
+packages/dist.cz; no builtin, no opcode.
+MEASURED before deciding where it lives: a random-walk Metropolis loop
+written in the language ran 20000 iterations in 16 ms. The shipped sampler,
+with adaptation, does about 500000 iterations a second for one parameter
+and 130000 for ten (both backends). The interpreter is not the constraint,
+so entry 4's rule holds and nothing went into C.
+CONVENTIONS, each a decision. (1) geom and nbinom count FAILURES (support
+from 0): the two then agree at r = 1, and it is R's and SciPy's nbinom.
+SciPy's geom counts trials; the docstring says how to convert. (2)
+hyper(N, K, n) is population, marked, drawn. (3) gam and expo are by RATE;
+invgam by shape and scale, so 1/gam(a, b) is invgam(a, b). (4) The record
+is betadist because beta is the builtin function, as fdist already was for
+F; gam because gamma is. (5) cdf(x) of a discrete distribution is defined
+for every real x; inv(p) is the smallest k with cdf(k) >= p, found by a
+bracket-and-bisect on integers from a normal-approximation guess (two or
+three evaluations). The distribution functions are incomplete beta and
+gamma functions, not sums. rand is inversion, one uniform per draw, the
+pattern the package already had: 100000 binomial draws in 0.14 s.
+THE LAW OF THE LOG DENSITIES. logpdf and logpmf return -inf outside the
+support AND for a parameter outside its domain, where every other function
+of the new distributions refuses with a message. The reason is their use:
+in a posterior the parameters are the sampled quantities, and a point
+outside the parameter space has density zero. An error there would abort a
+chain on its first bad proposal. They are computed as logarithms (finite
+where the density underflows) and flow dual numbers.
+THE SAMPLER. Random-walk Metropolis, Gaussian proposal x + exp(lam) L z.
+Burn-in adapts and is discarded; the kept draws come from a FIXED kernel
+and are an honest Markov chain. lam follows the acceptance rate toward
+0.234 + 0.206 / k by stochastic approximation. L is replaced at the end of
+each window by the Cholesky factor of that window's covariance times
+2.38^2 / k; windows double in length from max(100, 20 k).
+TWO DESIGNS TRIED AND REPLACED, both on a target with standard deviations
+0.001, 1 and 1000 started with a scale of 1 for all three. (a) The
+covariance of the whole burn-in so far, refreshed every 50 iterations, with
+a ridge of 1e-6 times the initial scale squared: after 20000 burn-in
+iterations R-hat was 1.19 and 1.35 and the effective sizes 15 and 9 of
+80000. The ridge was as large as the smallest variance, and the transient
+never left the estimate. (b) Doubling windows, each estimated alone, ridge
+relative to the estimate itself: R-hat below 1.001, effective sizes about
+7500 to 8000. The ridge must be relative to what is being estimated, never to a
+guess.
+THE DIAGNOSTICS are BDA3's (split R-hat; effective size by Geyer's initial
+positive and monotone sequences on the chain-averaged autocorrelations),
+which is what Stan computed before rank normalization and what ArviZ
+returns for rhat(method = "split") and ess(method = "mean"). They agree
+with ArviZ to 1e-13 on nine sets of chains (tests/ref_dist.py). Draws that
+never moved give nan, not a number: a chain that rejected everything must
+not report a sample size.
+THE AUTOCOVARIANCE, measured twice. Lag by lag with slices it cost a pass
+over the data per lag, and a chain that has not converged asks for every
+lag: 15.7 s for one parameter on 80000 draws of a random walk. There is no
+FFT. Instead the series is cut into blocks of T = 256; the products of
+block j with block j + q are one matrix product, and the diagonals of that
+T x T matrix are the lags q T .. q T + T - 1 (a reshape turns diagonals
+into columns). The same case takes 1.3 s on tier0 and 0.8 s on OpenBLAS;
+the ordinary case, where a few dozen lags are needed, about 0.05 s.
+A GAP FOUND ON THE WAY, for the owner: there is no way to turn a whole
+Float into an Int. floor, round and / give Floats, and dimensions and
+indices must be Int, so n / 2 cannot size an array. The package uses
+numel(1 : v). TRIGGER for an int() builtin: the second package that needs
+the idiom.
+VERIFICATION. tests/ref_dist.py (SciPy and ArviZ; not in the suite) checks
+every function on a grid, every rand by Kolmogorov-Smirnov or chi-squared,
+the diagnostics against ArviZ, and the sampler against four conjugate
+posteriors. The suite carries SciPy's and ArviZ's numbers
+(tests/34, 101, 102). Assertions on draws are closeness with five standard
+errors of margin; the three files were rerun under 25 other seeds without
+one failure.
+A CATCH BY THE REFERENCE, before shipping: with one chain mcmc.ess agreed
+with ArviZ to ten digits, with four it said 5703 where ArviZ said 1740.
+reshape fills by ROWS, and the chains had been cut as if it filled by
+columns, so every "chain" was a comb through all four. A test on one chain
+would have passed forever; the disagreeing-chains case is in tests/102.
+PARKED: Hamiltonian Monte Carlo. A random walk's efficiency falls as 1/k;
+HMC's falls as k^(-1/4), and Cozy has the exact gradient (entry 4) that
+HMC needs and most languages must be given. It is a leapfrog integrator
+on grad(logp), a step size and path length to tune (or NUTS, which removes
+the path length at the cost of a tree), and a mass matrix from the same
+windows as above. The log densities already flow duals for this reason.
+What it costs: a gradient is k dual passes (entry 37), so a leapfrog step
+at k = 30 is 60 evaluations of logp where Metropolis spends one; HMC wins
+only when the random walk's 1/k has become the larger loss, or with the
+tape entry 37 parked. TRIGGER: a posterior with a few dozen parameters
+whose effective size per minute is the complaint — a DSGE estimation is
+the likely first.
+NOT DONE, with triggers: categorical and multinomial draws (the owner chose
+the six; trigger: a mixture or a resampling step); rank-normalized R-hat
+and bulk/tail effective sizes (trigger: a heavy-tailed posterior where the
+classic ones mislead); a discrete-parameter sampler (sum the parameter out
+until one cannot be); thinning and saving of long runs.

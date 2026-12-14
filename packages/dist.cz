@@ -1,10 +1,34 @@
-# dist.cz — probability distributions for Cozy
-# pdf / cdf / inv (quantile) / rand for: norm, student (t), chi2, fdist (F),
-# expo (exponential), unif (uniform). Cross-checked against SciPy; see
-# tests/34_dist.test. Quantile domain is 0 < p < 1.
+# dist.cz — probability distributions and MCMC for Cozy
 #
-# Conventions: parameters are explicit (no defaults) — norm.cdf(x, mu, sigma).
-# Inverse CDFs with no closed form use bracket expansion + fzero on the CDF.
+# Continuous (each a record with pdf, cdf, inv (quantile), rand, logpdf):
+#   norm, student (t), chi2, fdist (F), expo (exponential), unif (uniform),
+#   gam (gamma), invgam (inverse gamma), betadist (beta), lognorm.
+# Discrete (each a record with pmf, cdf, inv, rand, logpmf):
+#   binom, poisson, geom, nbinom, hyper (hypergeometric), dunif (uniform on
+#   integers).
+# Sampling from a density you supply: mcmc.metropolis (random-walk
+# Metropolis, proposal adapted during burn-in), with mcmc.ess, mcmc.rhat and
+# mcmc.summary. Design entry 38.
+#
+# Cross-checked against SciPy and ArviZ (tests/ref_dist.py); see
+# tests/34_dist.test, tests/101_dist_discrete.test, tests/102_mcmc.test.
+#
+# Conventions.
+#   Parameters are explicit (no defaults): norm.cdf(x, mu, sigma). Functions
+#   take one x at a time; over an array use ~> or map.
+#   Quantiles: 0 < p < 1. With no closed form they use bracket expansion and
+#   fzero on the CDF; a discrete quantile is the smallest k with cdf(k) >= p.
+#   Parametrizations: expo and gam by RATE; invgam by shape and scale (if
+#   X ~ gam(a, b) then 1/X ~ invgam(a, b)); geom and nbinom count FAILURES
+#   before the first / the r-th success (support 0, 1, 2, ...); hyper(N, K, n)
+#   is the number of marked items in n draws without replacement from N
+#   items of which K are marked.
+#   Log densities (logpdf, logpmf) return -inf outside the support AND for a
+#   parameter outside its domain (a negative rate, a probability above 1):
+#   in a posterior the parameters are what is being sampled, and a point
+#   outside the parameter space has density zero. They flow dual numbers.
+#   The other functions of the ten new distributions refuse a bad parameter
+#   with a message.
 
 let dist_pi = 4 * atan(1)
 
@@ -18,6 +42,45 @@ let dist_check_p = fn p -> assert((p > 0) && (p < 1), "quantile: p must be in (0
 let dist_inv_pos = fn c, p -> (dist_check_p(p); fzero(fn x -> c(x) - p, 0, dist_grow_hi(c, p, 1)))
 # internal: quantile of a distribution on the whole line by bracket + fzero.
 let dist_inv_sym = fn c, p -> (dist_check_p(p); fzero(fn x -> c(x) - p, dist_grow_lo(c, p, -1), dist_grow_hi(c, p, 1)))
+
+# internal: is v a whole number?
+let dist_isint = fn v -> v == floor(v)
+# internal: the whole number v as an Int. Dimensions and indices must be
+# Int, while / and floor give Floats; the length of 1 : v is an Int.
+let dist_int = fn v -> numel(1 : v)
+# internal: x ln(y) with 0 ln(0) = 0 (the limit a mass function needs at
+# p = 0 and p = 1).
+let dist_xlny = fn x, y -> if x == 0 then 0 else x * ln(y) end
+# internal: ln of the binomial coefficient C(n, k), by lgamma.
+let dist_lchoose = fn n, k -> lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1)
+# internal: ln(2 pi) / 2, the normal density's constant.
+let dist_hl2pi = ln(2 * dist_pi) / 2
+# internal: the quantile of an integer-valued distribution — the smallest
+# whole k in [lo, hi] with c(k) >= p, for a nondecreasing c with c(hi) >= p
+# (hi may be inf). Starts at the guess g, widens the bracket by doubling,
+# then bisects on integers: a good guess costs two or three evaluations.
+let dist_inv_int = fn c, p, lo, hi, g -> (
+  let k = min(max(floor(g), lo), hi);
+  let L = k;
+  let H = k;
+  let step = 1;
+  if c(k) >= p then (
+    L = k - 1;
+    while (L >= lo) && (c(L) >= p) do
+      H = L; step = 2 * step; L = max(H - step, lo - 1)
+    end
+  ) else (
+    H = min(k + 1, hi);
+    while c(H) < p do
+      L = H; step = 2 * step; H = min(L + step, hi)
+    end
+  ) end;
+  while H - L > 1 do
+    let M = floor((L + H) / 2);
+    if c(M) >= p then (H = M) else (L = M) end
+  end;
+  H
+)
 
 # dist_phi(z): the standard normal density.
 # e.g. dist_phi(0)                          %= 0.398942
@@ -38,7 +101,11 @@ let dist_norm_inv  = fn p, mu, sigma -> (dist_check_p(p); mu + sigma * norminv(p
 # norm.rand(n, mu, sigma): a column of n normal draws (seeded by rng).
 # e.g. rng(1); length(norm.rand(5, 0, 1))   %= 5
 let dist_norm_rand = fn n, mu, sigma -> mu + sigma * randn(n, 1)
-let norm = {pdf = dist_norm_pdf, cdf = dist_norm_cdf, inv = dist_norm_inv, rand = dist_norm_rand}
+# norm.logpdf(x, mu, sigma): ln of the normal density; -inf if sigma <= 0.
+# e.g. norm.logpdf(0, 0, 1)                 %= -0.918939
+let dist_norm_logpdf = fn x, mu, sigma -> if sigma <= 0 then -inf else (
+  -((x - mu) / sigma)^2 / 2 - ln(sigma) - dist_hl2pi) end
+let norm = {pdf = dist_norm_pdf, cdf = dist_norm_cdf, inv = dist_norm_inv, rand = dist_norm_rand, logpdf = dist_norm_logpdf}
 
 # student.pdf(x, v): Student t density with v degrees of freedom.
 # e.g. student.pdf(0, 5)                    %= 0.379607
@@ -57,7 +124,12 @@ let dist_t_inv  = fn p, v -> dist_inv_sym(fn x -> dist_t_cdf(x, v), p)
 # student.rand(n, v): a column of n Student t draws (inverse-CDF sampling).
 # e.g. rng(1); length(student.rand(3, 5))   %= 3
 let dist_t_rand = fn n, v -> map(fn u -> dist_t_inv(u, v), rand(n, 1))
-let student = {pdf = dist_t_pdf, cdf = dist_t_cdf, inv = dist_t_inv, rand = dist_t_rand}
+# student.logpdf(x, v): ln of the Student t density; -inf if v <= 0.
+# e.g. student.logpdf(0, 5)                 %= -0.96862
+let dist_t_logpdf = fn x, v -> if v <= 0 then -inf else (
+  lgamma((v + 1) / 2) - lgamma(v / 2) - ln(v * dist_pi) / 2
+  - (v + 1) / 2 * ln(1 + x^2 / v)) end
+let student = {pdf = dist_t_pdf, cdf = dist_t_cdf, inv = dist_t_inv, rand = dist_t_rand, logpdf = dist_t_logpdf}
 
 # chi2.pdf(x, k): chi-squared density with k degrees of freedom (0 for x <= 0).
 # e.g. chi2.pdf(2, 2)                       %= 0.18394
@@ -74,7 +146,11 @@ let dist_chi2_inv  = fn p, k -> dist_inv_pos(fn x -> dist_chi2_cdf(x, k), p)
 # chi2.rand(n, k): a column of n chi-squared draws.
 # e.g. rng(1); all(chi2.rand(4, 3) > 0)     %= true
 let dist_chi2_rand = fn n, k -> map(fn u -> dist_chi2_inv(u, k), rand(n, 1))
-let chi2 = {pdf = dist_chi2_pdf, cdf = dist_chi2_cdf, inv = dist_chi2_inv, rand = dist_chi2_rand}
+# chi2.logpdf(x, k): ln of the chi-squared density; -inf for x <= 0 or k <= 0.
+# e.g. chi2.logpdf(2, 2)                    %= -1.69315
+let dist_chi2_logpdf = fn x, k -> if (x <= 0) || (k <= 0) then -inf else (
+  (k / 2 - 1) * ln(x) - x / 2 - lgamma(k / 2) - (k / 2) * ln(2)) end
+let chi2 = {pdf = dist_chi2_pdf, cdf = dist_chi2_cdf, inv = dist_chi2_inv, rand = dist_chi2_rand, logpdf = dist_chi2_logpdf}
 
 # fdist.pdf(x, d1, d2): F density with d1 and d2 degrees of freedom.
 # e.g. fdist.pdf(1, 5, 10)                  %= 0.49548
@@ -90,7 +166,13 @@ let dist_f_inv  = fn p, d1, d2 -> dist_inv_pos(fn x -> dist_f_cdf(x, d1, d2), p)
 # fdist.rand(n, d1, d2): a column of n F draws.
 # e.g. rng(1); all(fdist.rand(4, 5, 10) > 0) %= true
 let dist_f_rand = fn n, d1, d2 -> map(fn u -> dist_f_inv(u, d1, d2), rand(n, 1))
-let fdist = {pdf = dist_f_pdf, cdf = dist_f_cdf, inv = dist_f_inv, rand = dist_f_rand}
+# fdist.logpdf(x, d1, d2): ln of the F density.
+# -inf for x <= 0 or a degrees-of-freedom parameter <= 0.
+# e.g. fdist.logpdf(1, 5, 10)               %= -0.702229
+let dist_f_logpdf = fn x, d1, d2 -> if (x <= 0) || (d1 <= 0) || (d2 <= 0) then -inf else (
+  (d1 / 2) * ln(d1) + (d2 / 2) * ln(d2) + (d1 / 2 - 1) * ln(x)
+  - ((d1 + d2) / 2) * ln(d2 + d1 * x) - lbeta(d1 / 2, d2 / 2)) end
+let fdist = {pdf = dist_f_pdf, cdf = dist_f_cdf, inv = dist_f_inv, rand = dist_f_rand, logpdf = dist_f_logpdf}
 
 # expo.pdf(x, rate): exponential density, rate * exp(-rate x) for x >= 0.
 # e.g. expo.pdf(0, 2)                       %= 2
@@ -104,7 +186,11 @@ let dist_expo_inv  = fn p, rate -> (dist_check_p(p); -ln(1 - p) / rate)
 # expo.rand(n, rate): a column of n exponential draws.
 # e.g. rng(1); all(expo.rand(4, 2) > 0)     %= true
 let dist_expo_rand = fn n, rate -> map(fn u -> dist_expo_inv(u, rate), rand(n, 1))
-let expo = {pdf = dist_expo_pdf, cdf = dist_expo_cdf, inv = dist_expo_inv, rand = dist_expo_rand}
+# expo.logpdf(x, rate): ln of the exponential density.
+# ln(rate) - rate x; -inf for x < 0 or rate <= 0.
+# e.g. expo.logpdf(1, 2)                    %= -1.30685
+let dist_expo_logpdf = fn x, rate -> if (x < 0) || (rate <= 0) then -inf else ln(rate) - rate * x end
+let expo = {pdf = dist_expo_pdf, cdf = dist_expo_cdf, inv = dist_expo_inv, rand = dist_expo_rand, logpdf = dist_expo_logpdf}
 
 # unif.pdf(x, a, b): uniform density on [a, b], 1 / (b - a) inside.
 # e.g. unif.pdf(0.3, 0, 2)                  %= 0.5
@@ -118,5 +204,584 @@ let dist_unif_inv  = fn p, a, b -> a + p * (b - a)
 # unif.rand(n, a, b): a column of n uniform draws on [a, b].
 # e.g. rng(1); all(unif.rand(4, 2, 3) >= 2) %= true
 let dist_unif_rand = fn n, a, b -> a + (b - a) * rand(n, 1)
-let unif = {pdf = dist_unif_pdf, cdf = dist_unif_cdf, inv = dist_unif_inv, rand = dist_unif_rand}
+# unif.logpdf(x, a, b): ln of the uniform density.
+# -ln(b - a) on [a, b]; -inf outside it or if b <= a. The flat prior on
+# an interval.
+# e.g. unif.logpdf(0.3, 0, 2)               %= -0.693147
+let dist_unif_logpdf = fn x, a, b -> if (b > a) && (x >= a) && (x <= b) then -ln(b - a) else -inf end
+let unif = {pdf = dist_unif_pdf, cdf = dist_unif_cdf, inv = dist_unif_inv, rand = dist_unif_rand, logpdf = dist_unif_logpdf}
 
+
+# ---------------------------------------------------------------------------
+# Four more continuous families — the usual priors.
+# ---------------------------------------------------------------------------
+
+# internal: gamma parameters, shape > 0 and rate > 0.
+let dist_gam_chk = fn a, b -> assert((a > 0) && (b > 0), "gam: need shape > 0 and rate > 0, got {} and {}", a, b)
+# gam.logpdf(x, a, b): ln of the gamma density.
+# Shape a and RATE b (mean a / b); -inf for x <= 0 or a parameter <= 0.
+# e.g. gam.logpdf(1.5, 2, 3)                %= -1.89731
+let dist_gam_logpdf = fn x, a, b -> if (x <= 0) || (a <= 0) || (b <= 0) then -inf else (
+  a * ln(b) - lgamma(a) + (a - 1) * ln(x) - b * x) end
+# gam.pdf(x, a, b): gamma density, shape a and rate b.
+# b^a x^(a-1) exp(-b x) / gamma(a) for x > 0; mean a / b.
+# e.g. gam.pdf(1.5, 2, 3)                   %= 0.149971
+let dist_gam_pdf = fn x, a, b -> (dist_gam_chk(a, b); exp(dist_gam_logpdf(x, a, b)))
+# gam.cdf(x, a, b): gamma distribution function.
+# The regularized incomplete gamma function at b x.
+# e.g. gam.cdf(1.5, 2, 3)                   %= 0.938901
+let dist_gam_cdf = fn x, a, b -> (dist_gam_chk(a, b); if x <= 0 then 0 else gammainc(b * x, a) end)
+# gam.inv(p, a, b): gamma quantile, 0 < p < 1.
+# e.g. gam.inv(0.5, 2, 3)                   %= 0.559449
+let dist_gam_inv = fn p, a, b -> (dist_gam_chk(a, b); dist_inv_pos(fn x -> gammainc(b * x, a), p))
+# gam.rand(n, a, b): a column of n gamma draws (inverse-CDF sampling).
+# e.g. rng(1); all(gam.rand(4, 2, 3) > 0)   %= true
+let dist_gam_rand = fn n, a, b -> map(fn u -> dist_gam_inv(u, a, b), rand(n, 1))
+let gam = {pdf = dist_gam_pdf, cdf = dist_gam_cdf, inv = dist_gam_inv, rand = dist_gam_rand, logpdf = dist_gam_logpdf}
+
+# internal: inverse-gamma parameters, shape > 0 and scale > 0.
+let dist_invgam_chk = fn a, b -> assert((a > 0) && (b > 0), "invgam: need shape > 0 and scale > 0, got {} and {}", a, b)
+# invgam.logpdf(x, a, b): ln of the inverse-gamma density.
+# Shape a and scale b; -inf for x <= 0 or a parameter <= 0. The usual
+# prior for a variance.
+# e.g. invgam.logpdf(0.5, 3, 2)             %= 0.158883
+let dist_invgam_logpdf = fn x, a, b -> if (x <= 0) || (a <= 0) || (b <= 0) then -inf else (
+  a * ln(b) - lgamma(a) - (a + 1) * ln(x) - b / x) end
+# invgam.pdf(x, a, b): inverse-gamma density, shape a and scale b.
+# b^a x^(-a-1) exp(-b / x) / gamma(a) for x > 0: the law of 1/X when X
+# is gam(a, b). Mean b / (a - 1) for a > 1.
+# e.g. invgam.pdf(0.5, 3, 2)                %= 1.1722
+let dist_invgam_pdf = fn x, a, b -> (dist_invgam_chk(a, b); exp(dist_invgam_logpdf(x, a, b)))
+# invgam.cdf(x, a, b): inverse-gamma distribution function.
+# e.g. invgam.cdf(0.5, 3, 2)                %= 0.238103
+let dist_invgam_cdf = fn x, a, b -> (dist_invgam_chk(a, b); if x <= 0 then 0 else 1 - gammainc(b / x, a) end)
+# invgam.inv(p, a, b): inverse-gamma quantile, 0 < p < 1.
+# The reciprocal of the gamma quantile at 1 - p.
+# e.g. invgam.inv(0.5, 3, 2)                %= 0.747926
+let dist_invgam_inv = fn p, a, b -> (dist_invgam_chk(a, b); dist_check_p(p); 1 / dist_gam_inv(1 - p, a, b))
+# invgam.rand(n, a, b): a column of n inverse-gamma draws.
+# e.g. rng(1); all(invgam.rand(4, 3, 2) > 0) %= true
+let dist_invgam_rand = fn n, a, b -> map(fn u -> dist_invgam_inv(u, a, b), rand(n, 1))
+let invgam = {pdf = dist_invgam_pdf, cdf = dist_invgam_cdf, inv = dist_invgam_inv, rand = dist_invgam_rand, logpdf = dist_invgam_logpdf}
+
+# internal: beta parameters, both > 0.
+let dist_beta_chk = fn a, b -> assert((a > 0) && (b > 0), "betadist: need a > 0 and b > 0, got {} and {}", a, b)
+# betadist.logpdf(x, a, b): ln of the beta density.
+# -inf outside (0, 1) or for a parameter <= 0. The usual prior for a
+# probability or a share. (The record is betadist because beta is the
+# builtin beta function.)
+# e.g. betadist.logpdf(0.3, 2, 5)           %= 0.770525
+let dist_beta_logpdf = fn x, a, b -> if (x <= 0) || (x >= 1) || (a <= 0) || (b <= 0) then -inf else (
+  (a - 1) * ln(x) + (b - 1) * ln(1 - x) - lbeta(a, b)) end
+# betadist.pdf(x, a, b): beta density on (0, 1).
+# x^(a-1) (1-x)^(b-1) / beta(a, b); mean a / (a + b).
+# e.g. betadist.pdf(0.3, 2, 5)              %= 2.1609
+let dist_beta_pdf = fn x, a, b -> (dist_beta_chk(a, b); exp(dist_beta_logpdf(x, a, b)))
+# betadist.cdf(x, a, b): beta distribution function.
+# The regularized incomplete beta function.
+# e.g. betadist.cdf(0.3, 2, 5)              %= 0.579825
+let dist_beta_cdf = fn x, a, b -> (dist_beta_chk(a, b);
+  if x <= 0 then 0 else (if x >= 1 then 1 else betainc(x, a, b) end) end)
+# betadist.inv(p, a, b): beta quantile, 0 < p < 1.
+# e.g. betadist.inv(0.5, 2, 5)              %= 0.26445
+let dist_beta_inv = fn p, a, b -> (dist_beta_chk(a, b); dist_check_p(p);
+  fzero(fn x -> betainc(x, a, b) - p, 0, 1))
+# betadist.rand(n, a, b): a column of n beta draws.
+# e.g. rng(1); all(betadist.rand(4, 2, 5) < 1) %= true
+let dist_beta_rand = fn n, a, b -> map(fn u -> dist_beta_inv(u, a, b), rand(n, 1))
+let betadist = {pdf = dist_beta_pdf, cdf = dist_beta_cdf, inv = dist_beta_inv, rand = dist_beta_rand, logpdf = dist_beta_logpdf}
+
+# internal: lognormal parameter, sigma > 0.
+let dist_lognorm_chk = fn sigma -> assert(sigma > 0, "lognorm: need sigma > 0, got {}", sigma)
+# lognorm.logpdf(x, mu, sigma): ln of the lognormal density.
+# ln x is normal with mean mu and standard deviation sigma; -inf for
+# x <= 0 or sigma <= 0.
+# e.g. lognorm.logpdf(2, 0, 1)              %= -1.85231
+let dist_lognorm_logpdf = fn x, mu, sigma -> if (x <= 0) || (sigma <= 0) then -inf else (
+  -((ln(x) - mu) / sigma)^2 / 2 - ln(x * sigma) - dist_hl2pi) end
+# lognorm.pdf(x, mu, sigma): lognormal density.
+# Mean exp(mu + sigma^2 / 2), median exp(mu).
+# e.g. lognorm.pdf(2, 0, 1)                 %= 0.156874
+let dist_lognorm_pdf = fn x, mu, sigma -> (dist_lognorm_chk(sigma); exp(dist_lognorm_logpdf(x, mu, sigma)))
+# lognorm.cdf(x, mu, sigma): lognormal distribution function.
+# e.g. lognorm.cdf(2, 0, 1)                 %= 0.755891
+let dist_lognorm_cdf = fn x, mu, sigma -> (dist_lognorm_chk(sigma);
+  if x <= 0 then 0 else dist_Phi((ln(x) - mu) / sigma) end)
+# lognorm.inv(p, mu, sigma): lognormal quantile, exp of the normal one.
+# e.g. lognorm.inv(0.5, 1, 2)               %= 2.71828
+let dist_lognorm_inv = fn p, mu, sigma -> (dist_lognorm_chk(sigma); dist_check_p(p); exp(mu + sigma * norminv(p)))
+# lognorm.rand(n, mu, sigma): a column of n lognormal draws.
+# e.g. rng(1); all(lognorm.rand(4, 0, 1) > 0) %= true
+let dist_lognorm_rand = fn n, mu, sigma -> (dist_lognorm_chk(sigma); exp(mu + sigma * randn(n, 1)))
+let lognorm = {pdf = dist_lognorm_pdf, cdf = dist_lognorm_cdf, inv = dist_lognorm_inv, rand = dist_lognorm_rand, logpdf = dist_lognorm_logpdf}
+
+# ---------------------------------------------------------------------------
+# Discrete distributions: pmf, cdf, inv, rand, logpmf. cdf(x) is P(X <= x)
+# for any real x; inv(p) is the smallest k with cdf(k) >= p.
+# ---------------------------------------------------------------------------
+
+# internal: binomial parameters — a whole n >= 0 and 0 <= p <= 1.
+let dist_binom_ok = fn n, p -> dist_isint(n) && (n >= 0) && (p >= 0) && (p <= 1)
+# internal: refuse bad binomial parameters with the package's message.
+let dist_binom_chk = fn n, p -> assert(dist_binom_ok(n, p), "binom: need a whole n >= 0 and 0 <= p <= 1, got n = {}, p = {}", n, p)
+# binom.logpmf(k, n, p): ln of the binomial mass.
+# -inf off the support 0..n or for a bad parameter.
+# e.g. binom.logpmf(3, 10, 0.5)             %= -2.14398
+let dist_binom_logpmf = fn k, n, p -> if !dist_binom_ok(n, p) || !dist_isint(k) || (k < 0) || (k > n) then -inf else (
+  dist_lchoose(n, k) + dist_xlny(k, p) + dist_xlny(n - k, 1 - p)) end
+# binom.pmf(k, n, p): probability of k successes in n trials.
+# The trials are independent, each succeeding with probability p. Mean
+# n p.
+# e.g. binom.pmf(3, 10, 0.5)                %= 0.117188
+let dist_binom_pmf = fn k, n, p -> (dist_binom_chk(n, p); exp(dist_binom_logpmf(k, n, p)))
+# internal: binomial distribution function, parameters already checked.
+let dist_binom_c = fn x, n, p -> (
+  let k = floor(x);
+  if k < 0 then 0 else (if k >= n then 1 else betainc(1 - p, n - k, k + 1) end) end)
+# binom.cdf(x, n, p): binomial distribution function, P(X <= x).
+# By the regularized incomplete beta function: exact in the tails,
+# nothing summed.
+# e.g. binom.cdf(3, 10, 0.5)                %= 0.171875
+let dist_binom_cdf = fn x, n, p -> (dist_binom_chk(n, p); dist_binom_c(x, n, p))
+# internal: binomial quantile without the domain checks (rand's path).
+let dist_binom_q = fn u, n, p -> dist_inv_int(fn k -> dist_binom_c(k, n, p), u, 0, n,
+  n * p + sqrt(n * p * (1 - p)) * norminv(min(max(u, 1e-12), 1 - 1e-12)))
+# binom.inv(q, n, p): binomial quantile, 0 < q < 1.
+# The smallest k with cdf(k) >= q.
+# e.g. binom.inv(0.5, 10, 0.3)              %= 3
+let dist_binom_inv = fn q, n, p -> (dist_binom_chk(n, p); dist_check_p(q); dist_binom_q(q, n, p))
+# binom.rand(m, n, p): a column of m binomial draws.
+# Inverse-CDF sampling, one uniform per draw.
+# e.g. rng(1); all(binom.rand(5, 10, 0.3) <= 10) %= true
+let dist_binom_rand = fn m, n, p -> (dist_binom_chk(n, p); map(fn u -> dist_binom_q(u, n, p), rand(m, 1)))
+let binom = {pmf = dist_binom_pmf, cdf = dist_binom_cdf, inv = dist_binom_inv, rand = dist_binom_rand, logpmf = dist_binom_logpmf}
+
+# internal: refuse a bad Poisson mean.
+let dist_pois_chk = fn lam -> assert(lam > 0, "poisson: need a mean lam > 0, got {}", lam)
+# poisson.logpmf(k, lam): ln of the Poisson mass.
+# k ln(lam) - lam - ln(k!); -inf off the support 0, 1, 2, ... or for
+# lam < 0.
+# e.g. poisson.logpmf(2, 3.5)               %= -1.68762
+let dist_pois_logpmf = fn k, lam -> if (lam < 0) || !dist_isint(k) || (k < 0) then -inf else (
+  dist_xlny(k, lam) - lam - lgamma(k + 1)) end
+# poisson.pmf(k, lam): probability of k events at mean rate lam.
+# Events arriving at random; mean and variance lam.
+# e.g. poisson.pmf(2, 3.5)                  %= 0.184959
+let dist_pois_pmf = fn k, lam -> (dist_pois_chk(lam); exp(dist_pois_logpmf(k, lam)))
+# internal: Poisson distribution function, parameter already checked.
+let dist_pois_c = fn x, lam -> (let k = floor(x); if k < 0 then 0 else 1 - gammainc(lam, k + 1) end)
+# poisson.cdf(x, lam): Poisson distribution function, P(X <= x).
+# By the regularized incomplete gamma function.
+# e.g. poisson.cdf(2, 3.5)                  %= 0.320847
+let dist_pois_cdf = fn x, lam -> (dist_pois_chk(lam); dist_pois_c(x, lam))
+# internal: Poisson quantile without the domain checks (rand's path).
+let dist_pois_q = fn u, lam -> dist_inv_int(fn k -> dist_pois_c(k, lam), u, 0, inf,
+  lam + sqrt(lam) * norminv(min(max(u, 1e-12), 1 - 1e-12)))
+# poisson.inv(q, lam): Poisson quantile, 0 < q < 1.
+# The smallest k with cdf(k) >= q.
+# e.g. poisson.inv(0.95, 3.5)               %= 7
+let dist_pois_inv = fn q, lam -> (dist_pois_chk(lam); dist_check_p(q); dist_pois_q(q, lam))
+# poisson.rand(m, lam): a column of m Poisson draws.
+# e.g. rng(1); all(poisson.rand(5, 3.5) >= 0) %= true
+let dist_pois_rand = fn m, lam -> (dist_pois_chk(lam); map(fn u -> dist_pois_q(u, lam), rand(m, 1)))
+let poisson = {pmf = dist_pois_pmf, cdf = dist_pois_cdf, inv = dist_pois_inv, rand = dist_pois_rand, logpmf = dist_pois_logpmf}
+
+# internal: refuse a bad geometric success probability.
+let dist_geom_chk = fn p -> assert((p > 0) && (p <= 1), "geom: need 0 < p <= 1, got {}", p)
+# geom.logpmf(k, p): ln of the geometric mass.
+# k ln(1 - p) + ln(p); -inf off the support 0, 1, 2, ... or for p
+# outside (0, 1].
+# e.g. geom.logpmf(2, 0.3)                  %= -1.91732
+let dist_geom_logpmf = fn k, p -> if (p <= 0) || (p > 1) || !dist_isint(k) || (k < 0) then -inf else (
+  dist_xlny(k, 1 - p) + ln(p)) end
+# geom.pmf(k, p): probability of k FAILURES before the first success.
+# (1 - p)^k p for k = 0, 1, 2, ...; mean (1 - p) / p. Counting the trials
+# instead shifts everything by one: trials = failures + 1.
+# e.g. geom.pmf(2, 0.3)                     %= 0.147
+let dist_geom_pmf = fn k, p -> (dist_geom_chk(p); exp(dist_geom_logpmf(k, p)))
+# internal: geometric distribution function, parameter already checked.
+let dist_geom_c = fn x, p -> (let k = floor(x); if k < 0 then 0 else 1 - (1 - p)^(k + 1) end)
+# geom.cdf(x, p): P(X <= x) = 1 - (1 - p)^(k + 1) at k = floor(x).
+# e.g. geom.cdf(2, 0.3)                     %= 0.657
+let dist_geom_cdf = fn x, p -> (dist_geom_chk(p); dist_geom_c(x, p))
+# internal: geometric quantile without the domain checks; the closed form
+# is the guess and the search settles the rounding at the boundary.
+let dist_geom_q = fn u, p -> if p == 1 then 0 else dist_inv_int(fn k -> dist_geom_c(k, p), u, 0, inf,
+  ln(1 - min(u, 1 - 1e-16)) / ln(1 - p) - 1) end
+# geom.inv(q, p): the geometric quantile, 0 < q < 1.
+# e.g. geom.inv(0.5, 0.3)                   %= 1
+let dist_geom_inv = fn q, p -> (dist_geom_chk(p); dist_check_p(q); dist_geom_q(q, p))
+# geom.rand(m, p): a column of m geometric draws.
+# e.g. rng(1); all(geom.rand(5, 0.3) >= 0)  %= true
+let dist_geom_rand = fn m, p -> (dist_geom_chk(p); map(fn u -> dist_geom_q(u, p), rand(m, 1)))
+let geom = {pmf = dist_geom_pmf, cdf = dist_geom_cdf, inv = dist_geom_inv, rand = dist_geom_rand, logpmf = dist_geom_logpmf}
+
+# internal: refuse bad negative-binomial parameters.
+let dist_nbinom_chk = fn r, p -> assert((r > 0) && (p > 0) && (p <= 1), "nbinom: need r > 0 and 0 < p <= 1, got r = {}, p = {}", r, p)
+# nbinom.logpmf(k, r, p): ln of the negative-binomial mass.
+# -inf off the support 0, 1, 2, ... or for a bad parameter.
+# e.g. nbinom.logpmf(4, 3, 0.4)             %= -2.08412
+let dist_nbinom_logpmf = fn k, r, p -> if (r <= 0) || (p <= 0) || (p > 1) || !dist_isint(k) || (k < 0) then -inf else (
+  lgamma(k + r) - lgamma(k + 1) - lgamma(r) + r * ln(p) + dist_xlny(k, 1 - p)) end
+# nbinom.pmf(k, r, p): probability of k FAILURES before the r-th success.
+# r need not be whole (the overdispersed-count model). Mean
+# r (1 - p) / p, variance r (1 - p) / p^2.
+# e.g. nbinom.pmf(4, 3, 0.4)                %= 0.124416
+let dist_nbinom_pmf = fn k, r, p -> (dist_nbinom_chk(r, p); exp(dist_nbinom_logpmf(k, r, p)))
+# internal: negative-binomial distribution function, parameters checked.
+let dist_nbinom_c = fn x, r, p -> (let k = floor(x); if k < 0 then 0 else betainc(p, r, k + 1) end)
+# nbinom.cdf(x, r, p): negative-binomial distribution function, P(X <= x).
+# By the regularized incomplete beta function.
+# e.g. nbinom.cdf(4, 3, 0.4)                %= 0.580096
+let dist_nbinom_cdf = fn x, r, p -> (dist_nbinom_chk(r, p); dist_nbinom_c(x, r, p))
+# internal: negative-binomial quantile without the domain checks.
+let dist_nbinom_q = fn u, r, p -> if p == 1 then 0 else dist_inv_int(fn k -> dist_nbinom_c(k, r, p), u, 0, inf,
+  r * (1 - p) / p + sqrt(r * (1 - p)) / p * norminv(min(max(u, 1e-12), 1 - 1e-12))) end
+# nbinom.inv(q, r, p): the negative-binomial quantile, 0 < q < 1.
+# e.g. nbinom.inv(0.5, 3, 0.4)              %= 4
+let dist_nbinom_inv = fn q, r, p -> (dist_nbinom_chk(r, p); dist_check_p(q); dist_nbinom_q(q, r, p))
+# nbinom.rand(m, r, p): a column of m negative-binomial draws.
+# e.g. rng(1); all(nbinom.rand(5, 3, 0.4) >= 0) %= true
+let dist_nbinom_rand = fn m, r, p -> (dist_nbinom_chk(r, p); map(fn u -> dist_nbinom_q(u, r, p), rand(m, 1)))
+let nbinom = {pmf = dist_nbinom_pmf, cdf = dist_nbinom_cdf, inv = dist_nbinom_inv, rand = dist_nbinom_rand, logpmf = dist_nbinom_logpmf}
+
+# internal: hypergeometric parameters — whole numbers with 0 <= K <= N
+# and 0 <= n <= N.
+let dist_hyper_ok = fn N, K, n -> dist_isint(N) && dist_isint(K) && dist_isint(n) && (K >= 0) && (K <= N) && (n >= 0) && (n <= N)
+# internal: refuse bad hypergeometric parameters.
+let dist_hyper_chk = fn N, K, n -> assert(dist_hyper_ok(N, K, n), "hyper: need whole numbers with 0 <= K <= N and 0 <= n <= N, got N = {}, K = {}, n = {}", N, K, n)
+# hyper.logpmf(k, N, K, n): ln of the hypergeometric mass.
+# -inf off the support max(0, n - (N - K)) .. min(n, K) or for bad
+# parameters.
+# e.g. hyper.logpmf(2, 50, 5, 10)           %= -1.56141
+let dist_hyper_logpmf = fn k, N, K, n -> if !dist_hyper_ok(N, K, n) || !dist_isint(k) || (k < max(0, n - (N - K))) || (k > min(n, K)) then -inf else (
+  dist_lchoose(K, k) + dist_lchoose(N - K, n - k) - dist_lchoose(N, n)) end
+# hyper.pmf(k, N, K, n): probability of k marked items in n draws.
+# Draws WITHOUT replacement from N items of which K are marked. Mean
+# n K / N.
+# e.g. hyper.pmf(2, 50, 5, 10)              %= 0.20984
+let dist_hyper_pmf = fn k, N, K, n -> (dist_hyper_chk(N, K, n); exp(dist_hyper_logpmf(k, N, K, n)))
+# internal: hypergeometric distribution function (the mass summed over the
+# support up to floor(x)), parameters already checked.
+let dist_hyper_c = fn x, N, K, n -> (
+  let k = floor(x);
+  let lo = max(0, n - (N - K));
+  if k < lo then 0 else (if k >= min(n, K) then 1 else (
+    let j = (lo : k)';
+    min(1, sum(exp(dist_lchoose(K, j) + dist_lchoose(N - K, n - j) - dist_lchoose(N, n))))) end) end)
+# hyper.cdf(x, N, K, n): P(X <= x).
+# e.g. hyper.cdf(2, 50, 5, 10)              %= 0.95174
+let dist_hyper_cdf = fn x, N, K, n -> (dist_hyper_chk(N, K, n); dist_hyper_c(x, N, K, n))
+# internal: hypergeometric quantile without the domain checks.
+let dist_hyper_q = fn u, N, K, n -> dist_inv_int(fn k -> dist_hyper_c(k, N, K, n), u,
+  max(0, n - (N - K)), min(n, K),
+  n * K / N + sqrt(n * (K / N) * (1 - K / N) * (N - n) / max(N - 1, 1)) * norminv(min(max(u, 1e-12), 1 - 1e-12)))
+# hyper.inv(q, N, K, n): the hypergeometric quantile, 0 < q < 1.
+# e.g. hyper.inv(0.5, 50, 5, 10)            %= 1
+let dist_hyper_inv = fn q, N, K, n -> (dist_hyper_chk(N, K, n); dist_check_p(q); dist_hyper_q(q, N, K, n))
+# hyper.rand(m, N, K, n): a column of m hypergeometric draws.
+# e.g. rng(1); all(hyper.rand(5, 50, 5, 10) <= 5) %= true
+let dist_hyper_rand = fn m, N, K, n -> (dist_hyper_chk(N, K, n); map(fn u -> dist_hyper_q(u, N, K, n), rand(m, 1)))
+let hyper = {pmf = dist_hyper_pmf, cdf = dist_hyper_cdf, inv = dist_hyper_inv, rand = dist_hyper_rand, logpmf = dist_hyper_logpmf}
+
+# internal: discrete-uniform parameters — whole a <= b.
+let dist_dunif_ok = fn a, b -> dist_isint(a) && dist_isint(b) && (a <= b)
+# internal: refuse bad discrete-uniform parameters.
+let dist_dunif_chk = fn a, b -> assert(dist_dunif_ok(a, b), "dunif: need whole numbers a <= b, got {} and {}", a, b)
+# dunif.logpmf(k, a, b): ln of the discrete-uniform mass.
+# -ln(b - a + 1) on the integers a..b; -inf elsewhere or for bad
+# parameters.
+# e.g. dunif.logpmf(3, 1, 6)                %= -1.79176
+let dist_dunif_logpmf = fn k, a, b -> if dist_dunif_ok(a, b) && dist_isint(k) && (k >= a) && (k <= b) then -ln(b - a + 1) else -inf end
+# dunif.pmf(k, a, b): uniform distribution on the integers a..b.
+# A fair die is dunif on 1..6. Mean (a + b) / 2.
+# e.g. dunif.pmf(3, 1, 6)                   %= 0.166667
+let dist_dunif_pmf = fn k, a, b -> (dist_dunif_chk(a, b); exp(dist_dunif_logpmf(k, a, b)))
+# internal: discrete-uniform distribution function, parameters checked.
+let dist_dunif_c = fn x, a, b -> (
+  let k = floor(x);
+  if k < a then 0 else (if k >= b then 1 else (k - a + 1) / (b - a + 1) end) end)
+# dunif.cdf(x, a, b): P(X <= x).
+# e.g. dunif.cdf(2, 1, 6)                   %= 0.333333
+let dist_dunif_cdf = fn x, a, b -> (dist_dunif_chk(a, b); dist_dunif_c(x, a, b))
+# dunif.inv(q, a, b): the discrete-uniform quantile, 0 < q < 1.
+# e.g. dunif.inv(0.5, 1, 6)                 %= 3
+let dist_dunif_inv = fn q, a, b -> (dist_dunif_chk(a, b); dist_check_p(q);
+  dist_inv_int(fn k -> dist_dunif_c(k, a, b), q, a, b, a + q * (b - a + 1) - 1))
+# dunif.rand(m, a, b): a column of m draws from the integers a..b.
+# e.g. rng(1); all(dunif.rand(5, 1, 6) <= 6) %= true
+let dist_dunif_rand = fn m, a, b -> (dist_dunif_chk(a, b); randi([a, b], m, 1))
+let dunif = {pmf = dist_dunif_pmf, cdf = dist_dunif_cdf, inv = dist_dunif_inv, rand = dist_dunif_rand, logpmf = dist_dunif_logpmf}
+
+# ---------------------------------------------------------------------------
+# MCMC: draws from a density known only up to a constant (design entry 38).
+# ---------------------------------------------------------------------------
+
+# internal: an option from a record of options, or its default.
+let dist_opt = fn r, k, dflt -> if any(fields(r) == k) then getfield(r, k) else dflt end
+
+# internal: the sums of the superdiagonals of the T x T matrix H, as a row
+# s with s[u + 1] = sum over a of H[a, a + u], u = 0..T-1. Padding every
+# row with T - 1 zeros and re-cutting the rows 2 T wide moves row a left by
+# a - 1 places, so each diagonal becomes a column.
+let dist_diagsums = fn H, T -> (
+  let s = sum(reshape([reshape([H, zeros(T, T - 1)], 1, T * (2 * T - 1)), zeros(1, T)], T, 2 * T), 1);
+  s[1 : T])
+
+# internal: the product of every block of G with the block q places on
+# (T x T; zero when no block has such a partner).
+let dist_blockprod = fn G, T, nb, q -> if q < nb then G[:, 1 : nb - q] * G[:, 1 + q : nb]' else zeros(T, T) end
+
+# internal: lagged products for the lags q T .. q T + T - 1 — lags is a
+# row whose entry r + 1 is the sum over i of v[i] v[i + q T + r], where G
+# (T x nb) is the series v cut into blocks of T. The products of block j
+# with block j + q are ONE matrix product, Hq, and its diagonals are the
+# lags; a lag that runs off the end of a block continues in block
+# j + q + 1, whose product is returned as next (it is the Hq of the
+# following call). An autocovariance thus costs a matrix product per T
+# lags instead of a pass over the data per lag.
+let dist_lagblock = fn G, T, nb, q, Hq -> (
+  let Hn = dist_blockprod(G, T, nb, q + 1);
+  let s2 = dist_diagsums(Hn', T);
+  {lags = dist_diagsums(Hq, T) + [0.0, s2[T : -1 : 2]], next = Hn})
+
+# internal: stacked draws of ONE parameter ((chains n) x 1, chain after
+# chain) as an h x 2 chains matrix of half-chains, h = floor(n / 2): the
+# first and the last h draws of every chain. Splitting is what lets one
+# chain be compared with itself (a drifting chain disagrees with its own
+# second half).
+let dist_split = fn x, chains -> (
+  let q = numel(x) / chains;
+  assert(dist_isint(chains) && (chains >= 1) && dist_isint(q) && (q >= 4), "mcmc: {} draws do not make {} chains of at least 4", numel(x), chains);
+  let n = dist_int(q);
+  let m = dist_int(chains);
+  let C = reshape(x, m, n)';
+  let h = dist_int(floor(n / 2));
+  [C[1 : h, :], C[n - h + 1 : n, :]])
+
+# internal: split R-hat of one parameter from its half-chains (N x M):
+# sqrt((between / within + N - 1) / N), between = N var(chain means).
+let dist_rhat1 = fn C -> (
+  let sz = size(C);
+  let N = sz[1];
+  let W = mean(var(C, 0, 1));
+  let B = N * var(mean(C, 1)');
+  sqrt((B / W + N - 1) / N))
+
+# internal: effective sample size of one parameter from its half-chains
+# (N x M). The autocorrelation at lag t is 1 - (W - acov_t) / var+, with
+# acov_t averaged over chains and var+ the pooled variance (so chains that
+# disagree lower it); the sum is truncated by Geyer's initial positive
+# sequence and smoothed by his initial monotone sequence. This is the
+# estimator of Gelman et al., BDA3 section 11.5, as Stan computes it,
+# without rank normalization.
+let dist_ess1 = fn C -> (
+  let sz = size(C);
+  let N = sz[1];
+  let M = sz[2];
+  let cm = mean(C, 1);
+  let D = C - ones(N, 1) * cm;
+  # the chains end to end, each followed by N zeros so that no lagged
+  # product reaches from one chain into the next, in blocks of T
+  let T = max(2, min(256, N));
+  let nb = dist_int(ceil(2 * N * M / T));
+  let G = reshape([reshape([D; zeros(N, M)]', 1, 2 * N * M), zeros(1, nb * T - 2 * N * M)], nb, T)';
+  let q = 0;
+  let blk = dist_lagblock(G, T, nb, 0, dist_blockprod(G, T, nb, 0));
+  let ac = blk.lags / (N * M);
+  let a0 = ac[1];
+  let W = a0 * N / (N - 1);
+  let vp = a0 + (if M > 1 then var(cm') else 0 end);
+  # draws that never moved carry no information: nan, never a number
+  if !(vp > 0) then (return nan) end;
+  let r = zeros(N, 1);
+  let re = 1.0;
+  let ro = 1 - (W - ac[2]) / vp;
+  r[1] = re;
+  r[2] = ro;
+  let t = 1;
+  while (t < N - 3) && (re + ro > 0) do
+    if t + 3 > numel(ac) then (
+      q = q + 1;
+      blk = dist_lagblock(G, T, nb, q, blk.next);
+      ac = [ac, blk.lags / (N * M)]) end;
+    re = 1 - (W - ac[t + 2]) / vp;
+    ro = 1 - (W - ac[t + 3]) / vp;
+    if re + ro >= 0 then (r[t + 2] = re; r[t + 3] = ro) end;
+    t = t + 2
+  end;
+  let mt = t - 2;
+  if re > 0 then (r[mt + 2] = re) end;
+  t = 1;
+  while t <= mt - 2 do
+    if r[t + 2] + r[t + 3] > r[t] + r[t + 1] then (
+      r[t + 2] = (r[t] + r[t + 1]) / 2;
+      r[t + 3] = r[t + 2]) end;
+    t = t + 2
+  end;
+  let tau = -1 + 2 * sum(r[1 : mt + 1]) + r[mt + 2];
+  M * N / max(tau, ln(10) / ln(M * N)))
+
+# internal: draws as a matrix with one column per parameter (a row of
+# draws of one parameter is taken as that column).
+let dist_cols = fn X -> (
+  let sz = size(1.0 * X);
+  if sz[1] == 1 then (1.0 * X)' else 1.0 * X end)
+
+# mcmc.ess(X, chains = 1): effective sample size of each column of X.
+# How many independent draws the autocorrelated ones are worth for
+# estimating a mean. X stacks the chains one after another (as
+# mcmc.metropolis returns them); every chain is split in half. Returns a
+# row, one entry per parameter. BDA3's estimator (Geyer truncation), not
+# rank-normalized. Below about 400 the mean and the 95% interval are not
+# yet reliable; nan for draws that never moved.
+# e.g. rng(1); mcmc.ess(randn(1000, 1)) > 800 %= [true]
+let dist_mc_ess = fn X, chains = 1 -> (
+  let A = dist_cols(X);
+  let sz = size(A);
+  (1 : sz[2]) ~> (fn j -> dist_ess1(dist_split(A[:, j], chains))))
+
+# mcmc.rhat(X, chains = 1): split R-hat of each column of X.
+# The ratio of the pooled spread to the within-chain spread, over the
+# half-chains. It is 1 when the chains (and the halves of each) agree;
+# above about 1.01 they do not yet, and the draws should not be used.
+# Returns a row.
+# e.g. rng(1); abs(mcmc.rhat(randn(1000, 1)) - 1) < 0.01 %= [true]
+let dist_mc_rhat = fn X, chains = 1 -> (
+  let A = dist_cols(X);
+  let sz = size(A);
+  (1 : sz[2]) ~> (fn j -> dist_rhat1(dist_split(A[:, j], chains))))
+
+# internal: one adaptive random-walk Metropolis chain. x0 is a k x 1
+# start with finite lp(x0), s0 the initial proposal standard deviations
+# (k x 1). Iterations 1..burn adapt and are thrown away; the n after them
+# are kept and come from a FIXED kernel, so they are an honest Markov
+# chain. Adaptation: the step size follows the acceptance rate toward tgt
+# by stochastic approximation (gain j^-0.6, j counted from the start of
+# the window). The burn-in is cut into windows that double in length, the
+# first ending at max(100, 20 k); at the end of a window the proposal's
+# shape becomes the covariance of THAT window's draws, scaled 2.38^2 / k
+# (Haario, Saksman and Tamminen 2001; Roberts and Rosenthal 2009), and the
+# step size starts again from 1. Estimating from the last window alone
+# forgets the transient at the start; a window that would leave fewer than
+# 100 iterations for the step size is not closed.
+let dist_mh_chain = fn lp, x0, n, burn, s0, tgt, adapt -> (
+  let k = numel(x0);
+  let N = burn + n;
+  let Z = randn(N, k);
+  let lU = ln(rand(N, 1));
+  let X = zeros(n, k);
+  let LP = zeros(n, 1);
+  let x = x0;
+  let lx = lp(x);
+  let L = diag(s0);
+  let lam = 0.0;
+  let m = x0;
+  let S = zeros(k, k);
+  let cnt = 0;
+  let wstart = 0;
+  let wend = max(100, 20 * k);
+  let acc = 0;
+  for i = 1 : N do
+    let y = x + exp(lam) * (L * Z[i, :]');
+    let ly = lp(y);
+    let dl = ly - lx;
+    if lU[i] < dl then (x = y; lx = ly; if i > burn then (acc = acc + 1) end) end;
+    if i <= burn then (
+      if adapt then (
+        let a = if dl >= 0 then 1 else (if dl > -inf then exp(dl) else 0 end) end;
+        lam = lam + (a - tgt) / (i - wstart)^0.6;
+        cnt = cnt + 1;
+        let dm = x - m;
+        m = m + dm / cnt;
+        S = S + dm * (x - m)';
+        if (i == wend) && (burn - i >= 100) then (
+          let V = S / (cnt - 1);
+          L = chol((V + 1e-6 * diag(diag(V)) + 1e-12 * diag(s0 .^ 2)) * (5.6644 / k));
+          lam = 0.0;
+          wstart = i;
+          wend = 2 * wend;
+          S = zeros(k, k);
+          cnt = 0) end
+      ) end
+    ) else (
+      X[i - burn, :] = x';
+      LP[i - burn] = lx
+    ) end
+  end;
+  {X = X, LP = LP, accept = acc / n})
+
+# mcmc.metropolis(logp, x0, n, opts = {}): draws from a density given by its log.
+# n draws per chain from the density whose LOG, up to a constant, is logp
+# — typically a log posterior, log prior + log likelihood. Random-walk
+# Metropolis with a Gaussian proposal whose step size and shape are tuned
+# during burn-in and then frozen. logp takes a k x 1 column (a scalar
+# when k = 1) and returns a scalar; return -inf where the density is
+# zero. x0 is the start: a scalar, a COLUMN of k parameters, or a k x m
+# matrix of m starts, one per chain. opts: burn (burn-in iterations per
+# chain, default n), chains (default 4; chains after the first start from
+# x0 jittered), scale (initial proposal standard deviation, a scalar or
+# one per parameter, default a tenth of max(|x0|, 1)), adapt (default
+# true). Returns {draws ((chains n) x k, chain after chain), logp (the
+# log density at each draw), accept (acceptance rate of each chain),
+# mean, sd, ess, rhat (rows, one entry per parameter), n, burn, chains}.
+# Read rhat before anything else: above about 1.01, run longer.
+# Reproducible under rng.
+# e.g. rng(1); let r = mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 2000); abs(r.mean[1] - 3) < 0.2 %= true
+# e.g. rng(1); let r = mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 2000); r.rhat[1] < 1.01 %= true
+let dist_mc_metropolis = fn logp, x0, n, opts = {} -> (
+  let X0 = if numel(x0) == 1 then zeros(1, 1) + x0 else 1.0 * x0 end;
+  let sz = size(X0);
+  let k = sz[1];
+  let given = sz[2];
+  let chains = if given > 1 then given else dist_opt(opts, "chains", 4) end;
+  let burn = dist_opt(opts, "burn", n);
+  let adapt = dist_opt(opts, "adapt", true);
+  assert(dist_isint(n) && (n >= 4), "mcmc.metropolis: need a whole number of draws n >= 4, got {}", n);
+  assert(dist_isint(burn) && (burn >= 0), "mcmc.metropolis: opts.burn must be a whole number >= 0, got {}", burn);
+  assert(dist_isint(chains) && (chains >= 1), "mcmc.metropolis: opts.chains must be a whole number >= 1, got {}", chains);
+  let n = dist_int(n);
+  let burn = dist_int(burn);
+  let chains = dist_int(chains);
+  let first = X0[:, 1];
+  let sc = dist_opt(opts, "scale", 0.1 * max(abs(first), 1));
+  let s0 = if numel(sc) == 1 then zeros(k, 1) + sc else reshape(1.0 * sc, numel(sc), 1) end;
+  assert((numel(s0) == k) && all(s0 > 0), "mcmc.metropolis: opts.scale must be positive, a scalar or one per parameter ({})", k);
+  let lp = if k == 1 then (fn v -> logp(v[1])) else logp end;
+  assert(isfinite(lp(first)), "mcmc.metropolis: the log density is not finite at the starting point");
+  let D = zeros(chains * n, k);
+  let LP = zeros(chains * n, 1);
+  let acc = zeros(1, chains);
+  for c = 1 : chains do
+    let st = if given > 1 then X0[:, c] else first end;
+    if (given == 1) && (c > 1) then (
+      let tries = 0;
+      st = first + s0 .* randn(k, 1);
+      while !isfinite(lp(st)) && (tries < 50) do
+        st = first + s0 .* randn(k, 1);
+        tries = tries + 1
+      end
+    ) end;
+    assert(isfinite(lp(st)), "mcmc.metropolis: the log density is not finite at the start of chain {}", c);
+    let ch = dist_mh_chain(lp, st, n, burn, s0, 0.234 + 0.206 / k, adapt);
+    D[(c - 1) * n + 1 : c * n, :] = ch.X;
+    LP[(c - 1) * n + 1 : c * n] = ch.LP;
+    acc[c] = ch.accept
+  end;
+  {draws = D, logp = LP, accept = acc, mean = mean(D, 1), sd = std(D, 0, 1),
+   ess = dist_mc_ess(D, chains), rhat = dist_mc_rhat(D, chains),
+   n = n, burn = burn, chains = chains})
+
+# mcmc.summary(r): posterior table, one row per parameter.
+# Of a mcmc.metropolis result; columns mean, sd, the 2.5%, 50% and 97.5%
+# quantiles, ess and rhat.
+# e.g. rng(1); size(mcmc.summary(mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 500))) %= [1, 7]
+let dist_mc_summary = fn r -> (
+  let k = numel(r.mean);
+  let T = zeros(k, 7);
+  for j = 1 : k do
+    T[j, :] = [r.mean[j], r.sd[j], quantile(r.draws[:, j], [0.025, 0.5, 0.975]), r.ess[j], r.rhat[j]]
+  end;
+  T)
+
+let mcmc = {metropolis = dist_mc_metropolis, ess = dist_mc_ess, rhat = dist_mc_rhat, summary = dist_mc_summary}

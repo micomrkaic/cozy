@@ -2,7 +2,7 @@
 
 ![Cozy](brand/cozy-logo.png)
 
-*The standard packages that ship with Cozy: probability distributions,
+*The standard packages that ship with Cozy: probability distributions and MCMC,
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,
 symbolic differentiation, time series, DSGE models, nowcasting, FRED data, and a guided tour — all written in Cozy itself.*
@@ -18,13 +18,24 @@ against an independent reference (SciPy, NumPy, Python's `datetime`, or the
 
 ---
 
-## 1. dist.cz — probability distributions
+## 1. dist.cz — probability distributions and MCMC
 
-Six distributions — `norm`, `student`, `chi2`, `fdist`, `expo`, `unif` —
-each a record with `pdf`, `cdf`, `inv` (quantile), and `rand`. Parameters are
-explicit: `norm.cdf(x, mu, sigma)`. Quantiles with no closed form use bracket
+Sixteen distributions and a sampler for the ones you write yourself.
+
+- **Continuous** — `norm`, `student`, `chi2`, `fdist`, `expo`, `unif`, `gam`,
+  `invgam`, `betadist`, `lognorm` — each a record with `pdf`, `cdf`, `inv`
+  (quantile), `rand` and `logpdf`.
+- **Discrete** — `binom`, `poisson`, `geom`, `nbinom`, `hyper`, `dunif` — each a
+  record with `pmf`, `cdf`, `inv`, `rand` and `logpmf`.
+- **MCMC** — `mcmc.metropolis` draws from any density whose logarithm you can
+  write down, with `mcmc.ess`, `mcmc.rhat` and `mcmc.summary` to say whether
+  the draws can be trusted.
+
+Parameters are explicit: `norm.cdf(x, mu, sigma)`. The functions take one `x`
+at a time; over an array use `~>`. Quantiles with no closed form use bracket
 expansion plus `fzero` on the CDF; the quantile domain is `0 < p < 1`.
-Cross-checked against SciPy (`tests/34_dist.test`).
+Cross-checked against SciPy and ArviZ (`tests/ref_dist.py`,
+`tests/34_dist.test`, `tests/101_dist_discrete.test`, `tests/102_mcmc.test`).
 
 ```
 cozy> load("packages/dist.cz")
@@ -59,9 +70,222 @@ Out-of-domain probabilities refuse with the package's own message:
 
 ```
 cozy> load("packages/dist.cz")
-error: quantile: p must be in (0,1), got 1.5
 cozy> student.inv(1.5, 10)
+error: quantile: p must be in (0,1), got 1.5
 ```
+
+### The parametrizations
+
+| Record | Arguments after x | What it is |
+|---|---|---|
+| `norm` | `mu, sigma` | normal, mean and standard deviation |
+| `student` | `v` | Student t, v degrees of freedom |
+| `chi2` | `k` | chi-squared, k degrees of freedom |
+| `fdist` | `d1, d2` | F, numerator and denominator degrees of freedom |
+| `expo` | `rate` | exponential, mean 1/rate |
+| `unif` | `a, b` | uniform on [a, b] |
+| `gam` | `a, b` | gamma, shape a and RATE b (mean a/b) |
+| `invgam` | `a, b` | inverse gamma, shape a and scale b: 1/X for X gamma(a, b) |
+| `betadist` | `a, b` | beta on (0, 1), mean a/(a+b) (`beta` is the builtin beta function) |
+| `lognorm` | `mu, sigma` | lognormal: ln x is normal(mu, sigma) |
+| `binom` | `n, p` | successes in n trials |
+| `poisson` | `lam` | events at mean rate lam |
+| `geom` | `p` | FAILURES before the first success: 0, 1, 2, ... |
+| `nbinom` | `r, p` | failures before the r-th success; r need not be whole |
+| `hyper` | `N, K, n` | marked items in n draws without replacement from N, of which K are marked |
+| `dunif` | `a, b` | uniform on the integers a..b |
+
+### Discrete distributions
+
+`pmf(k, ...)` is the probability of exactly k; `cdf(x, ...)` is P(X <= x) for
+any real x (a step function); `inv(p, ...)` is the smallest k with
+`cdf(k) >= p`; `rand(m, ...)` is a column of m draws. The distribution
+functions come from the incomplete beta and gamma functions, so the tails are
+exact and nothing is summed.
+
+```
+cozy> load("packages/dist.cz")
+cozy> binom.pmf(3, 10, 0.5)
+0.117188
+cozy> binom.cdf(3, 10, 0.5)
+0.171875
+cozy> poisson.inv(0.95, 3.5)
+7
+cozy> geom.pmf(2, 0.3)
+0.147
+cozy> rng(1); binom.rand(8, 10, 0.3)'
+[4, 3, 3, 3, 4, 1, 1, 2]
+```
+
+Acceptance sampling. A lot of 50 holds 5 defectives; inspect 10 and accept on
+at most one. The exact answer is hypergeometric; the binomial pretends the
+draws are independent, and the Poisson pretends further:
+
+```
+cozy> load("packages/dist.cz"); format(4)
+cozy> hyper.cdf(1, 50, 5, 10)
+0.7419
+cozy> binom.cdf(1, 10, 0.1)
+0.7361
+cozy> poisson.cdf(1, 1)
+0.7358
+```
+
+A bad parameter is refused by name:
+
+```
+cozy> load("packages/dist.cz")
+cozy> binom.pmf(3, 10, 1.2)
+error: binom: need a whole n >= 0 and 0 <= p <= 1, got n = 10, p = 1.2
+```
+
+### Log densities
+
+Every record has a log density, `logpdf` or `logpmf`: the logarithm computed
+directly, so it is still finite where the density has underflowed to zero.
+
+```
+cozy> load("packages/dist.cz")
+cozy> [norm.pdf(60, 0, 1), norm.logpdf(60, 0, 1)]
+[0, -1800.92]
+cozy> [poisson.pmf(2000, 3), poisson.logpmf(2000, 3)]
+[0, -11012.3]
+```
+
+They are written to be the terms of a log likelihood or a log posterior,
+which sets two rules the other functions do not follow. A log density is
+`-inf` outside the support, and it is also `-inf` — not an error — for a
+parameter outside its domain, because in a posterior the parameters are the
+things being sampled and a point outside the parameter space simply has
+density zero. And they flow dual numbers, so `autodiff.cz` differentiates
+through them exactly — here the score of a Poisson sample, which vanishes at
+the sample mean:
+
+```
+cozy> load("packages/dist.cz"); load("packages/autodiff.cz")
+cozy> [gam.logpdf(-1, 2, 3), gam.logpdf(1, -2, 3), binom.logpmf(3, 10, 1.2)]
+[-inf, -inf, -inf]
+cozy> let y = [3; 5; 2; 4; 6; 3; 1; 4]
+[3; 5; 2; 4; 6; 3; 1; 4]
+cozy> let score = d(fn lam -> sum(y ~> (fn yi -> poisson.logpmf(yi, lam))))
+<fn/1>
+cozy> [score(2.0), score(5.0)]
+[6, -2.4]
+cozy> abs(score(mean(y))) < 1e-12
+true
+```
+
+### MCMC: draws from a density you write
+
+`mcmc.metropolis(logp, x0, n)` returns `n` draws per chain from the density
+whose logarithm — up to a constant — is `logp`. That is exactly what a
+posterior is: log prior plus log likelihood, the normalizing constant never
+needed. The method is random-walk Metropolis: propose a Gaussian step, accept
+it with probability min(1, density ratio). It needs nothing from the density
+but its value, so it works on anything you can evaluate; step size and shape
+are tuned during a burn-in that is thrown away, then frozen.
+
+A coin with a `betadist(2, 2)` prior comes up heads 7 times in 20. The
+posterior is known in closed form, `betadist(9, 15)`, which makes it a fair
+test:
+
+```
+cozy> load("packages/dist.cz")
+cozy> let logpost = fn th -> betadist.logpdf(th, 2, 2) + binom.logpmf(7, 20, th)
+<fn/1>
+cozy> rng(11); let r = mcmc.metropolis(logpost, 0.5, 4000);
+cozy> size(r.draws)
+[16000, 1]
+cozy> round(1000 * mcmc.summary(r)) / 1000
+[0.373, 0.098, 0.194, 0.369, 0.575, 3536.13, 1]
+cozy> let q = [0.025, 0.5, 0.975] ~> (fn p -> betadist.inv(p, 9, 15));
+cozy> round(1000 * [9 / 24, sqrt(9 * 15 / (24^2 * 25)), q]) / 1000
+[0.375, 0.097, 0.197, 0.371, 0.573]
+```
+
+The summary has one row per parameter: mean, standard deviation, the 2.5%,
+50% and 97.5% quantiles, the effective sample size and R-hat. The last line is
+the exact posterior, in the same order. The result is a record: `draws`
+(chain after chain, one column per parameter), `logp`, `accept`, `mean`, `sd`,
+`ess`, `rhat`, `n`, `burn`, `chains`.
+
+**Read the diagnostics before the answer.**
+
+- `rhat` compares the chains with one another and each chain with its own
+  second half. It is 1 when they agree. Above about 1.01 they do not yet:
+  run longer, or give a better `scale`. Four chains are run by default
+  precisely so that this can be measured.
+- `ess` is how many independent draws the autocorrelated ones are worth. A
+  mean wants a few hundred; a 95% interval, more. Random-walk Metropolis
+  keeps roughly a fifth of its draws in one dimension and less as dimensions
+  are added.
+- `accept` is the acceptance rate of each chain; the tuning aims at 0.44 for
+  one parameter, falling to 0.234 for many.
+
+Both diagnostics are the estimators of Gelman et al., *Bayesian Data
+Analysis* (3rd ed., section 11.4–11.5), and agree with ArviZ's `rhat(method =
+"split")` and `ess(method = "mean")` to twelve digits.
+
+Several parameters arrive as a column. Here the mean and the variance of
+eight observations, with a `norm(0, 10)` prior on the mean and an
+`invgam(2, 1)` prior on the variance:
+
+```
+cozy> load("packages/dist.cz")
+cozy> let y = [4.9; 5.6; 4.1; 6.2; 5.3; 4.7; 5.8; 5.1]
+[4.9; 5.6; 4.1; 6.2; 5.3; 4.7; 5.8; 5.1]
+cozy> let logprior = fn m, v -> norm.logpdf(m, 0, 10) + invgam.logpdf(v, 2, 1)
+<fn/2>
+cozy> let loglik = fn m, v -> sum(y ~> (fn yi -> norm.logpdf(yi, m, sqrt(v))))
+<fn/2>
+cozy> let logpost = fn p -> if p[2] <= 0 then -inf else logprior(p[1], p[2]) + loglik(p[1], p[2]) end
+<fn/1>
+cozy> rng(3); let r = mcmc.metropolis(logpost, [5.0; 1.0], 5000);
+cozy> all(r.rhat < 1.01)
+true
+cozy> round(100 * mcmc.summary(r)) / 100
+[5.21, 0.26, 4.72, 5.21, 5.72, 2204.81, 1; 0.56, 0.28, 0.23, 0.49, 1.29, 1326.3, 1]
+cozy> round(100 * r.accept) / 100
+[0.3, 0.35, 0.37, 0.35]
+```
+
+**Guard the parameter space yourself.** The `if p[2] <= 0 then -inf` is not
+decoration. The prior would return `-inf` for a negative variance, but the
+likelihood is evaluated in the same expression, and `sqrt` of a negative
+number is complex in Cozy — the comparison inside `norm.logpdf` then refuses.
+Test the parameters first and return `-inf`; the proposal is rejected and the
+chain goes on. (`nan` is treated the same way.)
+
+Options go in a record: `mcmc.metropolis(logp, x0, n, {burn = 2000, chains =
+8})`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `burn` | `n` | burn-in iterations per chain, tuned and discarded |
+| `chains` | `4` | number of chains; those after the first start from `x0` jittered |
+| `scale` | a tenth of `max(abs(x0), 1)` | initial proposal standard deviation, a scalar or one per parameter |
+| `adapt` | `true` | tune the proposal during burn-in |
+
+`x0` may also be a matrix with one start per column, which is the honest test
+when the density may have several modes: chains started apart that stay apart
+are caught by R-hat, which no single chain can do.
+
+```
+cozy> load("packages/dist.cz")
+cozy> let two = fn x -> ln(0.5 * norm.pdf(x, -10, 1) + 0.5 * norm.pdf(x, 10, 1))
+<fn/1>
+cozy> rng(20); let r = mcmc.metropolis(two, [-10.0, 10, -10, 10], 1000);
+cozy> [r.rhat, r.ess]
+[11.1502, 4.06636]
+```
+
+What it is not. The parameters are continuous (sum a discrete one out of the
+likelihood). The efficiency of a random walk falls with the number of
+parameters — fine for a handful, slow by a few dozen; Hamiltonian Monte Carlo
+on the exact gradients Cozy already has is the parked remedy (design entry
+38). When parameters differ in size by orders of magnitude, say so in
+`scale`: the tuning will find the scales by itself, but it spends burn-in
+doing it.
 
 | Function | Worked example | Result |
 |---|---|---|
@@ -72,6 +296,23 @@ cozy> student.inv(1.5, 10)
 | `fdist.pdf/cdf/inv(x, d1, d2)` | `fdist.cdf(3.0, 4, 20)` | `0.956799` |
 | `expo.pdf/cdf/inv(x, rate)` | `expo.inv(0.5, 2)` | `0.346574` |
 | `unif.pdf/cdf/inv(x, a, b)` | `unif.cdf(3, 0, 10)` | `0.300000` |
+| `gam.pdf/cdf/inv(x, a, b)` | `gam.cdf(1.5, 2, 3)` | `0.938901` |
+| `invgam.pdf/cdf/inv(x, a, b)` | `invgam.inv(0.5, 3, 2)` | `0.747926` |
+| `betadist.pdf/cdf/inv(x, a, b)` | `betadist.cdf(0.3, 2, 5)` | `0.579825` |
+| `lognorm.pdf/cdf/inv(x, mu, sigma)` | `lognorm.inv(0.9, 1, 2)` | `35.2725` |
+| `D.logpdf(x, ...) for each continuous D` | `norm.logpdf(0, 0, 1)` | `-0.918939` |
+| `binom.pmf/cdf/inv(k, n, p)` | `binom.cdf(3, 10, 0.5)` | `0.171875` |
+| `poisson.pmf/cdf/inv(k, lam)` | `poisson.pmf(2, 3.5)` | `0.184959` |
+| `geom.pmf/cdf/inv(k, p)` | `geom.cdf(2, 0.3)` | `0.657000` |
+| `nbinom.pmf/cdf/inv(k, r, p)` | `nbinom.pmf(4, 3, 0.4)` | `0.124416` |
+| `hyper.pmf/cdf/inv(k, N, K, n)` | `hyper.pmf(2, 50, 5, 10)` | `0.209840` |
+| `dunif.pmf/cdf/inv(k, a, b)` | `dunif.inv(0.5, 1, 6)` | `3.00000` |
+| `D.logpmf(k, ...) for each discrete D` | `poisson.logpmf(2, 3.5)` | `-1.68762` |
+| `D.rand(m, ...) for every D` | `mean(binom.rand(500, 10, 0.3)) < 4` | `true` |
+| `mcmc.metropolis(logp, x0, n, opts)` | `mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 500).chains` | `4` |
+| `mcmc.ess(X, chains)` | `mcmc.ess(randn(1000, 1)) > 800` | `[true]` |
+| `mcmc.rhat(X, chains)` | `abs(mcmc.rhat(randn(1000, 1)) - 1) < 0.01` | `[true]` |
+| `mcmc.summary(r)` | `size(mcmc.summary(mcmc.metropolis(fn x -> norm.logpdf(x, 3, 2), 0, 500)))` | `[1, 7]` |
 
 ---
 
