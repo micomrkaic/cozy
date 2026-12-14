@@ -28,7 +28,7 @@ load("dsge"); let m = dsge.model(dsge.rbc()); let s = dsge.solve2(m); [s.order, 
 .. let mu = dsge.mean2(s); let mv = zeros(5, 1); for i = 1 : 5 do mv[i] = getfield(mu, m.vars[i]) end; max(abs(mv - [3.018773462666; 2.308886135914; 0.7098873267516; 28.39549307007; 0])) < 1e-10
 => true
 # a pruned simulation, for the shocks sd * sin(1.3 t + j): Dynare's path at periods 1, 20 and 40
-.. let E = zeros(40, 1); for t = 1 : 40 do for j = 1 : 1 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [3.037897002009, 2.312164802642, 0.7257321993667, 28.36544078389, 0.007457052121767; 3.034645537936, 2.310328812776, 0.7243167251603, 28.3384111982, 0.006692183263205; 3.039040820214, 2.311801494242, 0.7272393259721, 28.35098264328, 0.008024304115393])) < 1e-10
+.. let dg_path2 = eval("dg_path2", "dsge"); let E = zeros(40, 1); for t = 1 : 40 do for j = 1 : 1 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [3.037897002009, 2.312164802642, 0.7257321993667, 28.36544078389, 0.007457052121767; 3.034645537936, 2.310328812776, 0.7243167251603, 28.3384111982, 0.006692183263205; 3.039040820214, 2.311801494242, 0.7272393259721, 28.35098264328, 0.008024304115393])) < 1e-10
 => true
 # the first-order part of that path is the first-order solution's
 .. let y1 = zeros(5, 1); let worst = 0.0; for t = 1 : 40 do ( y1 = s.P * y1 + s.Q * E[t, :]'; worst = max(worst, max(abs(y1' - pth.Y1[t, :]))) ) end; worst
@@ -56,7 +56,7 @@ load("dsge"); let m = dsge.model({vars = "y c k a h b", shocks = "e u", params =
 .. let mu = dsge.mean2(s); let mv = zeros(6, 1); for i = 1 : 6 do mv[i] = getfield(mu, m.vars[i]) end; max(abs(mv - [1.084393764876; 0.8062445393991; 11.17756755853; 0; 0.2916772084026; 0])) < 1e-10
 => true
 # a pruned simulation, for the shocks sd * sin(1.3 t + j): Dynare's path at periods 1, 20 and 40
-.. let E = zeros(40, 2); for t = 1 : 40 do for j = 1 : 2 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [1.092634288174, 0.8070542962483, 11.09168971233, 0.00671134690959, 0.2937178861432, -0.001419711247289; 1.092695791071, 0.8004803931806, 11.00445424798, 0.004692194382766, 0.2961469576828, 0.003975989830776; 1.092991812676, 0.8031145348737, 11.02134594604, 0.006214567001342, 0.295255868557, 0.0006737492084115])) < 1e-10
+.. let dg_path2 = eval("dg_path2", "dsge"); let E = zeros(40, 2); for t = 1 : 40 do for j = 1 : 2 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [1.092634288174, 0.8070542962483, 11.09168971233, 0.00671134690959, 0.2937178861432, -0.001419711247289; 1.092695791071, 0.8004803931806, 11.00445424798, 0.004692194382766, 0.2961469576828, 0.003975989830776; 1.092991812676, 0.8031145348737, 11.02134594604, 0.006214567001342, 0.295255868557, 0.0006737492084115])) < 1e-10
 => true
 # the first-order part of that path is the first-order solution's
 .. let y1 = zeros(6, 1); let worst = 0.0; for t = 1 : 40 do ( y1 = s.P * y1 + s.Q * E[t, :]'; worst = max(worst, max(abs(y1' - pth.Y1[t, :]))) ) end; worst
@@ -84,7 +84,7 @@ load("dsge"); let m = dsge.model({vars = "y c i n k w r a", shocks = "e", params
 .. let mu = dsge.mean2(s); let mv = zeros(8, 1); for i = 1 : 8 do mv[i] = getfield(mu, m.vars[i]) end; max(abs(mv - [1.092416151144; 0.8354587598584; 0.2569573912854; 0.3620412954866; 10.27829565141; 2.021916847834; 0.03509136867829; -7.065744567597e-19])) < 1e-10
 => true
 # a pruned simulation, for the shocks sd * sin(1.3 t + j): Dynare's path at periods 1, 20 and 40
-.. let E = zeros(40, 1); for t = 1 : 40 do for j = 1 : 1 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [1.098474595014, 0.8365698314003, 0.2619047636136, 0.3625645240653, 10.26934218625, 2.029923686509, 0.03531715323509, 0.005219936485237; 1.097700601459, 0.8362335325121, 0.2614670689473, 0.3625825221293, 10.26276414766, 2.028392299804, 0.03531397853624, 0.004684528284244; 1.098947024354, 0.8366119992407, 0.2623350251138, 0.362624227073, 10.26743660585, 2.030461935916, 0.03534066020829, 0.005617012880775])) < 1e-10
+.. let dg_path2 = eval("dg_path2", "dsge"); let E = zeros(40, 1); for t = 1 : 40 do for j = 1 : 1 do E[t, j] = s.sd[j] * sin(1.3 * t + j) end end; let pth = dg_path2(s, E); let Y = pth.Y1 + pth.Y2 + ones(40, 1) * s.ybar'; max(abs(Y[[1, 20, 40], :] - [1.098474595014, 0.8365698314003, 0.2619047636136, 0.3625645240653, 10.26934218625, 2.029923686509, 0.03531715323509, 0.005219936485237; 1.097700601459, 0.8362335325121, 0.2614670689473, 0.3625825221293, 10.26276414766, 2.028392299804, 0.03531397853624, 0.004684528284244; 1.098947024354, 0.8366119992407, 0.2623350251138, 0.362624227073, 10.26743660585, 2.030461935916, 0.03534066020829, 0.005617012880775])) < 1e-10
 => true
 # the first-order part of that path is the first-order solution's
 .. let y1 = zeros(8, 1); let worst = 0.0; for t = 1 : 40 do ( y1 = s.P * y1 + s.Q * E[t, :]'; worst = max(worst, max(abs(y1' - pth.Y1[t, :]))) ) end; worst
@@ -171,20 +171,20 @@ load("dsge"); load("tests/data/nk_baseline.cz"); let s = dsge.solve2(nk_baseline
 # Collard's model again, the shocks now of different sizes and correlated (0.4);
 # Dynare's ghs2 and second-order mean for it (the model 'twocorr' in tests/ref_dsge2.py).
 # dsge.solve2 itself keeps the package's independent shocks: it passes a diagonal covariance.
-load("dsge"); let m = dsge.model({vars = "y c k a h b", shocks = "e u", params = {alpha = 0.36, rho = 0.95, tau = 0.025, beta = 0.99, delta = 0.025, psi = 0.0, theta = 2.95}, sd = {e = 0.009, u = 0.012}, init = {y = 1.08068253095672, c = 0.80359242014163, h = 0.29175631001732, k = 11.08360443260358, a = 0.0, b = 0.0}, model = ["c * theta * h^(1 + psi) = (1 - alpha) * y"; "k = beta * (((exp(b) * c) / (exp(b(+1)) * c(+1))) * (exp(b(+1)) * alpha * y(+1) + (1 - delta) * k))"; "y = exp(a) * (k(-1)^alpha) * (h^(1 - alpha))"; "k = exp(b) * (y - c) + (1 - delta) * k(-1)"; "a = rho * a(-1) + tau * b(-1) + e"; "b = tau * a(-1) + rho * b(-1) + u"]}); let s = dsge.solve(m); let S = [0.009^2, 0.4 * 0.009 * 0.012; 0.4 * 0.009 * 0.012, 0.012^2]; let g = dg_second(m, s.params, s.ybar, s.P, s.Q, S); max(abs(g.s2 - [0.0009445827651934; -0.0003950938271104; 0.001339676592304; 0; 0.0003984576502934; -4.297668509905e-20])) < 1.34e-11
+load("dsge"); let dg_second = eval("dg_second", "dsge"); let m = dsge.model({vars = "y c k a h b", shocks = "e u", params = {alpha = 0.36, rho = 0.95, tau = 0.025, beta = 0.99, delta = 0.025, psi = 0.0, theta = 2.95}, sd = {e = 0.009, u = 0.012}, init = {y = 1.08068253095672, c = 0.80359242014163, h = 0.29175631001732, k = 11.08360443260358, a = 0.0, b = 0.0}, model = ["c * theta * h^(1 + psi) = (1 - alpha) * y"; "k = beta * (((exp(b) * c) / (exp(b(+1)) * c(+1))) * (exp(b(+1)) * alpha * y(+1) + (1 - delta) * k))"; "y = exp(a) * (k(-1)^alpha) * (h^(1 - alpha))"; "k = exp(b) * (y - c) + (1 - delta) * k(-1)"; "a = rho * a(-1) + tau * b(-1) + e"; "b = tau * a(-1) + rho * b(-1) + u"]}); let s = dsge.solve(m); let S = [0.009^2, 0.4 * 0.009 * 0.012; 0.4 * 0.009 * 0.012, 0.012^2]; let g = dg_second(m, s.params, s.ybar, s.P, s.Q, S); max(abs(g.s2 - [0.0009445827651934; -0.0003950938271104; 0.001339676592304; 0; 0.0003984576502934; -4.297668509905e-20])) < 1.34e-11
 => true
 # the curvature terms do not depend on the covariance: they are those of the independent case
 .. let d = dsge.solve2(m); [max(max(abs(g.Gxx - d.Gxx))), max(max(abs(g.Gxu - d.Gxu))), max(max(abs(g.Guu - d.Guu)))]
 => [0, 0, 0]
 # ... and a diagonal covariance gives what dsge.solve2 gives
-.. let g0 = dg_second(m, s.params, s.ybar, s.P, s.Q, diag(s.sd .^ 2)); max(abs(g0.s2 - d.s2))
+.. let dg_second = eval("dg_second", "dsge"); let g0 = dg_second(m, s.params, s.ybar, s.P, s.Q, diag(s.sd .^ 2)); max(abs(g0.s2 - d.s2))
 => 0
 # the correlation matters: the correction for risk is not the independent one
 .. max(abs(g.s2 - d.s2)) > 1e-5
 => true
 # the mean to second order, with the covariance
-.. let sc = {model = m, ybar = s.ybar, P = s.P, Q = s.Q, Gxx = g.Gxx, Gxu = g.Gxu, Guu = g.Guu, s2 = g.s2}; max(abs(dg_mean2(sc, S) - [1.087196513857; 0.8084234270765; 11.26422244133; 0; 0.2916042591356; 0])) < 1e-10
+.. let dg_mean2 = eval("dg_mean2", "dsge"); let sc = {model = m, ybar = s.ybar, P = s.P, Q = s.Q, Gxx = g.Gxx, Gxu = g.Gxu, Guu = g.Guu, s2 = g.s2}; max(abs(dg_mean2(sc, S) - [1.087196513857; 0.8084234270765; 11.26422244133; 0; 0.2916042591356; 0])) < 1e-10
 => true
 # a shock with no variance still has its columns in the rule; only the risk correction ignores it
-.. let gz = dg_second(m, s.params, s.ybar, s.P, s.Q, [0.009^2, 0; 0, 0]); [max(max(abs(gz.Guu - d.Guu))) == 0, max(abs(gz.s2)) > 0, max(abs(gz.s2 - d.s2)) > 1e-6]
+.. let dg_second = eval("dg_second", "dsge"); let gz = dg_second(m, s.params, s.ybar, s.P, s.Q, [0.009^2, 0; 0, 0]); [max(max(abs(gz.Guu - d.Guu))) == 0, max(abs(gz.s2)) > 0, max(abs(gz.s2 - d.s2)) > 1e-6]
 => [true, true, true]

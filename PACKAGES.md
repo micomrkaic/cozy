@@ -980,7 +980,6 @@ cozy> help(dsge)
     dsge.nk          the three-equation New Keynesian model, a ready-made spec.
     dsge.zlb         the New Keynesian model with a floor on the interest rate.
   help(dsge.model) or help("dsge.model") for any one of them
-  (also the loaded package packages/dsge.cz: who("dsge") lists its 47 names)
 ```
 
 A model with no unique stable solution is refused with the count that
@@ -1405,8 +1404,8 @@ package and must print EXPECTED (the builtins' marker and rule); write
 `%= ?` and `tools/pkgdoc_fill.py` fills the value in. Every package
 function must carry a block with a description and an example (helpers
 may carry a block starting `internal:` instead) — `make test` lints
-this. `help(pkg)` lists a loaded package's functions with their first
-line; quotes are optional (`help(ts)` and `help("ts")` are the same),
+this. `help(pkg)` lists what a loaded package exports, with the first
+line of each; quotes are optional (`help(ts)` and `help("ts")` are the same),
 and a bare name is looked up, never run, so `help(tic)` describes a
 zero-argument function without calling it.
 
@@ -1432,20 +1431,58 @@ cozy> help(ts)
   help("name") or help(name) for any one of them
 ```
 
-**The namespace law** (design entry 7 — records are the module system).
-A package that wants a namespace packs its public API into a record:
-`{cdf = fn ..., pdf = fn ...}` — `fields(pkg)` is then the manifest and
-`getfield(pkg, name)` the dynamic door, `help(pkg)` lists the fields with
-the first line of each function's docstring (so write that line to stand
-alone), and sibling fields may call each
-other through the record's own global name (functions resolve globals at
-CALL time, so `p.isod` inside `p.isev` works). The same late binding is
-also the one trap: **a record namespace hides the face, never the body.**
-Helpers that your public functions call remain ordinary globals forever —
-pack the faces into a record, `keep()` the record alone, and every call
-dies with "undefined name". So: prefix internal helpers with the package's
-tag (`op_`, `sl_`, `ad_`), document that `keep()` must spare them, and
-never expect the record to encapsulate. Small instrument packages with a
-handful of daily-typed faces (`minimize`, `d`, `grad`, `cg`) stay flat by
-deliberate choice — brevity is the feature — with prefixed helpers; a
-large API is where the record namespace earns its keep.
+**The package law** (design entry 40 — a package has names of its own).
+End the file with `export("name", ...)` and it is a package. Its `let`s go
+into a table of its own, not into the workspace; when the file has run,
+the exported names, and only those, are copied into the workspace, and
+they are what `who` lists as the package. Five rules follow, and `load`
+holds a package to each of them:
+
+- **A package reads its own names and the standard library, and nothing
+  else.** Not the workspace: a user's variable that happens to be called
+  like a helper changes nothing, and `keep()` and `clear` cannot take a
+  helper from under a function that survives them. What a package needs
+  from its caller, it takes as an argument.
+- **Every name is checked when the file is loaded.** A function that uses
+  a name the package does not have is an error then, with the function
+  named — not on the day somebody calls it.
+- **A package builds only on packages.** `load("other")` inside the file
+  makes the other package's exports this package's names too (and the
+  workspace's, as always): `optim.cz` gets `grad` and `hess` so.
+- **Its names are fixed once it has loaded.** Its functions may assign
+  the variables the file declared (a counter, a cache); nothing adds one.
+  An exported variable is a copy: export a function that returns it.
+- **`eval(code, "pkg")` is the door** for the author: it reads and assigns
+  a loaded package's own names, helpers included. The suite runs a
+  helper's docstring example through it.
+
+```
+cozy> load("tests/data/shapes.cz")
+cozy> who
+  tests/data/shapes.cz     2 names   (who("shapes") to list)
+cozy> circle_area(2)
+12.5664
+cozy> let sh_pi = 3; circle_area(2)
+12.5664
+cozy> keep("sphere_volume"); sphere_volume(1)
+4.18879
+cozy> eval("sh_sq(3)", "shapes")
+9
+```
+
+A file without an `export` line is not a package: it is loaded as plain
+definitions, every name the workspace's, its functions reading the
+workspace — the right thing for a file of your own variables and the
+functions that use them, and for a saved workspace. (`demo.cz` and
+`tutor.cz` are such files by nature: they run what you would have typed.)
+
+**Faces: flat or a record.** What to export is the one design decision.
+A package with a large API exports one record, `{cdf = fn ..., pdf = fn
+...}` — `fields(pkg)` is then the manifest, `getfield(pkg, name)` the
+dynamic door, and `help(pkg)` lists the fields with the first line of
+each function's docstring (so write that line to stand alone); `dsge`,
+`nowcast` and `fred` are one name each. Small instrument packages with a
+handful of daily-typed faces (`minimize`, `d`, `grad`, `cg`) export them
+flat by deliberate choice — brevity is the feature. Helpers still carry
+the package's tag (`op_`, `sl_`, `ad_`) and an `internal:` docstring:
+no longer to keep them out of anyone's way, but so that the file reads.

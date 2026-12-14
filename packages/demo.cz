@@ -509,7 +509,7 @@ let demo_sec15 = fn -> (
   dshow("load(\"packages/sparselin.cz\");");
   dshow("let s = cg(L, ones(n, 1)); s.iters");
   dshow("s.relres < 1e-9");
-  dshow("sl_norm(dense(L) * s.x - ones(n, 1)) < 1e-7");
+  dshow("max(abs(dense(L) * s.x - ones(n, 1))) < 1e-7");
   dwait();
   dhead("15.2 — Derivatives that are exact, not approximate");
   dshow("load(\"packages/autodiff.cz\"); format(6)");
@@ -1105,7 +1105,7 @@ let demo_playprob = fn s2, k2 -> (
     dshow("load(\"packages/sparselin.cz\");");
     dshow("let s = cg(L, ones(n, 1)); s.iters");
     dshow("s.relres < 1e-9");
-    dshow("sl_norm(dense(L) * s.x - ones(n, 1)) < 1e-7");
+    dshow("max(abs(dense(L) * s.x - ones(n, 1))) < 1e-7");
     null) end;
   if s2 == 15 & k2 == 2 then (dhead("15.2 — Derivatives that are exact, not approximate");
     dshow("load(\"packages/autodiff.cz\"); format(6)");

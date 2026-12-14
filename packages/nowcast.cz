@@ -947,3 +947,7 @@ let nowcast = {panel = nowcast_panel, data = nowcast_data, model = nowcast_model
                report = nowcast_report, bootstrap = nowcast_bootstrap, update = nowcast_update, extend = nowcast_extend,
                transform = nowcast_transform, nowcast = nowcast_nowcast, path = nowcast_path,
                news = nowcast_news}
+
+% What the workspace gets: the nowcast_ functions are reached through the
+% record, the nc_ helpers not at all (design entry 40).
+export("nowcast")

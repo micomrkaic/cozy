@@ -90,6 +90,9 @@ typedef struct Chunk {
     Value    *consts;   uint32_t nconst, cconst;   /* owned */
     const char **names; uint32_t *namelens;
     uint32_t  nname, cname;                          /* non-owning arena slices */
+    uint8_t  *name_global;  /* parallel to names: 1 if this name is read or assigned as a
+                               global (OP_GET_VAR, OP_SET_VAR), 0 for a record's field name
+                               or a let: what a package's link check asks about (entry 40) */
     EnvCache *name_cache;   /* parallel to names: where a global of that name was last
                                found (value.h). One entry per place the name is written,
                                since names are pooled by source position. */

@@ -1099,18 +1099,8 @@ cozy> fields({} |> setfield(@, "lo", 1) |> setfield(@, "hi", 2))
 ### Packages: `load`
 
 `load("file.cz")` runs a file in the current session; its `let` bindings
-persist afterwards. A package is just a file of definitions — and a record
-of closures makes a namespace, so packages don't collide. Namespaces need
-no new machinery: `fields(r)` is the manifest, `getfield(r, name)` the
-dynamic door, and sibling fields may call each other through the record's
-own global name (`stats.z` calling `stats.se` works, because functions
-resolve globals at call time). The same late binding is the one law worth
-memorizing: **a record namespace hides the face, never the body** — a
-field's body still resolves its helpers as globals at call time, so
-`keep()` of the record alone strands every call on `undefined name`. The
-standard packages therefore tag-prefix their helpers (`op_`, `ad_`,
-`sl_`); the full authoring convention is in the packages guide under
-"Writing your own". Example:
+persist afterwards. A file of definitions is loaded as just that: every
+name becomes the workspace's. Example:
 
 ```
 cozy> load("tests/data/mathlib.cz")
@@ -1119,6 +1109,33 @@ cozy> cube(4)
 cozy> geo.hyp([3, 4])
 5
 ```
+
+A file that ends with `export("name", ...)` is a **package**, and every
+standard package is one. Its `let`s go into a table of its own; the
+workspace gets the exported names and nothing else, and `who` lists
+those as the package. A package's functions read their own names and the
+standard library — never the workspace — so a variable of yours cannot
+change what a package computes, and `keep()` and `clear` cannot take a
+helper from under a function you kept. `load` checks every name a package
+uses when it loads it. `eval(code, "pkg")` reads a loaded package's own
+names, for looking inside. The authoring rules are in the packages guide
+under "Writing your own".
+
+```
+cozy> load("tests/data/shapes.cz")
+cozy> circle_area(2)
+12.5664
+cozy> let sh_pi = 3; circle_area(2)
+12.5664
+cozy> eval("sh_pi", "shapes")
+3.14159
+```
+
+A record of closures makes a namespace inside either kind of file:
+`fields(r)` is the manifest, `getfield(r, name)` the dynamic door, and
+sibling fields may call each other through the record's own name
+(`stats.z` calling `stats.se` works, because functions look names up at
+call time).
 
 `save("ws.cz")` writes the whole workspace — every variable and function —
 as reloadable source; restore it with `load("ws.cz")`. The file is plain
@@ -1759,8 +1776,8 @@ cozy> clear("scatter"); who
 | `numel(x)` | number of elements (rows*cols) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
 | `body(f)` | print the source of a user-defined function |
-| `load("name" \| "file.cz")` | run a package or a library of definitions in the current session, quietly; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried); let-bindings persist and who groups them under the file. For a script that should show its work, run("file.cz") |
-| `export("name", ...)` | at the top level of a file that load() reads: name what the workspace gets. A file with an export line is a package with names of its own: its other lets stay inside it, its functions read those names and the standard library (never the workspace), and who lists the exported names as the package. A file without one is loaded as plain definitions, every name the workspace's |
+| `load("name" \| "file.cz")` | run a package or a library of definitions in the current session, quietly; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried). A file of plain definitions: its let-bindings persist and who groups them under the file. A package (a file with an export line, as every standard package is): the workspace gets the exported names only, see export. For a script that should show its work, run("file.cz") |
+| `export("name", ...)` | at the top level of a file that load() reads: name what the workspace gets. A file with an export line is a package with names of its own: its other lets stay inside it, its functions read those names and the standard library (never the workspace), and who lists the exported names as the package. load checks every name the package's functions use, and refuses the file if one is neither its own nor the standard library's. A file without an export line is loaded as plain definitions, every name the workspace's |
 | `run("file.cz") \| run("file.cz", "quiet")` | run a script in the current session, exactly as cozy file.cz does from the shell: every statement that does not end in ; shows its value. The path is taken as written (cd and pwd say where you are). "quiet" silences the echo, leaving only print(); a script run from inside a quiet file is quiet too |
 | `eval("code") \| eval("code", "pkg")` | run a string as Cozy code in this session; returns the last value. With the name of a loaded package that has an export line, the string reads and assigns that package's own names, helpers included: the door for looking inside and for testing a helper (it adds no names) |
 | `names() \| names("vars"\|"funcs")` | your workspace names as a sorted string column (the programmatic who) |

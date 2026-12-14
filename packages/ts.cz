@@ -105,3 +105,6 @@ let arfit = fn y, p -> (
   {c = b[1], phi = b[2 : p + 1], resid = e,
    sigma = sqrt(sum(e .* e) / (rows - p - 1))}
 )
+
+% What the workspace gets: every name of this file (design entry 40).
+export("lag", "change", "growth", "movavg", "hpfilter", "acf", "pacf", "arfit")

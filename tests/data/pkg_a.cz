@@ -1,4 +1,4 @@
-# pkg_a.cz — a fixture package (design entry 40): seven faces, the rest its own.
+# pkg_a.cz — a fixture package (design entry 40): five faces, the rest its own.
 let a_k = 10
 let a_count = 0
 # a_bump(): count calls in the package's own variable.
@@ -10,8 +10,6 @@ let a_f = fn x -> x + a_k + sum([1, 2])
 let sum = fn v -> 100
 let a_g = fn x -> sum(x)
 let a_ev = fn s -> eval(s)
-let a_ws = fn -> wsvar
-let a_set = fn -> (wsvar = 2)
 let a_load = fn -> load("tests/data/pkg_b.cz")
 export("a_f", "a_g", "a_bump")
-export("a_ev", "a_ws", "a_set", "a_load")
+export("a_ev", "a_load")

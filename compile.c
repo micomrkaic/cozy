@@ -282,6 +282,7 @@ static void emit_const(Chunk *c, Value v, uint32_t line)
 static void emit_name_op_g(Chunk *c, uint8_t op, const char *s, uint32_t len, uint32_t line)
 {
     uint32_t idx = chunk_add_name(c, s, len);
+    if (op == OP_GET_VAR || op == OP_SET_VAR) c->name_global[idx] = 1;   /* a name looked up at run time */
     chunk_emit(c, op, line);
     chunk_emit_u16(c, (uint16_t)idx, line);
 }

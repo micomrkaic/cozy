@@ -169,3 +169,10 @@ let drive_daylight = fn from, to, y, m, d, tz -> (
    arrive_dusk  = dusk_civil(to.lat, to.lon, y, m, d, tz),
    window_hours = mod(dusk_civil(to.lat, to.lon, y, m, d, tz)
                     - dawn_civil(from.lat, from.lon, y, m, d, tz), 24)})
+
+# What the workspace gets: the rest of this file (astro_pi, astro_sind,
+# astro_cosd, astro_tand, ...) stays in the package (design entry 40).
+export("sunrise", "sunset", "dawn_civil", "dusk_civil", "dawn_nautical",
+       "dusk_nautical", "dawn_astro", "dusk_astro", "solar_noon",
+       "day_length", "sun_position", "moon_age", "moon_illum", "hm", "places",
+       "drive_daylight")

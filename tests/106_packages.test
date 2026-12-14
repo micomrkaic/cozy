@@ -2,7 +2,7 @@
 # itself; the workspace gets the exported ones. Fixtures: tests/data/pkg_*.cz.
 # The workspace holds the faces and nothing else
 load("tests/data/pkg_a.cz"); who
-=>   tests/data/pkg_a.cz      7 names   (who("pkg_a") to list)
+=>   tests/data/pkg_a.cz      5 names   (who("pkg_a") to list)
 load("tests/data/pkg_a.cz"); a_k
 => !undefined name 'a_k'
 load("tests/data/pkg_a.cz"); a_f(1)
@@ -21,10 +21,18 @@ load("tests/data/pkg_a.cz"); let f = a_f; keep("f"); f(1)
 # a package's variable is the package's: assigned by its functions, kept between calls
 load("tests/data/pkg_a.cz"); a_bump(); a_bump()
 => 2
-# the workspace is not a package's to read or to assign
-load("tests/data/pkg_a.cz"); let wsvar = 7; a_ws()
+# the workspace is not a package's to read or to assign: found when the file is loaded,
+# in every function, called or not, with the function named or placed
+let wsvar = 7; load("tests/data/pkg_reads_ws.cz")
+=> !pkg_reads_ws.cz': the function at line 4 uses 'wsvar', which is neither the package's own name nor the standard library's (the workspace has one
+.. r_ok(1)
+=> !undefined name 'r_ok'
+load("tests/data/pkg_assigns_ws.cz")
+=> !pkg_assigns_ws.cz': s_set uses 'counter', which is neither the package's own name nor the standard library's
+# ... and in a string a package's function evaluates, when it is evaluated
+load("tests/data/pkg_a.cz"); let wsvar = 7; a_ev("wsvar")
 => !undefined name 'wsvar' in a package — a package reads its own names and the standard library
-load("tests/data/pkg_a.cz"); let wsvar = 7; a_set()
+load("tests/data/pkg_a.cz"); let wsvar = 7; a_ev("wsvar = 2")
 => !assignment to 'wsvar' in a package
 # eval in a package's function reads what the function reads
 load("tests/data/pkg_a.cz"); let a_k = 999; a_ev("a_k")
@@ -47,7 +55,7 @@ load("tests/data/pkg_a.cz"); a_bump(); let old = a_bump; load("tests/data/pkg_a.
 load("tests/data/pkg_b.cz"); b_h(1)
 => 222
 load("tests/data/pkg_b.cz"); names("funcs")
-=> ["a_bump"; "a_ev"; "a_f"; "a_g"; "a_load"; "a_set"; "a_ws"; "b_h"]
+=> ["a_bump"; "a_ev"; "a_f"; "a_g"; "a_load"; "b_h"]
 # ... and one already loaded is not run a second time
 load("tests/data/pkg_a.cz"); a_bump(); load("tests/data/pkg_b.cz"); a_bump()
 => 2
@@ -87,3 +95,19 @@ load("optim"); let grad = 3; let op_dot = 7; minimize(fn x -> (x[1] - 1)^2 + (x[
 => [1, -2]
 load("optim"); names("funcs")
 => ["d"; "grad"; "hess"; "maximize"; "maximize_box"; "maximize_con"; "maximize_newton"; "minimize"; "minimize_box"; "minimize_con"; "minimize_con_al"; "minimize_con_nl"; "minimize_newton"]
+# every standard package is one: all fifteen loaded leave their exports in the workspace and nothing else (385 names before 0.1.74)
+load("astro"); load("autodiff"); load("dist"); load("dsge"); load("finance"); load("fred"); load("nowcast"); load("optim"); load("phys"); load("poly"); load("rmt"); load("scatter"); load("sparselin"); load("symb"); load("ts"); [numel(names("funcs")), numel(names("vars"))]
+=> [99, 23]
+load("dsge"); load("nowcast"); load("fred"); names("vars")'
+=> ["dsge", "fred", "nowcast"]
+# a helper of one package and a variable of the user's may be called the same
+load("sparselin"); let sl_dot = 0; let s = cg(sparse([4, 1; 1, 3]), [1; 2]); max(abs(s.x - [1; 7] / 11)) < 1e-9
+=> true
+load("dsge"); let dg_funcs = 0; let dg_rcond = 0; let dg_ss = 0; dsge.bk(dsge.model(dsge.rbc())).verdict
+=> "determinate"
+# a helper is reached through the door, by the package's short name or its path
+load("dsge"); eval("dg_rcond(eye(3))", "dsge")
+=> 1
+# the example package of the manual
+load("tests/data/shapes.cz"); let sh_pi = 3; [circle_area(2), eval("sh_pi", "shapes")]
+=> [12.5664, 3.14159]

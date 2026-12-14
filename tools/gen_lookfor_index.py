@@ -16,6 +16,27 @@ searched as text, section by section, where lookfor finds them.)
     python3 tools/gen_lookfor_index.py --check   # fail if it is out of date
 """
 import glob, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pkg_exports import exports
+
+
+def callable_paths(text, faces):
+    """For a package with names of its own (design entry 40): how each of its
+    functions is called from the workspace. An exported function by its name;
+    a function that is a field of an exported record by rec.field. A function
+    that is neither cannot be called, and is not something to look for."""
+    paths = {f: f for f in faces}
+    for rec in faces:
+        m = re.search(r"^let\s+%s\s*=\s*\{" % re.escape(rec), text, re.M)
+        if not m:
+            continue
+        i, depth = m.end(), 1
+        while i < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        for field, ident in re.findall(r"([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*(?=[,}])", text[m.end() - 1:i]):
+            paths.setdefault(ident, f"{rec}.{field}")
+    return paths
 
 
 def cstr(s):
@@ -37,7 +58,10 @@ def package_rows():
         pkg = os.path.basename(path)[:-3]
         if pkg == "demo":                       # generated from the book; its steps are not functions to look up
             continue
-        lines = open(path, encoding="utf-8").read().split("\n")
+        text_all = open(path, encoding="utf-8").read()
+        lines = text_all.split("\n")
+        faces = exports(text_all)
+        paths = callable_paths(text_all, faces) if faces is not None else None
         for i, line in enumerate(lines):
             m = re.match(r"^let\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*fn\b", line)
             if not m:
@@ -52,6 +76,12 @@ def package_rows():
             ms = re.match(r"^(%s\s*\([^)]*\))\s*:\s*(.*)$" % re.escape(name), text)
             if ms:
                 sig, desc = ms.group(1), ms.group(2)
+            if paths is not None:                # shown under the name it is called by
+                if name not in paths:
+                    continue
+                if sig == name:
+                    sig = paths[name]
+                name = paths[name]
             if desc:
                 rows.append((name, pkg, sig, desc))
     return rows

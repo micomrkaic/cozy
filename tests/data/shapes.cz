@@ -1,0 +1,10 @@
+# shapes.cz — a small package (the manual's example of one): two functions
+# for the workspace, and a constant and a helper that stay its own.
+let sh_pi = 3.14159265358979
+# internal: the square of x.
+let sh_sq = fn x -> x * x
+# circle_area(r): the area of a circle of radius r.
+let circle_area = fn r -> sh_pi * sh_sq(r)
+# sphere_volume(r): the volume of a sphere of radius r.
+let sphere_volume = fn r -> 4 / 3 * sh_pi * r * sh_sq(r)
+export("circle_area", "sphere_volume")

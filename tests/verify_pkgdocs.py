@@ -38,6 +38,9 @@ for path in sorted(glob.glob('packages/*.cz')):
     # helper by name runs through the door, eval(code, "pkg").
     faces = exports(text)
     private = set(top_level_names(text)) - set(faces) if faces is not None else set()
+    # every standard package is one; demo and tutor run in the workspace by nature
+    if faces is None and pkg not in ('demo.cz', 'tutor.cz'):
+        lint_bad += 1; print(f"NOT A PACKAGE ({pkg}): {path} has no export line")
     for i, line in enumerate(lines):
         m = re.match(r'^let\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*fn\b', line)
         if not m:

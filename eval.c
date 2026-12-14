@@ -4134,6 +4134,44 @@ static void pkg_publish(Interp *I, Pkg *p, EnvObj *importer)
     lg_adopt(&ng, p->path);
 }
 
+/* The link check. When a package's file has run, every name its functions
+ * read or assign as a global must be the package's own or the standard
+ * library's. Asked of every function reachable from the package's names
+ * (and of the functions written inside those), so that a name the package
+ * does not have is an error at load, with the function named, and not an
+ * error on the day somebody calls the one function that reads it. The
+ * top-level statements need no check: they have just run. */
+static bool pkg_link_chunk(Interp *I, const Pkg *p, const Chunk *c, const Chunk **bad, uint32_t *which)
+{
+    if (c->home != p->env) return true;              /* an imported face: its own package checked it */
+    for (uint32_t k = 0; k < c->nname; k++) {
+        if (!c->name_global[k]) continue;
+        Value v;
+        if (env_lookup(p->env, c->names[k], c->namelens[k], &v) ||
+            env_lookup(I->builtins, c->names[k], c->namelens[k], &v)) { value_release(v); continue; }
+        *bad = c; *which = k;
+        return false;
+    }
+    for (uint32_t i = 0; i < c->nproto; i++)
+        if (!pkg_link_chunk(I, p, c->protos[i], bad, which)) return false;
+    return true;
+}
+static bool pkg_link_value(Interp *I, const Pkg *p, Value v, int depth, const Chunk **bad, uint32_t *which)
+{
+    if (depth > 16) return true;
+    if (v.kind == VAL_CLOSURE) {
+        CloObj *c = as_clo(v);
+        if (!pkg_link_chunk(I, p, c->chunk, bad, which)) return false;
+        for (uint32_t i = 0; i < c->nupvalues; i++)
+            if (!pkg_link_value(I, p, c->upvalues[i], depth + 1, bad, which)) return false;
+    } else if (v.kind == VAL_RECORD) {
+        RecObj *r = as_rec(v);
+        for (uint32_t i = 0; i < r->count; i++)
+            if (!pkg_link_value(I, p, r->vals[i], depth + 1, bad, which)) return false;
+    }
+    return true;
+}
+
 /* The home a load inside running code hands faces to: the package whose
  * file is running, while it is still loading. (A load in a function of a
  * sealed package gives the workspace its faces and the package nothing:
@@ -4180,6 +4218,18 @@ static Value load_package(Interp *I, const char *path, AstNode *prog)
         if (!env_lookup(p->env, p->exp[k], p->explen[k], &v))
             runtime_error(I, "load: '%s' exports '%s', which it never defines", path, p->exp[k]);
         value_release(v);
+    }
+    for (uint32_t i = 0; i < p->env->count; i++) {
+        const Chunk *bad = nullptr; uint32_t which = 0;
+        if (pkg_link_value(I, p, p->env->vals[i], 0, &bad, &which)) continue;
+        Value held; bool ws = env_lookup(I->globals, bad->names[which], bad->namelens[which], &held);
+        if (ws) value_release(held);
+        char fn[160];
+        if (bad->fnamelen) snprintf(fn, sizeof fn, "%.*s", (int)bad->fnamelen, bad->fname);
+        else snprintf(fn, sizeof fn, "the function at line %u", bad->code_len ? bad->lines[0] : 0);
+        runtime_error(I, "load: '%s': %s uses '%.*s', which is neither the package's own name nor the standard library's%s",
+                      path, fn, (int)bad->namelens[which], bad->names[which],
+                      ws ? " (the workspace has one: a package does not read the workspace — load what defines it in the package's file, or take it as an argument)" : "");
     }
     p->env->sealed = true;
     Pkg *old = pkg_live(path);
@@ -6092,8 +6142,8 @@ static Value who_impl2(Interp *I, enum WhoKind kind, bool sorted, int group)
             for (size_t gi = 0; gi < g_nlg; gi++) {
                 size_t live = lg_live(I, &g_lg[gi]);
                 if (!live) continue;
-                fprintf(vout(), "  %-22s %3zu names   (who(\"%s\") to list)\n",
-                        g_lg[gi].path, live, g_lg[gi].shortn);
+                fprintf(vout(), "  %-22s %3zu %s   (who(\"%s\") to list)\n",
+                        g_lg[gi].path, live, live == 1 ? "name " : "names", g_lg[gi].shortn);
                 ngroupline++;
             }
         sel = malloc(g->count * sizeof *sel);
@@ -6842,7 +6892,7 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
                 /* a record namespace: the record is the face, also when a
                  * package shares its name (dsge the record, dsge.cz the file) */
                 help_record(I, vout(), as_rec(*found), s->data, s->len);
-                if (gi >= 0)
+                if (gi >= 0 && g_lg[gi].n > 1)     /* (a package whose one name is this record has no more to list) */
                     fprintf(vout(), "  (also the loaded package %s: who(\"%.*s\") lists its %zu names)\n",
                             g_lg[gi].path, (int)s->len, s->data, g_lg[gi].n);
             }

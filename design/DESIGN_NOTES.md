@@ -1527,11 +1527,13 @@ reach. It does not reach a raise that needs good arguments and a bad
 state (a singular matrix, a closure that raises inside map): those keep
 the array_build_abort idiom.
 
-## 40. Packages with names of their own — PROTOTYPE on branch package-scope (not shipped)
+## 40. Packages with names of their own: export() — SHIPPED 0.1.74
 (owner, on a who listing of 147 names after one load: "when i load a package
 and list all the functions in the workspace I get an unwieldy mess ... is
 there a way to organize this better?"; then, on the answer, "absolutely, we
-need B. prototype it and see what it means".)
+need B. prototype it and see what it means"; on the prototype, three
+rulings, recorded below; then "do this for all other packages and open a
+PR".)
 THIS OVERRIDES ENTRY 7, and is recorded as an override. Entry 7 decided:
 no module kind, helpers are globals forever, convention hides them. What it
 did not weigh, found by execution on 0.1.73 before proposing:
@@ -1542,7 +1544,7 @@ did not weigh, found by execution on 0.1.73 before proposing:
 The clutter was the visible half of this; the wrong number is the reason.
 Entry 7's anti-decision stands in one respect: still no module KIND, no
 import statement, no syntax. The grammar is untouched.
-DECIDED (in the prototype; each is the owner's to change):
+DECIDED:
   1. A file with a top-level export("a", "b", ...) is a package. Asked of
      the parsed file before anything runs, since it decides where the first
      let goes. A file without one loads exactly as before: user files and
@@ -1568,6 +1570,21 @@ DECIDED (in the prototype; each is the owner's to change):
      door into a package: for looking inside, and for the test of a helper.
   7. run() of a package and export() anywhere else are refused before a
      name lands.
+  8. THE LINK CHECK (added when all packages were converted). When a
+     package's file has run, every name its functions read or assign as a
+     global must be its own or the standard library's, in every function
+     reachable from its names and every function written inside those,
+     called or not. Otherwise the load fails, naming the function and the
+     name. Rule 2 made a workspace read an error at CALL time, on the day
+     somebody called the one function that did it; a suite finds that only
+     where it has a golden. The compiler already knows which names are
+     globals (it emits OP_GET_VAR for nothing else), so it marks them
+     (chunk.h: name_global) and load asks. Its first run answered the
+     question the conversion turned on: none of the twelve packages reads
+     another's names or the workspace. (Its very first run flagged a
+     record's field name, because OP_FIELD shares the emitter: the mark is
+     set for OP_GET_VAR and OP_SET_VAR alone.) Strings given to eval are
+     not seen by it; they fail when evaluated, with rule 2's message.
 MECHANISM. A chunk carries home: the table of the package whose file it was
 compiled in, null for all other code (stamped by the compiler from
 I->compile_home, which load sets around the file; eval sets it from the
@@ -1579,35 +1596,69 @@ only once the package is sealed, because until then a later let of the file
 could shadow it. A home is not owned by its chunks: tables live until exit,
 re-loaded ones included. That is the one cost in memory, bounded by the
 number of re-loads in a session.
-MEASURED (tier0, medians of 15, against 0.1.73 built beside it):
-  a loop of 3e6 calls of a workspace function    +2.2%  (one test of home
-                                                         per name read)
-  2e5 calls each of norm.pdf and binom.pmf       +0.0%
-  mcmc.metropolis, 20000 draws                   -0.4%
-Deciding the table once per frame instead of once per name read was tried
-and is slower (+8.7% on the first row): the call pays for it.
-WHAT CONVERTING THREE PACKAGES BROKE (dist, autodiff, optim), all of it:
-  BOOK.md      let Φ = dist_Phi: the book used a helper. Now the face,
-               fn z -> norm.cdf(z, 0, 1); the probit's numbers are the same.
-  demo.cz      regenerated from the book.
-  2 docstring examples of helpers (dist_phi, dist_Phi): verify_pkgdocs runs
-               an example that names a helper through the door.
-  63_ast.test  3 lines used op_dot and op_bt as sample functions: the door.
+MEASURED (tier0, medians of 25 alternating runs, twice, against 0.1.73
+built beside it):
+  a loop of 3e6 calls of a workspace function    +1.2%, +2.1%
+  2e5 calls each of norm.pdf and binom.pmf       +1.4%, +0.2%
+  mcmc.metropolis, 20000 draws                   +1.5%, +2.4%
+THE CONTROL: this release with 0.1.73's vm.c (no home at all) runs the
+first row at +1.0% and +2.3%. So most of what is measured is where the
+compiler put the interpreter's loop, not the test of home; the cost of
+the mechanism is under what this machine can resolve, and "one to two
+percent, not distinguishable from zero" is what can be said. Three other
+shapes of OP_GET_VAR were built and timed, and each moved the three rows
+by up to five percent in different directions: deciding the table once
+per frame (+8.7% on the first row: the call pays), choosing the table by
+a mark the link check left on names it found in the library (+5%, +6%,
++1%), and a separate branch for packages with its slow path out of line
+(+4%, +3%, +3%). The plain shape won. The prototype's first figures
+(+2.2%, 0.0%, -0.4%, medians of 15, once) were inside the same noise and
+are superseded.
+THE FIFTEEN PACKAGES. Top-level names, and what the workspace gets:
+  dist 147 -> 17   nowcast 45 -> 1   dsge 47 -> 1    symb 42 -> 25
+  astro 23 -> 16   finance 19 -> 17  optim 15 -> 10  fred 10 -> 1
+  rmt 9 -> 9       ts 8 -> 8         poly 7 -> 7     sparselin 5 -> 3
+  autodiff 4 -> 3  scatter 3 -> 3    phys 1 -> 1
+All fifteen loaded: 385 names in the workspace on 0.1.73, 122 now. Faces
+were chosen as the documents already had them: a record where the
+package's functions were documented as rec.field (dsge, nowcast, fred,
+phys: one name each), otherwise every function not marked internal. Two
+with public-looking docstrings stayed inside (astro_jd, ad_seed): no
+document offers them.
+WHAT THE CONVERSION BROKE, all of it:
+  BOOK.md      two helpers used as if public: let Φ = dist_Phi (now
+               fn z -> norm.cdf(z, 0, 1), the probit's numbers the same)
+               and sl_norm (now max(abs(...))). demo.cz regenerated.
+  goldens      17 lines called helpers as sample functions or to test
+               them: op_dot and op_bt (63_ast), seven dg_ helpers (71, 78,
+               79), sl_norm (57). They go through the door, or use the
+               builtin norm.
+  docstrings   the examples of helpers (dist_phi, dist_Phi, astro_jd,
+               ad_seed): verify_pkgdocs runs an example that names a
+               helper through the door.
   81_slots     expected "undefined name 'i' — it lives in packages/dist.cz":
                the hint table took a let inside a function body for a
                package name. It is built from the export lines now (458
-               names to 321) and that golden is the plain error.
+               names to 194) and that golden is the plain error.
   help         said "your function" of a helper: it reads the home now.
+               help(dsge) no longer adds "who lists its 47 names".
   save         wrote a held package function as its source, which names
                helpers: it writes eval("name", "pkg") for a top-level
                function and refuses one made inside a package.
-THE REST, counted, not converted: of 386 top-level names in the fifteen
-packages, 256 are never named outside their own file. Reach-ins waiting:
-dsge's tests name seven dg_ helpers, sparselin's one. Only optim builds on
-another package.
-NOT DONE: the twelve other packages; who("pkg", ...) to list a package's
-own names; PACKAGES.md "Writing your own" (it still teaches entry 7's law)
-and MANUAL; the wasm bundle; CHANGELOG and version.
+  lookfor      listed dist_binom_cdf, and said "then help(name)", which no
+               longer finds it: the index gives the name a function is
+               called by (binom.cdf, dsge.irf), and leaves out the four
+               that cannot be called.
+  who          "1 names" for the one-record packages: "1 name".
+NOT PACKAGES, AND WHY: demo.cz and tutor.cz. They are not libraries; they
+run in the workspace what the user would have typed (the demo evaluates
+the book's lines so that the user can go on with the variables; the tutor
+reads what the user defined) and repl.c reads the tutor's state from
+workspace variables. Making them packages needs a door from a package
+into the workspace, which is an exception to the third ruling below and
+is therefore the owner's to make, not a consequence to slip in.
+NOT DONE: who("pkg", ...) to list a package's own names (the door reads
+one; the file is the list).
 RULED (owner, 2026-12-14, on the three questions the prototype left open):
   the word is export;
   a nested load still puts the inner package's faces in the workspace, as

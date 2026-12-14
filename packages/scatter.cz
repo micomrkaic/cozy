@@ -23,3 +23,6 @@ let jitter = fn x, amount -> (
   let s = size(x);
   x + (rand(s[1], s[2]) - 0.5) * amount
 )
+
+% What the workspace gets: every name of this file (design entry 40).
+export("scatter", "scatter_titled", "jitter")

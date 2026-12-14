@@ -335,3 +335,9 @@ let ffun = fn src -> tofun(parse(src))
 % differentiation feeding numeric work.
 % e.g. dfun("x^3")(2)                       %= 12
 let dfun = fn src -> tofun(simp(ddx(parse(src))))
+
+% What the workspace gets: the rest of this file (is_neg1, showdenom, fail,
+% peek, ...) stays in the package (design entry 40).
+export("C", "X", "add", "mul", "powc", "sinx", "cosx", "tanx", "expx", "logx",
+       "sub", "divx", "sqrtx", "ddx", "evalx", "subst", "simp", "show", "dn",
+       "taylor", "parse", "deriv", "tofun", "ffun", "dfun")
