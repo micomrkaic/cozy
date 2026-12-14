@@ -782,3 +782,9 @@ let dist_mc_summary = fn r -> (
   T)
 
 let mcmc = {metropolis = dist_mc_metropolis, ess = dist_mc_ess, rhat = dist_mc_rhat, summary = dist_mc_summary}
+
+# What the workspace gets. Everything else in this file (the dist_ helpers)
+# stays in the package: see design entry 40.
+export("norm", "student", "chi2", "fdist", "expo", "unif", "gam", "invgam",
+       "betadist", "lognorm", "binom", "poisson", "geom", "nbinom", "hyper",
+       "dunif", "mcmc")

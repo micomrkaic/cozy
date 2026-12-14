@@ -1760,8 +1760,9 @@ cozy> clear("scatter"); who
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
 | `body(f)` | print the source of a user-defined function |
 | `load("name" \| "file.cz")` | run a package or a library of definitions in the current session, quietly; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried); let-bindings persist and who groups them under the file. For a script that should show its work, run("file.cz") |
+| `export("name", ...)` | at the top level of a file that load() reads: name what the workspace gets. A file with an export line is a package with names of its own: its other lets stay inside it, its functions read those names and the standard library (never the workspace), and who lists the exported names as the package. A file without one is loaded as plain definitions, every name the workspace's |
 | `run("file.cz") \| run("file.cz", "quiet")` | run a script in the current session, exactly as cozy file.cz does from the shell: every statement that does not end in ; shows its value. The path is taken as written (cd and pwd say where you are). "quiet" silences the echo, leaving only print(); a script run from inside a quiet file is quiet too |
-| `eval("code")` | run a string as Cozy code in this session; returns the last value |
+| `eval("code") \| eval("code", "pkg")` | run a string as Cozy code in this session; returns the last value. With the name of a loaded package that has an export line, the string reads and assigns that package's own names, helpers included: the door for looking inside and for testing a helper (it adds no names) |
 | `names() \| names("vars"\|"funcs")` | your workspace names as a sorted string column (the programmatic who) |
 | `clear() \| clear("a", ...)` | remove all user variables, or the named ones; clearing a shadow restores the standard-library original |
 | `keep("a", "b", ...)` | remove all user variables except the named ones (the complement of clear) |

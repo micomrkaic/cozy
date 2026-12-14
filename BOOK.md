@@ -3195,7 +3195,7 @@ cozy> let X = [ones(n, 1), randn(n, 1)]
             1     0.297808
             1      1.61634 ]
 cozy> let ε = randn(n, 1); let y = pick(X * βtrue + ε > 0, 1.0, 0.0);
-cozy> let Φ = dist_Phi
+cozy> let Φ = fn z -> norm.cdf(z, 0, 1)
 <fn/1>
 cozy> let ℓ = fn b -> sum[i = 1:n] (let p = Φ((X[i, :] * b)[1, 1]); y[i] * log(p) + (1 - y[i]) * log(1 - p))
 <fn/1>

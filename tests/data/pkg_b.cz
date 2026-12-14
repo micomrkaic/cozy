@@ -1,0 +1,4 @@
+# pkg_b.cz — a package built on another: pkg_a's faces are b's to call.
+load("tests/data/pkg_a.cz")
+let b_h = fn x -> a_f(x) * 2
+export("b_h")

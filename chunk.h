@@ -104,6 +104,11 @@ typedef struct Chunk {
     const char *fname; uint32_t fnamelen;   /* function name for backtraces
                                                (the let-binding; empty = anonymous) */
     const char *doc; uint32_t doclen;       /* docstring span (into the kept source) */
+    EnvObj *home;       /* the package whose file this code was written in (entry 40):
+                           its names are read and written THERE, and then in the
+                           standard library; never in the workspace. Null for code
+                           written anywhere else, which reads the session's names.
+                           Non-owning: a package's names live until exit (eval.c). */
 } Chunk;
 
 void     chunk_init(Chunk *c);

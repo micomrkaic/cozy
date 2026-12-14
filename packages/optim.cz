@@ -232,3 +232,9 @@ let maximize_newton = fn f, x0 -> (
   let r = minimize_newton(fn x -> -f(x), x0);
   {x = r.x, fx = f(r.x), iters = r.iters, converged = r.converged}
 )
+
+# What the workspace gets; the op_ helpers stay in the package, and d, grad
+# and hess arrive from autodiff's own export (design entry 40).
+export("minimize", "maximize", "minimize_box", "maximize_box",
+       "minimize_con_al", "minimize_con_nl", "minimize_con", "maximize_con",
+       "minimize_newton", "maximize_newton")

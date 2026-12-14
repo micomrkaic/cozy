@@ -414,13 +414,34 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
         case OP_GET_VAR: {
             uint16_t k = RD_U16();
             Value out;
-            EnvObj *g = st->globals;
+            EnvObj *home = ch_->home;                    /* a package's code reads the package's names */
+            EnvObj *g = home ? home : st->globals;
             EnvCache *gc = &ch_->name_cache[k];          /* where this global was last time */
             if (env_cache_hit(g, gc)) {
                 PUSH(vm_retain(g->vals[gc->slot]));
                 break;
             }
-            if (!env_lookup_at(g, ch_->names[k], ch_->namelens[k], gc, &out))
+            if (home) {
+                /* Its own names, then the standard library, and nothing
+                 * else: the workspace is not a package's to read (entry 40).
+                 * One remembered place serves both tables, since a
+                 * generation belongs to one environment. A place in the
+                 * library is remembered only once the package is sealed:
+                 * until then a later `let` of the file could shadow it. */
+                EnvObj *b = I->builtins;
+                if (env_cache_hit(b, gc)) { PUSH(vm_retain(b->vals[gc->slot])); break; }
+                if (env_lookup_at(home, ch_->names[k], ch_->namelens[k], gc, &out)) { PUSH(out); break; }
+                EnvCache unsealed = {0};
+                if (env_lookup_at(b, ch_->names[k], ch_->namelens[k], home->sealed ? gc : &unsealed, &out)) { PUSH(out); break; }
+                Value held;
+                if (env_lookup(st->globals, ch_->names[k], ch_->namelens[k], &held)) {
+                    value_release(held);
+                    runtime_error(I, "undefined name '%.*s' in a package — a package reads its own names "
+                                     "and the standard library, not the workspace; pass it as an argument",
+                                  (int)ch_->namelens[k], ch_->names[k]);
+                }
+            }
+            else if (env_lookup_at(g, ch_->names[k], ch_->namelens[k], gc, &out)) { PUSH(out); break; }
                 {
                     /* teach the load line when the name is a known package
                      * export (pkg_hints.h, generated from packages/) — born
@@ -433,17 +454,19 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
                                           pkg_hints[hi].pkg, pkg_hints[hi].pkg);
                     runtime_error(I, "undefined name '%.*s'", (int)nl, nm);
                 }
-            PUSH(out);
-            break;
         }
         case OP_DEFINE: {
             uint16_t k = RD_U16();
-            env_define(st->globals, ch_->names[k], ch_->namelens[k], PEEK(0));
+            EnvObj *g = ch_->home ? ch_->home : st->globals;
+            if (g->sealed)                               /* eval("let ...") in a package's function */
+                runtime_error(I, "let %.*s: a package's names are fixed once its file has loaded",
+                              (int)ch_->namelens[k], ch_->names[k]);
+            env_define(g, ch_->names[k], ch_->namelens[k], PEEK(0));
             break;
         }
         case OP_SET_VAR: {
             uint16_t k = RD_U16();
-            EnvObj *g = st->globals;
+            EnvObj *g = ch_->home ? ch_->home : st->globals;
             EnvCache *gc = &ch_->name_cache[k];
             if (env_cache_hit(g, gc) && gc->slot >= g->n_protected) {
                 Value old = g->vals[gc->slot];           /* (a library name is shadowed by let, never assigned) */
@@ -453,6 +476,9 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
             }
             if (!env_assign_at(g, ch_->names[k], ch_->namelens[k], gc, PEEK(0))) {
                 Value held;
+                if (ch_->home)
+                    runtime_error(I, "assignment to '%.*s' in a package — a package assigns only the names its own file declared with let",
+                                  (int)ch_->namelens[k], ch_->names[k]);
                 if (env_lookup(st->globals, ch_->names[k], ch_->namelens[k], &held)) {
                     value_release(held);             /* the name exists, but only as a builtin */
                     runtime_error(I, "cannot assign to the builtin '%.*s' — write let %.*s = ... to make a variable of that name",
@@ -899,6 +925,17 @@ static void want_arity(Interp *I, const CloObj *c, uint32_t n)
             runtime_error(I, "function expects %u argument(s), got %u", np3, n);
         runtime_error(I, "function expects %u to %u argument(s), got %u", np3 - nd3, np3, n);
     }
+}
+
+/* Whose names the running code reads: the home of the innermost frame of
+ * the innermost run (null: the session's). A builtin asks on behalf of its
+ * caller: eval compiles its string for the same home, a load inside a
+ * package's file hands the loaded faces to that package. */
+EnvObj *vm_running_home(Interp *I)
+{
+    VM *st = I->vm_cur;
+    if (!st || st->nframe == 0) return nullptr;
+    return st->frames[st->nframe - 1].chunk->home;
 }
 
 /* Builtin -> closure path: nests a fresh vm_run with the callee as slot 0. */

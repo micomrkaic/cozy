@@ -48,6 +48,7 @@ static bool parse_iso_date(const char *p, uint32_t len, double *out);
 static void civil_from_days(double dd, int64_t *Y, int64_t *M, int64_t *D, double *frac);
 static void  save_shelves(FILE *f);                       /* defined with g_lg */
 static bool  save_is_shelf_member(const char *nm, uint32_t len);
+static const char *save_pkg_label(const EnvObj *home);
 
 static const char *type_name(ValueKind k)
 {
@@ -3482,6 +3483,21 @@ static void save_value(Interp *I, FILE *f, Value v, const char *name)
     }
     case VAL_CLOSURE: {
         CloObj *c = as_clo(v);
+        if (c->chunk->home) {
+            /* A package's function: its text reads names the workspace does
+             * not have, so it is saved as where to fetch it again (entry 40) */
+            const char *lbl = save_pkg_label(c->chunk->home);
+            Value held = val_null();
+            bool top = lbl && c->chunk->fnamelen &&
+                       env_lookup(c->chunk->home, c->chunk->fname, c->chunk->fnamelen, &held) &&
+                       held.kind == VAL_CLOSURE && as_clo(held) == c;
+            value_release(held);
+            if (!top)
+                runtime_error(I, "save: '%s' holds a function made inside a package; save cannot write it "
+                                 "(clear it, or make it again after loading)", name);
+            fprintf(f, "eval(\"%.*s\", \"%s\")", (int)c->chunk->fnamelen, c->chunk->fname, lbl);
+            return;
+        }
         if (c->nupvalues > 0)
             runtime_error(I, "save: '%s' captures variables; rebind it without captures (or clear it) before saving", name);
         if (!c->chunk->src)
@@ -3571,11 +3587,23 @@ static Value bi_save(Interp *I, Value *args, uint32_t n)
  * of the last statement is returned. The parsed program's arena and
  * source are retained for the session (function values may reference
  * them), exactly as load does. */
+static EnvObj *pkg_env_named(const char *sel, uint32_t slen);
 static Value bi_eval_str(Interp *I, Value *args, uint32_t n)
 {
-    (void)n;
     if (args[0].kind != VAL_STRING)
         runtime_error(I, "eval: expected a code string");
+    /* eval(code, "pkg"): the door into a loaded package -- the string reads
+     * and assigns that package's own names, helpers included (entry 40).
+     * For looking inside and for testing a helper; it adds no names. */
+    EnvObj *door = nullptr;
+    if (n == 2) {
+        if (args[1].kind != VAL_STRING)
+            runtime_error(I, "eval: the second argument names a loaded package, e.g. eval(\"dist_pi\", \"dist\")");
+        door = pkg_env_named(as_str(args[1])->data, as_str(args[1])->len);
+        if (!door)
+            runtime_error(I, "eval: no loaded package '%.*s' with names of its own (who lists the loaded packages)",
+                          (int)as_str(args[1])->len, as_str(args[1])->data);
+    }
     StrObj *ps = as_str(args[0]);
     char *src = malloc((size_t)ps->len + 1);
     if (!src) runtime_error(I, "eval: out of memory");
@@ -3593,7 +3621,10 @@ static Value bi_eval_str(Interp *I, Value *args, uint32_t n)
         runtime_error(I, "eval: parse error at %u:%u: %s", el, ec, msg);
     }
     load_keep_push(a, src);
+    EnvObj *saved_home = I->compile_home;         /* the string reads the names its caller reads (entry 40) */
+    I->compile_home = door ? door : vm_running_home(I);
     Value r = vm_eval_program(I, prog, I->globals, /*echo=*/false);
+    I->compile_home = saved_home;
     if (I->had_error) {
         char saved[1024];
         snprintf(saved, sizeof saved, "%s", I->err);
@@ -3783,6 +3814,29 @@ static void lg_free(LoadGroup *g)
     for (size_t i = 0; i < g->n; i++) free(g->names[i]);
     free(g->names); free(g->lens); free(g->path); free(g->shortn);
 }
+/* The label of a file's group: its path, less the directory of the binary
+ * when it was found beside it (v2.32.2: tidy labels). */
+static const char *lg_label(const char *path)
+{
+    const char *ed2 = exe_dir();
+    size_t edl = strlen(ed2);
+    if (edl && !strncmp(path, ed2, edl) && path[edl] == '/') return path + edl + 1;
+    return path;
+}
+/* Shelve a group whose names are filled in; it is freed if there is no room. */
+static void lg_adopt(LoadGroup *ng, const char *path)
+{
+    ng->path = strdup(lg_label(path));
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    size_t bl = strlen(base);
+    if (bl > 3 && !strcmp(base + bl - 3, ".cz")) bl -= 3;
+    ng->shortn = malloc(bl + 1);
+    if (ng->path && ng->shortn && g_nlg < 64) {
+        memcpy(ng->shortn, base, bl); ng->shortn[bl] = '\0';
+        g_lg[g_nlg++] = *ng;
+    } else { lg_free(ng); }
+}
 static size_t lg_live(Interp *I, const LoadGroup *g)   /* members still bound */
 {
     EnvObj *e = I->globals; size_t live = 0;
@@ -3912,6 +3966,229 @@ static bool is_quiet_opt(Value v)
     return v.kind == VAL_STRING && as_str(v)->len == 5 && !memcmp(as_str(v)->data, "quiet", 5);
 }
 
+/* ---- packages: a loaded file with names of its own (entry 40) ---------
+ * A file that says export("a", "b", ...) at its top level is a package.
+ * Its lets go into a table of its own, not into the workspace; its
+ * functions read and write that table and, under it, the standard library
+ * (chunk.h: home; vm.c: OP_GET_VAR). When the file has run, the exported
+ * names -- and only those -- are copied into the workspace, and they are
+ * what who lists as the package.
+ *
+ * So the helpers of a package are no longer the user's globals: a variable
+ * of the same name does not change what the package computes, clear and
+ * keep cannot take a helper away from under a face that survives, and two
+ * packages may each have a helper called the same.
+ *
+ * A file without export is loaded as it always was.
+ *
+ * Lifetime: a chunk points at its home without owning it, so a package's
+ * table lives until exit, also after a re-load has made a newer one (the
+ * functions of the older one may still be held in a variable). */
+typedef struct {
+    char *path; EnvObj *env;
+    char **exp; uint32_t *explen; size_t nexp, cexp;
+    bool loading;      /* its file is running: export may be called */
+    bool live;         /* the newest loaded table of this path */
+} Pkg;
+static Pkg  **g_pkgs;
+static size_t g_npkg, g_cpkg;
+static EnvObj *g_builtins_env;
+
+static void pkg_free_all(void)
+{
+    for (size_t i = 0; i < g_npkg; i++) {
+        Pkg *p = g_pkgs[i];
+        env_clear(p->env); env_release(p->env);
+        for (size_t k = 0; k < p->nexp; k++) free(p->exp[k]);
+        free(p->exp); free(p->explen); free(p->path); free(p);
+    }
+    free(g_pkgs); g_pkgs = nullptr; g_npkg = g_cpkg = 0;
+    if (g_builtins_env) { env_clear(g_builtins_env); env_release(g_builtins_env); g_builtins_env = nullptr; }
+}
+
+/* The standard library alone, in a table that is never added to: what a
+ * package sees under its own names. A copy of the protected slots of the
+ * session's names, made when the first package loads. */
+static void builtins_env_need(Interp *I)
+{
+    if (I->builtins) return;
+    if (!g_builtins_env) {
+        EnvObj *g = I->globals;
+        g_builtins_env = env_new(nullptr);
+        for (uint32_t i = 0; i < g->n_protected && i < g->count; i++)
+            env_define(g_builtins_env, g->names[i], g->namelens[i], g->vals[i]);
+        atexit(pkg_free_all);
+    }
+    I->builtins = g_builtins_env;
+}
+
+static Pkg *pkg_of_env(const EnvObj *e)
+{
+    for (size_t i = 0; e && i < g_npkg; i++) if (g_pkgs[i]->env == e) return g_pkgs[i];
+    return nullptr;
+}
+static Pkg *pkg_live(const char *path)
+{
+    for (size_t i = 0; i < g_npkg; i++)
+        if (g_pkgs[i]->live && !strcmp(g_pkgs[i]->path, path)) return g_pkgs[i];
+    return nullptr;
+}
+
+static const char *save_pkg_label(const EnvObj *home)
+{
+    Pkg *p = pkg_of_env(home);
+    return p ? lg_label(p->path) : nullptr;
+}
+
+/* A live package by its path or by its short name ("dist"). */
+static EnvObj *pkg_env_named(const char *sel, uint32_t slen)
+{
+    for (size_t i = g_npkg; i-- > 0; ) {
+        Pkg *p = g_pkgs[i];
+        if (!p->live) continue;
+        const char *lbl = lg_label(p->path);
+        if (strlen(lbl) == slen && !memcmp(lbl, sel, slen)) return p->env;
+        const char *slash = strrchr(p->path, '/');
+        const char *base = slash ? slash + 1 : p->path;
+        size_t bl = strlen(base);
+        if (bl > 3 && !strcmp(base + bl - 3, ".cz")) bl -= 3;
+        if (bl == slen && !memcmp(base, sel, slen)) return p->env;
+    }
+    return nullptr;
+}
+
+/* Is this parsed file a package: is one of its top-level statements a
+ * call of export? Asked before anything runs, because it decides where the
+ * file's first let goes. */
+static bool file_is_package(const AstNode *prog)
+{
+    const AstNode *single = prog;
+    AstNode *const *items = (AstNode *const *)&single; uint32_t count = 1;
+    if (prog->kind == AST_BLOCK) { items = prog->as.list.items; count = prog->as.list.count; }
+    for (uint32_t i = 0; i < count; i++) {
+        const AstNode *s = items[i];
+        if (s->kind == AST_CALL && s->as.call.callee->kind == AST_IDENT &&
+            s->as.call.callee->as.lit.len == 6 && !memcmp(s->as.call.callee->as.lit.text, "export", 6))
+            return true;
+    }
+    return false;
+}
+
+/* export("name", ...): at the top level of a package's file, name what the
+ * workspace gets. May be called more than once; the names add up. */
+static Value bi_export(Interp *I, Value *args, uint32_t n)
+{
+    Pkg *p = pkg_of_env(vm_running_home(I));
+    if (!p || !p->loading)
+        runtime_error(I, "export: belongs at the top level of a file that load() reads — "
+                         "it names what the workspace gets from that file");
+    for (uint32_t i = 0; i < n; i++) {
+        if (args[i].kind != VAL_STRING)
+            runtime_error(I, "export: expected names as strings, e.g. export(\"norm\", \"binom\")");
+        StrObj *s = as_str(args[i]);
+        bool dup = false;
+        for (size_t k = 0; k < p->nexp; k++)
+            if (p->explen[k] == s->len && !memcmp(p->exp[k], s->data, s->len)) dup = true;
+        if (dup) continue;
+        if (p->nexp == p->cexp) {
+            p->cexp = p->cexp ? p->cexp * 2 : 16;
+            p->exp    = realloc(p->exp,    p->cexp * sizeof *p->exp);
+            p->explen = realloc(p->explen, p->cexp * sizeof *p->explen);
+            if (!p->exp || !p->explen) abort();
+        }
+        p->exp[p->nexp] = strndup(s->data, s->len);
+        if (!p->exp[p->nexp]) abort();
+        p->explen[p->nexp++] = s->len;
+    }
+    return val_null();
+}
+
+/* Put a loaded package's faces where they are wanted: in the workspace,
+ * and in the package whose file asked for the load (its imports). The
+ * faces are the package's group for who. */
+static void pkg_publish(Interp *I, Pkg *p, EnvObj *importer)
+{
+    for (size_t k = 0; k < p->nexp; k++) {
+        Value v;
+        if (!env_lookup(p->env, p->exp[k], p->explen[k], &v)) continue;   /* (checked at load) */
+        env_define(I->globals, p->exp[k], p->explen[k], v);
+        if (importer) env_define(importer, p->exp[k], p->explen[k], v);
+        value_release(v);
+    }
+    const char *lbl = lg_label(p->path);
+    for (size_t gi = 0; gi < g_nlg; gi++)
+        if (!strcmp(g_lg[gi].path, lbl)) {
+            lg_free(&g_lg[gi]);
+            memmove(&g_lg[gi], &g_lg[gi + 1], (g_nlg - gi - 1) * sizeof g_lg[0]);
+            g_nlg--; break;
+        }
+    LoadGroup ng = {0};
+    ng.names = malloc((p->nexp + 1) * sizeof *ng.names);
+    ng.lens  = malloc((p->nexp + 1) * sizeof *ng.lens);
+    if (!ng.names || !ng.lens) { free(ng.names); free(ng.lens); return; }
+    for (size_t k = 0; k < p->nexp; k++) {
+        ng.names[ng.n] = strndup(p->exp[k], p->explen[k]);
+        if (!ng.names[ng.n]) continue;
+        ng.lens[ng.n++] = p->explen[k];
+    }
+    lg_adopt(&ng, p->path);
+}
+
+/* The home a load inside running code hands faces to: the package whose
+ * file is running, while it is still loading. (A load in a function of a
+ * sealed package gives the workspace its faces and the package nothing:
+ * its names are fixed.) */
+static EnvObj *pkg_importer(Interp *I)
+{
+    EnvObj *h = vm_running_home(I);
+    return h && !h->sealed ? h : nullptr;
+}
+
+static Value load_package(Interp *I, const char *path, AstNode *prog)
+{
+    EnvObj *importer = pkg_importer(I);
+    builtins_env_need(I);
+    Pkg *p = calloc(1, sizeof *p);
+    if (!p) abort();
+    p->path = strdup(path); p->env = env_new(nullptr); p->loading = true;
+    if (g_npkg == g_cpkg) {
+        g_cpkg = g_cpkg ? g_cpkg * 2 : 8;
+        g_pkgs = realloc(g_pkgs, g_cpkg * sizeof *g_pkgs);
+        if (!g_pkgs) abort();
+    }
+    g_pkgs[g_npkg++] = p;
+
+    EnvObj *saved_home = I->compile_home;
+    I->compile_home = p->env;
+    g_load_depth++; g_quiet_depth++;
+    Value r = vm_eval_program(I, prog, I->globals, /*echo=*/false);
+    g_quiet_depth--; g_load_depth--;
+    I->compile_home = saved_home;
+    value_release(r);
+    p->loading = false;
+    if (I->had_error) {                           /* nothing of a package that failed reaches the workspace */
+        char saved[1024];
+        snprintf(saved, sizeof saved, "%s", I->err);
+        if (!strncmp(saved, "load:", 5) || !strncmp(saved, "run:", 4))
+            runtime_error(I, "%s", saved);
+        runtime_error(I, "load: error in '%s': %s", path, saved);
+    }
+    if (p->nexp == 0)
+        runtime_error(I, "load: '%s' exports nothing — export(\"name\", ...) names what the workspace gets", path);
+    for (size_t k = 0; k < p->nexp; k++) {
+        Value v;
+        if (!env_lookup(p->env, p->exp[k], p->explen[k], &v))
+            runtime_error(I, "load: '%s' exports '%s', which it never defines", path, p->exp[k]);
+        value_release(v);
+    }
+    p->env->sealed = true;
+    Pkg *old = pkg_live(path);
+    if (old) old->live = false;
+    p->live = true;
+    pkg_publish(I, p, importer);
+    return val_null();
+}
+
 static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
 {
     const char *who = as_script ? "run" : "load";
@@ -3944,6 +4221,13 @@ static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
         runtime_error(I, "load: cannot find '%s' — searched: %s", given, places);
     }
 
+    /* a package asked for by another package's file, and already loaded:
+     * its faces again, without running it twice */
+    if (!as_script && pkg_importer(I)) {
+        Pkg *have = pkg_live(path);
+        if (have) { pkg_publish(I, have, pkg_importer(I)); return val_null(); }
+    }
+
     FILE *f = fopen(path, "rb");
     if (!f) runtime_error(I, "%s: cannot open '%s'", who, path);
     fseek(f, 0, SEEK_END);
@@ -3970,12 +4254,26 @@ static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
 
     load_keep_push(a, src);                       /* owns them from here on */
 
+    if (file_is_package(prog)) {
+        if (as_script)                            /* before a single let of it lands in the workspace */
+            runtime_error(I, "run: '%s' is a package (it has an export line) — load(\"%s\")", path, given);
+        return load_package(I, path, prog);
+    }
+    if (!as_script && pkg_importer(I))            /* its names would go where the asking package cannot see them */
+        runtime_error(I, "load: '%s' has no export line — a package's file can load only packages", path);
+
+    /* a script, or a file of plain definitions: its names are the
+     * workspace's, also when a package's file is what runs it */
+    EnvObj *saved_home = I->compile_home;
+    I->compile_home = nullptr;
+
     if (as_script) {                              /* a script's names are the workspace's: no group */
         bool echo = !quiet && g_quiet_depth == 0;
         g_load_depth++; if (!echo) g_quiet_depth++;
         Value r = vm_eval_program(I, prog, I->globals, echo);
         if (!echo) g_quiet_depth--;
         g_load_depth--;
+        I->compile_home = saved_home;
         value_release(r);
         if (I->had_error) {
             char saved[1024];
@@ -4012,6 +4310,7 @@ static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
     g_load_depth++; g_quiet_depth++;
     Value r = vm_eval_program(I, prog, I->globals, /*echo=*/false);
     g_quiet_depth--; g_load_depth--;
+    I->compile_home = saved_home;
 
     if (pre_nm && pre_ln && g_nlg < 64) {
         LoadGroup ng = {0};
@@ -4032,23 +4331,8 @@ static Value run_file(Interp *I, Value namev, bool as_script, bool quiet)
                 ng.names[ng.n][ge->namelens[i]] = '\0';
                 ng.lens[ng.n] = ge->namelens[i]; ng.n++;
             }
-            if (ng.n) {
-                const char *lbl = path;               /* v2.32.2: tidy labels */
-                const char *ed2 = exe_dir();
-                size_t edl = strlen(ed2);
-                if (edl && !strncmp(path, ed2, edl) && path[edl] == '/')
-                    lbl = path + edl + 1;
-                ng.path = strdup(lbl);
-                const char *slash = strrchr(path, '/');
-                const char *base = slash ? slash + 1 : path;
-                size_t bl = strlen(base);
-                if (bl > 3 && !strcmp(base + bl - 3, ".cz")) bl -= 3;
-                ng.shortn = malloc(bl + 1);
-                if (ng.path && ng.shortn) {
-                    memcpy(ng.shortn, base, bl); ng.shortn[bl] = '\0';
-                    g_lg[g_nlg++] = ng;
-                } else { lg_free(&ng); }
-            } else { free(ng.names); free(ng.lens); }
+            if (ng.n) lg_adopt(&ng, path);
+            else { free(ng.names); free(ng.lens); }
         }
     }
     free(pre_nm); free(pre_ln);
@@ -6207,6 +6491,10 @@ static void help_closure(FILE *out, CloObj *cl)
     }
     (void)any_desc;
     const char *shelf = c->fnamelen ? help_shelf_of(c->fname, c->fnamelen) : NULL;
+    if (c->home) {                                 /* a package's function says so itself (entry 40) */
+        Pkg *hp = pkg_of_env(c->home);
+        if (hp) shelf = lg_label(hp->path);
+    }
     uint32_t np = c->nparams, nd = c->ndefaults;
     fprintf(out, "      %s, ", shelf ? "package function" : "your function");
     if (nd) fprintf(out, "%u to %u arguments", np - nd, np);
@@ -9928,7 +10216,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "run",     bi_run,     1, 2);
     def_builtin(e, "lookfor", bi_lookfor, 0, 1);
     def_builtin(e, "load",    bi_load,    1, 1);
-    def_builtin(e, "eval",    bi_eval_str, 1, 1);
+    def_builtin(e, "export",  bi_export,  1, UINT32_MAX);
+    def_builtin(e, "eval",    bi_eval_str, 1, 2);
     def_builtin(e, "names",   bi_names,   0, 1);
     def_builtin(e, "input",   bi_input,   0, 1);
     def_builtin(e, "pause",   bi_pause,   0, 1);

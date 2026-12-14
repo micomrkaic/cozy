@@ -121,6 +121,7 @@
     "eval"
     "exit"
     "exp"
+    "export"
     "eye"
     "fields"
     "find"

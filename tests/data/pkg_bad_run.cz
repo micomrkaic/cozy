@@ -1,0 +1,3 @@
+let c2 = 1
+let boom = definitely_undefined + 1
+export("c2")

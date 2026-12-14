@@ -878,6 +878,7 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
     Chunk *proto = malloc(sizeof *proto);
     if (!proto) abort();
     chunk_init(proto);
+    proto->home = I->compile_home;
     proto->src = n->as.lambda.src; proto->srclen = n->as.lambda.srclen;
     uint32_t np = n->as.lambda.params.count;
     proto->nparams = np;                                  /* arity only; params are slots */
@@ -935,6 +936,7 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
 bool vm_compile(Interp *I, AstNode *stmt, Chunk *out)
 {
     chunk_init(out);
+    out->home = I->compile_home;
     /* Save and restore the caller's unwind target on every exit. Without
      * this, I->jmp is left pointing at this (returned) frame; any later
      * longjmp — e.g. load() re-raising after an inner vm_eval_program —

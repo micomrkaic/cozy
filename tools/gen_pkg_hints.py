@@ -2,13 +2,16 @@
 """Generate pkg_hints.h: a name -> package table scanned from packages/*.cz
 top-level lets, so "undefined name 'minimize'" can teach load("packages/
 optim.cz"). Generated (never hand-edited); --check wired into make test."""
-import glob, re, sys
+import glob, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pkg_exports import exports, top_level_names
 
 pairs = []
 seen = set()
 for f in sorted(glob.glob("packages/*.cz")):
-    for m in re.finditer(r"^let\s+([^\s=]+)\s*=", open(f).read(), re.M):
-        name = m.group(1)
+    text = open(f).read()
+    faces = exports(text)          # a package with names of its own: only its faces can be asked for
+    for name in (faces if faces is not None else top_level_names(text)):
         if name not in seen:
             seen.add(name)
             pairs.append((name, f))
