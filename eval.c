@@ -97,10 +97,31 @@ typedef enum { AR_ADD, AR_SUB, AR_MUL, AR_DIV, AR_POW, AR_LDIV } Arith;
 static int    num_rank(Value v) { return v.kind == VAL_INT ? 0 : v.kind == VAL_FLOAT ? 1
                                        : v.kind == VAL_COMPLEX ? 2 : v.kind == VAL_DUAL ? 3 : 4; }
                                        /* 3 = dual, 4 = hyper-dual */
-static double as_double(Value v){ return v.kind == VAL_INT ? (double)v.as.i : v.kind == VAL_FLOAT ? v.as.f
-                                       : v.kind == VAL_DATE ? v.as.f
-                                       : v.kind == VAL_DUAL ? v.as.d.v
-                                       : v.kind == VAL_HDUAL ? v.as.h.v : v.as.z.re; }
+/* TOTAL since 0.1.72 (entry 39). The last arm used to be "else the complex's
+ * real part", which for a Bool read its one byte as the low byte of a double
+ * (true was 4.94066e-324) and for a string or a record read a pointer. A
+ * Bool is 1 or 0 — what the reductions and the matrix product already took
+ * it for — and a kind with no number in it is nan, so a caller that forgets
+ * its gate gets a defined wrong answer, never memory. */
+static double as_double(Value v)
+{
+    switch (v.kind) {
+    case VAL_INT:     return (double)v.as.i;
+    case VAL_FLOAT:   return v.as.f;
+    case VAL_DATE:    return v.as.f;
+    case VAL_BOOL:    return v.as.b ? 1.0 : 0.0;
+    case VAL_DUAL:    return v.as.d.v;
+    case VAL_HDUAL:   return v.as.h.v;
+    case VAL_COMPLEX: return v.as.z.re;
+    default:
+#ifdef COZY_KIND_TRAP      /* the sanitizer build: say so, loudly (tests/run_kinds.py) */
+        fprintf(stderr, "KINDTRAP as_double: a %s read as a number\n", type_name(v.kind));
+        abort();
+#else
+        return (double)NAN;
+#endif
+    }
+}
 static Dual   as_dual(Value v)  { return v.kind == VAL_DUAL  ? v.as.d
                                        : v.kind == VAL_FLOAT ? (Dual){ v.as.f, 0.0 }
                                                              : (Dual){ (double)v.as.i, 0.0 }; }
@@ -1355,6 +1376,9 @@ Value transpose(Interp *I, Value v, bool conj)
 static Value mldivide(Interp *I, Value A, Value B)
 {
     ArrObj *a = as_arr(A), *b = as_arr(B);
+    if (a->elt == ELT_STRING || b->elt == ELT_STRING || a->elt == ELT_DATE || b->elt == ELT_DATE)
+        runtime_error(I, "matrix division: expected numeric matrices, got %s elements",
+                      elt_name(a->elt == ELT_STRING || a->elt == ELT_DATE ? a->elt : b->elt));
     if (a->elt == ELT_DUAL || b->elt == ELT_DUAL || a->elt == ELT_HDUAL || b->elt == ELT_HDUAL)
         runtime_error(I, "left division on dual matrices is not supported — "
                          "autodiff flows through elementwise ops, matmul, and reductions");
@@ -1552,10 +1576,18 @@ Value call_value(Interp *I, Value callee, Value *args, uint32_t n)
     runtime_error(I, "value of type %s is not callable", type_name(callee.kind));
 }
 
+/* Where an Int is demanded and a Float arrived, the error names the way out
+ * (entry 35's third part, applied to entry 39): floor, round and / give
+ * Floats, and int() is the one crossing. Empty for every other kind. */
+static const char *int_hint(ValueKind k)
+{
+    return k == VAL_FLOAT ? " — int(x) makes an Int of a whole Float" : "";
+}
+
 static int64_t want_index(Interp *I, Value v, const char *which)
 {
     if (v.kind != VAL_INT)
-        runtime_error(I, "%s index must be an Int, got %s", which, type_name(v.kind));
+        runtime_error(I, "%s index must be an Int, got %s%s", which, type_name(v.kind), int_hint(v.kind));
     return v.as.i;
 }
 
@@ -1591,8 +1623,9 @@ static int64_t *resolve_index_dim(Interp *I, Value idx, bool colon, int64_t dim,
             return p;
         }
         if (ix->elt != ELT_INT)
-            runtime_error(I, "%s index array must be Int or logical, got %s",
-                          what, ix->elt == ELT_FLOAT ? "Float" : "Complex");
+            runtime_error(I, "%s index array must be Int or logical, got %s%s",
+                          what, ix->elt == ELT_FLOAT ? "Float" : "Complex",
+                          ix->elt == ELT_FLOAT ? int_hint(VAL_FLOAT) : "");
         const int64_t *src = (const int64_t *)ix->data;
         int64_t *p = malloc((n ? n : 1) * sizeof *p);
         for (size_t k = 0; k < n; k++) {
@@ -1722,6 +1755,14 @@ static int elt_rank(EltType e)
     return 0;
 }
 
+/* The classes of element that assignment keeps apart: 0 numeric (Int, Float,
+ * Complex and the duals, which promote among themselves), 1 String, 2 Bool,
+ * 3 Date. */
+static int assign_class(EltType e)
+{
+    return e == ELT_STRING ? 1 : e == ELT_BOOL ? 2 : e == ELT_DATE ? 3 : 0;
+}
+
 static EltType scalar_elt(Interp *I, Value v)
 {
     switch (v.kind) {
@@ -1760,10 +1801,21 @@ Value do_index_set(Interp *I, Value target, Value *idx, uint32_t argc,
     ArrObj *vr   = rhs_arr ? as_arr(value) : nullptr;
     size_t  vcnt = rhs_arr ? (size_t)vr->rows * vr->cols : 1;
     EltType velt = rhs_arr ? vr->elt : scalar_elt(I, value);
-    if ((a->elt == ELT_STRING) != (velt == ELT_STRING))
-        runtime_error(I, "cannot assign %s elements into a %s array",
-                      velt == ELT_STRING ? "String" : "numeric",
-                      a->elt == ELT_STRING ? "String" : "numeric");
+    /* Strings, Bools and Dates each mix with nothing else — the matrix
+     * literal's law (build_matrix), which assignment did not keep until
+     * 0.1.72: a Bool went into a numeric array as its BYTES read as a number
+     * (true became 4.94066e-324 in a Float array, 0 in an Int one), a number
+     * turned a Bool array numeric and mangled the Bools already in it, and a
+     * Date and a number crossed the same way. */
+    if (assign_class(a->elt) != assign_class(velt)) {
+        static const char *const cls[] = { "numeric", "String", "Bool", "Date" };
+        int from = assign_class(velt), into = assign_class(a->elt);
+        runtime_error(I, "cannot assign %s elements into a %s array%s",
+                      cls[from], cls[into],
+                      from == 2 && into == 0 ? " — float(b) or int(b) makes the number"
+                    : from == 0 && into == 2 ? " — a comparison (x != 0) makes the Bool"
+                    : "");
+    }
 
     /* resolve selectors and count the addressed positions */
     size_t rc, cc; bool rs = false, cs = false;   /* cs unread in the 1-index
@@ -2916,7 +2968,8 @@ static Value bi_sqrt(Interp *I, Value *args, uint32_t n) { (void)n; return map_r
 static Value fill_array(Interp *I, Value *args, double fill)
 {
     if (args[0].kind != VAL_INT || args[1].kind != VAL_INT)
-        runtime_error(I, "dimensions must be Int");
+        runtime_error(I, "dimensions must be Int%s",
+                      int_hint(args[0].kind != VAL_INT ? args[0].kind : args[1].kind));
     int64_t r = args[0].as.i, c = args[1].as.i;
     if (r < 0 || c < 0) runtime_error(I, "dimensions must be non-negative");
     if (r > DIM_MAX || c > DIM_MAX) runtime_error(I, "dimension too large (limit %lld)", (long long)DIM_MAX);
@@ -6667,7 +6720,8 @@ static double vmag(Value v)
 static Value bi_eye(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
-    if (args[0].kind != VAL_INT || args[0].as.i < 0) runtime_error(I, "eye: size must be a non-negative Int");
+    if (args[0].kind != VAL_INT || args[0].as.i < 0)
+        runtime_error(I, "eye: size must be a non-negative Int%s", int_hint(args[0].kind));
     int64_t d = args[0].as.i;
     if (d > DIM_MAX) runtime_error(I, "eye: size %lld too large (limit %lld)", (long long)d, (long long)DIM_MAX);
     check_cells(I, d, d, "eye");
@@ -6865,7 +6919,9 @@ static Value bi_reshape(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
     if (!is_array(args[0])) runtime_error(I, "reshape: first argument must be an array");
-    if (args[1].kind != VAL_INT || args[2].kind != VAL_INT) runtime_error(I, "reshape: dimensions must be Int");
+    if (args[1].kind != VAL_INT || args[2].kind != VAL_INT)
+        runtime_error(I, "reshape: dimensions must be Int%s",
+                      int_hint(args[1].kind != VAL_INT ? args[1].kind : args[2].kind));
     ArrObj *a = as_arr(args[0]);
     int64_t r = args[1].as.i, c = args[2].as.i;
     if (r < 0 || c < 0) runtime_error(I, "reshape: dimensions must be non-negative");
@@ -6887,7 +6943,8 @@ static Value bi_linspace(Interp *I, Value *args, uint32_t n)
     (void)n;
     if (!is_num(args[0]) || args[0].kind == VAL_COMPLEX || !is_num(args[1]) || args[1].kind == VAL_COMPLEX)
         runtime_error(I, "linspace: endpoints must be real numbers");
-    if (args[2].kind != VAL_INT || args[2].as.i < 1) runtime_error(I, "linspace: count must be a positive Int");
+    if (args[2].kind != VAL_INT || args[2].as.i < 1)
+        runtime_error(I, "linspace: count must be a positive Int%s", int_hint(args[2].kind));
     if (args[2].as.i > DIM_MAX)
         runtime_error(I, "linspace: count %lld too large (limit %lld)", (long long)args[2].as.i, (long long)DIM_MAX);
     double a = as_double(args[0]), b = as_double(args[1]);
@@ -8029,6 +8086,8 @@ static Value bi_betainc(Interp *I, Value *args, uint32_t n)
     ArrObj *xa = as_arr(xv);
     if (xa->elt == ELT_COMPLEX) runtime_error(I, "betainc: expected real x");
     if (xa->elt == ELT_STRING) runtime_error(I, "betainc: undefined for strings");
+    if (xa->elt != ELT_INT && xa->elt != ELT_FLOAT)
+        runtime_error(I, "betainc: expected real x, got %s elements", elt_name(xa->elt));
     size_t nn = (size_t)xa->rows * xa->cols;
     Value out = val_array(ELT_FLOAT, xa->rows, xa->cols);
     for (size_t k = 0; k < nn; k++)
@@ -8155,20 +8214,28 @@ static Value map_binary(Interp *I, Value a, Value b, Value (*f)(Interp *, Value,
     free(tmp);
     return r;
 }
+/* a real number, or a date (its days: mod(d, 7) has always worked) */
+static bool is_real_scalar(Value v) { return v.kind == VAL_INT || v.kind == VAL_FLOAT || v.kind == VAL_DATE; }
 static Value sc_atan2(Interp *I, Value y, Value x) {
     if (y.kind == VAL_COMPLEX || x.kind == VAL_COMPLEX) runtime_error(I, "atan2: expected real numbers");
     if (y.kind == VAL_DUAL || x.kind == VAL_DUAL || y.kind == VAL_HDUAL || x.kind == VAL_HDUAL)
         runtime_error(I, "atan2 on dual is not supported (it would drop the derivative)");
+    if (!is_real_scalar(y) || !is_real_scalar(x))
+        runtime_error(I, "atan2: expected real numbers, got %s", type_name(is_real_scalar(y) ? x.kind : y.kind));
     return val_float(atan2(as_double(y), as_double(x))); }
 static Value sc_hypot(Interp *I, Value a, Value b) {
     if (a.kind == VAL_COMPLEX || b.kind == VAL_COMPLEX) runtime_error(I, "hypot: expected real numbers");
     if (a.kind == VAL_DUAL || b.kind == VAL_DUAL || a.kind == VAL_HDUAL || b.kind == VAL_HDUAL)
         runtime_error(I, "hypot on dual is not supported (it would drop the derivative)");
+    if (!is_real_scalar(a) || !is_real_scalar(b))
+        runtime_error(I, "hypot: expected real numbers, got %s", type_name(is_real_scalar(a) ? b.kind : a.kind));
     return val_float(hypot(as_double(a), as_double(b))); }
 static Value sc_mod(Interp *I, Value a, Value b) {
     if (a.kind == VAL_COMPLEX || b.kind == VAL_COMPLEX) runtime_error(I, "mod: expected real numbers");
     if (a.kind == VAL_DUAL || b.kind == VAL_DUAL || a.kind == VAL_HDUAL || b.kind == VAL_HDUAL)
         runtime_error(I, "mod on dual is not supported (it would drop the derivative)");
+    if (!is_real_scalar(a) || !is_real_scalar(b))
+        runtime_error(I, "mod: expected real numbers, got %s", type_name(is_real_scalar(a) ? b.kind : a.kind));
     double x = as_double(a), y = as_double(b);
     double r = (y == 0.0) ? x : x - y * floor(x / y);
     if (a.kind == VAL_INT && b.kind == VAL_INT) return val_int((int64_t)llround(r));
@@ -8177,6 +8244,8 @@ static Value sc_rem(Interp *I, Value a, Value b) {
     if (a.kind == VAL_COMPLEX || b.kind == VAL_COMPLEX) runtime_error(I, "rem: expected real numbers");
     if (a.kind == VAL_DUAL || b.kind == VAL_DUAL || a.kind == VAL_HDUAL || b.kind == VAL_HDUAL)
         runtime_error(I, "rem on dual is not supported (it would drop the derivative)");
+    if (!is_real_scalar(a) || !is_real_scalar(b))
+        runtime_error(I, "rem: expected real numbers, got %s", type_name(is_real_scalar(a) ? b.kind : a.kind));
     double x = as_double(a), y = as_double(b);
     double r = (y == 0.0) ? nan("") : fmod(x, y);
     if (a.kind == VAL_INT && b.kind == VAL_INT && y != 0.0) return val_int((int64_t)r);
@@ -8982,13 +9051,27 @@ static Value bi_pick(Interp *I, Value *args, uint32_t n)
         }
     }
     if (!have) return elt_nonzero(m) ? value_retain(a) : value_retain(b);
+    /* The result is one array, so a and b are of one class (0.1.72): numbers,
+     * strings, Bools or dates. Before, strings against numbers packed into a
+     * string array with garbage in it, and Bools against numbers stored the
+     * Bool's bytes. scalar_elt also refuses what cannot be an element. */
+    EltType ea = isa[1] ? as_arr(a)->elt : scalar_elt(I, a);
+    EltType eb = isa[2] ? as_arr(b)->elt : scalar_elt(I, b);
+    if (assign_class(ea) != assign_class(eb)) {
+        static const char *const cls[] = { "numeric", "String", "Bool", "Date" };
+        runtime_error(I, "pick: a and b must be of one kind, got %s and %s",
+                      cls[assign_class(ea)], cls[assign_class(eb)]);
+    }
     size_t nn = (size_t)rows * cols;
     Value *tmp = nn ? malloc(nn * sizeof *tmp) : nullptr;
     for (size_t k = 0; k < nn; k++) {
         Value mv = isa[0] ? arr_get(as_arr(m), k) : m;
         Value av = isa[1] ? arr_get(as_arr(a), k) : a;
         Value bv = isa[2] ? arr_get(as_arr(b), k) : b;
-        tmp[k] = elt_nonzero(mv) ? av : bv;
+        /* arr_get lends a string; pack_array releases what it is given. Until
+         * 0.1.72 the loan was handed over as if owned, and pick on string
+         * arrays freed strings still in use (a segfault). */
+        tmp[k] = value_retain(elt_nonzero(mv) ? av : bv);
     }
     Value r = pack_array(tmp, nn, rows, cols);
     free(tmp);
@@ -9215,6 +9298,74 @@ static Value bi_tile(Interp *I, Value *args, uint32_t n)
 /* scalar(x): the element of a 1x1 array, as a true scalar. A matrix product is
    always a matrix, so u' * u is [14]: this is the explicit crossing (dense()'s
    twin). A scalar passes through; any other shape or kind is refused. */
+/* int(x), float(x) — the explicit crossings between the numeric kinds and
+ * from Bool (entry 39). int REFUSES what is not whole: rounding is floor's,
+ * ceil's, round's and trunc's business, and a conversion that rounded would
+ * hide which of the four was meant. float is 1.0 * x that also takes a Bool:
+ * the kinds above Float pass through, so it flows duals. */
+static int64_t int_of_double(Interp *I, double x)
+{
+    if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0))   /* nan fails both */
+        runtime_error(I, isnan(x) ? "int: nan is not a whole number"
+                                  : "int: %g does not fit an Int", x);
+    if (x != floor(x))
+        runtime_error(I, "int: %.17g is not a whole number — floor, ceil, round or trunc makes one", x);
+    return (int64_t)x;
+}
+
+static Value bi_int(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    Value v = args[0];
+    if (is_array(v)) {
+        ArrObj *a = as_arr(v);
+        size_t nn = (size_t)a->rows * a->cols;
+        if (a->elt == ELT_INT) return value_retain(v);
+        if (a->elt != ELT_FLOAT && a->elt != ELT_BOOL)
+            runtime_error(I, "int: expected real numbers or Bools, got %s elements", elt_name(a->elt));
+        if (a->elt == ELT_FLOAT)              /* check everything before building: nothing to free on a raise */
+            for (size_t k = 0; k < nn; k++) (void)int_of_double(I, ((const double *)a->data)[k]);
+        Value out = val_array(ELT_INT, a->rows, a->cols);
+        int64_t *o = (int64_t *)as_arr(out)->data;
+        if (a->elt == ELT_FLOAT) for (size_t k = 0; k < nn; k++) o[k] = (int64_t)((const double *)a->data)[k];
+        else                     for (size_t k = 0; k < nn; k++) o[k] = ((const unsigned char *)a->data)[k] != 0;
+        return out;
+    }
+    if (is_sparse(v)) runtime_error(I, "int: the value is sparse — dense() it first");
+    switch (v.kind) {
+    case VAL_INT:   return v;
+    case VAL_FLOAT: return val_int(int_of_double(I, v.as.f));
+    case VAL_BOOL:  return val_int(v.as.b ? 1 : 0);
+    default: runtime_error(I, "int: expected a real number or a Bool, got %s", type_name(v.kind));
+    }
+}
+
+static Value bi_float(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    Value v = args[0];
+    if (is_array(v)) {
+        ArrObj *a = as_arr(v);
+        size_t nn = (size_t)a->rows * a->cols;
+        if (a->elt == ELT_FLOAT || a->elt == ELT_COMPLEX || a->elt == ELT_DUAL || a->elt == ELT_HDUAL)
+            return value_retain(v);
+        if (a->elt != ELT_INT && a->elt != ELT_BOOL)
+            runtime_error(I, "float: expected numbers or Bools, got %s elements", elt_name(a->elt));
+        Value out = val_array(ELT_FLOAT, a->rows, a->cols);
+        double *o = (double *)as_arr(out)->data;
+        if (a->elt == ELT_INT) for (size_t k = 0; k < nn; k++) o[k] = (double)((const int64_t *)a->data)[k];
+        else                   for (size_t k = 0; k < nn; k++) o[k] = ((const unsigned char *)a->data)[k] ? 1.0 : 0.0;
+        return out;
+    }
+    if (is_sparse(v)) return value_retain(v);          /* sparse values are Float already */
+    switch (v.kind) {
+    case VAL_INT:   return val_float((double)v.as.i);
+    case VAL_BOOL:  return val_float(v.as.b ? 1.0 : 0.0);
+    case VAL_FLOAT: case VAL_COMPLEX: case VAL_DUAL: case VAL_HDUAL: return v;
+    default: runtime_error(I, "float: expected a number or a Bool, got %s", type_name(v.kind));
+    }
+}
+
 static Value bi_scalar(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
@@ -9421,9 +9572,9 @@ static Value bi_date(Interp *I, Value *args, uint32_t n)
         return val_date(v);
     }
     if (n == 3) {
-        int64_t y = args[0].kind == VAL_INT ? args[0].as.i : (int64_t)as_double(args[0]);
-        int64_t m = args[1].kind == VAL_INT ? args[1].as.i : (int64_t)as_double(args[1]);
-        int64_t d = args[2].kind == VAL_INT ? args[2].as.i : (int64_t)as_double(args[2]);
+        int64_t y = args[0].kind == VAL_INT ? args[0].as.i : (int64_t)want_real(I, args[0], "date");
+        int64_t m = args[1].kind == VAL_INT ? args[1].as.i : (int64_t)want_real(I, args[1], "date");
+        int64_t d = args[2].kind == VAL_INT ? args[2].as.i : (int64_t)want_real(I, args[2], "date");
         if (m < 1 || m > 12 || d < 1 || d > 31)
             runtime_error(I, "date: month 1-12 and day 1-31, got (%lld, %lld)", (long long)m, (long long)d);
         return val_date((double)days_from_civil(y, m, d));
@@ -9744,6 +9895,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "repmat",  bi_repmat,  2, 3);
     def_builtin(e, "tile",    bi_tile,    2, 2);
     def_builtin(e, "scalar",  bi_scalar,  1, 1);
+    def_builtin(e, "int",     bi_int,     1, 1);
+    def_builtin(e, "float",   bi_float,   1, 1);
     def_builtin(e, "flipud",  bi_flipud,  1, 1);
     def_builtin(e, "fliplr",  bi_fliplr,  1, 1);
     def_builtin(e, "rng",     bi_rng,     1, 1);

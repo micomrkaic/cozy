@@ -45,9 +45,6 @@ let dist_inv_sym = fn c, p -> (dist_check_p(p); fzero(fn x -> c(x) - p, dist_gro
 
 # internal: is v a whole number?
 let dist_isint = fn v -> v == floor(v)
-# internal: the whole number v as an Int. Dimensions and indices must be
-# Int, while / and floor give Floats; the length of 1 : v is an Int.
-let dist_int = fn v -> numel(1 : v)
 # internal: x ln(y) with 0 ln(0) = 0 (the limit a mass function needs at
 # p = 0 and p = 1).
 let dist_xlny = fn x, y -> if x == 0 then 0 else x * ln(y) end
@@ -553,10 +550,10 @@ let dist_lagblock = fn G, T, nb, q, Hq -> (
 let dist_split = fn x, chains -> (
   let q = numel(x) / chains;
   assert(dist_isint(chains) && (chains >= 1) && dist_isint(q) && (q >= 4), "mcmc: {} draws do not make {} chains of at least 4", numel(x), chains);
-  let n = dist_int(q);
-  let m = dist_int(chains);
+  let n = int(q);
+  let m = int(chains);
   let C = reshape(x, m, n)';
-  let h = dist_int(floor(n / 2));
+  let h = int(floor(n / 2));
   [C[1 : h, :], C[n - h + 1 : n, :]])
 
 # internal: split R-hat of one parameter from its half-chains (N x M):
@@ -584,7 +581,7 @@ let dist_ess1 = fn C -> (
   # the chains end to end, each followed by N zeros so that no lagged
   # product reaches from one chain into the next, in blocks of T
   let T = max(2, min(256, N));
-  let nb = dist_int(ceil(2 * N * M / T));
+  let nb = int(ceil(2 * N * M / T));
   let G = reshape([reshape([D; zeros(N, M)]', 1, 2 * N * M), zeros(1, nb * T - 2 * N * M)], nb, T)';
   let q = 0;
   let blk = dist_lagblock(G, T, nb, 0, dist_blockprod(G, T, nb, 0));
@@ -740,9 +737,9 @@ let dist_mc_metropolis = fn logp, x0, n, opts = {} -> (
   assert(dist_isint(n) && (n >= 4), "mcmc.metropolis: need a whole number of draws n >= 4, got {}", n);
   assert(dist_isint(burn) && (burn >= 0), "mcmc.metropolis: opts.burn must be a whole number >= 0, got {}", burn);
   assert(dist_isint(chains) && (chains >= 1), "mcmc.metropolis: opts.chains must be a whole number >= 1, got {}", chains);
-  let n = dist_int(n);
-  let burn = dist_int(burn);
-  let chains = dist_int(chains);
+  let n = int(n);
+  let burn = int(burn);
+  let chains = int(chains);
   let first = X0[:, 1];
   let sc = dist_opt(opts, "scale", 0.1 * max(abs(first), 1));
   let s0 = if numel(sc) == 1 then zeros(k, 1) + sc else reshape(1.0 * sc, numel(sc), 1) end;

@@ -79,7 +79,6 @@ static const struct { const char *name, *pkg; } pkg_hints[] = {
     { "dist_inv_pos", "packages/dist.cz" },
     { "dist_inv_sym", "packages/dist.cz" },
     { "dist_isint", "packages/dist.cz" },
-    { "dist_int", "packages/dist.cz" },
     { "dist_xlny", "packages/dist.cz" },
     { "dist_lchoose", "packages/dist.cz" },
     { "dist_hl2pi", "packages/dist.cz" },

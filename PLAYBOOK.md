@@ -531,3 +531,25 @@ checked, not remembered: tools/check_suite_tools.py reads the test recipe
 and refuses any other program name, and runs the wrapper with an empty
 PATH for both verdicts. (3) A skip is tested where the thing is missing;
 "it skips politely" claimed from a machine that has the tool is a guess.
+
+### Trap: the union read through the wrong member (0.1.72)
+
+`let x = [1.5, 2]; x[1] = true` left 4.94066e-324 in x: neither 0 nor 1,
+equal to nothing. A Value is a tagged union; arr_set and as_double ended
+in an else-arm that read the double whatever the tag said, so a Bool came
+back as its one byte in the low end of a double, a record as its pointer.
+No crash, no sanitizer report, no failing golden in 2554: the code
+answered. The same arm had been met once before (Bool times Float, fixed
+at 0.1.69 as a side effect) and was fixed there, at the one caller.
+
+Laws. (1) A function that reads a union is TOTAL over the tag: every kind
+has an arm, and the arm for "cannot be" returns something defined (nan),
+never whatever the bytes are. (2) A class of bug that answers instead of
+crashing is found by making it crash: build with the wrong-kind arms
+turned into abort() (COZY_KIND_TRAP, on in the sanitizer build) and call
+everything with every kind (tests/run_kinds.py, in make test-asan). Read
+the code afterwards. (3) Fix the floor and the gates both: the floor so
+that the next forgotten gate is a wrong number and not memory, the gates
+so that the language says no where it means no. (4) Run a new detector
+against the release that had the bug before trusting its silence on the
+one that does not: it flagged 518 expressions on 0.1.71.
