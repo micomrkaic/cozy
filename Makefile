@@ -25,7 +25,10 @@ ifneq ($(WERROR),)
     CFLAGS += -Wno-error=clobbered
   endif
 endif
-ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+# COZY_KIND_TRAP: in this build the two places where a Value's bytes can be
+# read as the wrong kind abort instead of answering (as_double, arr_set);
+# tests/run_kinds.py, in test-asan, calls every builtin with every kind.
+ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DCOZY_KIND_TRAP
 LDFLAGS ?=
 SRCS     = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c repl.c lineedit.c main.c sparse.c kalman.c linalg_tier0.c serve.c
 HDRS     = lexer.h arena.h ast.h parser.h value.h eval.h repl.h chunk.h compile.h vm.h nrt.h linalg.h sparse.h kalman.h lineedit.h
@@ -203,6 +206,7 @@ test: vmtest $(BIN)
 test-asan: vmtest-asan
 	@bash tests/run.sh --asan
 	@VMTEST=./vmtest-asan bash tests/run_script.sh
+	@python3 tests/run_kinds.py
 
 # doc/pdf_glyphs.tex supplies the characters Latin Modern lacks (Greek,
 # super/subscripts, a few math signs); without it they print as blanks.

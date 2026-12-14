@@ -1,5 +1,59 @@
 # Cozy changelog
 
+## 0.1.72 — int() and float(); a value read as the wrong kind
+
+Design entry 39 (owner: "what kind of conversion functions do you see as
+useful? we already have scalar()"; then "build both and fix the bool
+assignment").
+
+### Added
+- **`int(x)`**: a whole Float as an Int, a Bool as 1 or 0, elementwise; an
+  Int passes through. `/`, `floor`, `ceil`, `round` and `trunc` give Floats
+  and dimensions and indices must be Int, so `zeros(int(n / 2), 1)`. It
+  never rounds: `int(3.5)` is refused, `int(floor(3.5))` is 3.
+- **`float(x)`**: an Int as a Float, a Bool as 1.0 or 0.0, elementwise;
+  Float, complex and dual pass through. `float(x > 0)` is the dummy
+  variable that `x .* (x > 0)` could not make.
+- **The errors name the way out.** Where an Int is demanded and a Float
+  arrives (an index, an index array, `zeros`/`ones`, `eye`, `reshape`,
+  `linspace`) the message ends "int(x) makes an Int of a whole Float".
+- **`tests/run_kinds.py`, in `make test-asan`**: every builtin and operator
+  called with every kind of value, in a build (`COZY_KIND_TRAP`) where
+  reading a value as the wrong kind aborts. 49450 expressions, about five
+  seconds. 2671 goldens (2554).
+
+### Fixed
+- **Assigning a Bool into a numeric array stored its bytes as a number.**
+  `let x = [1.5, 2]; x[1] = true` left 4.94066e-324 in `x` (0 in an Int
+  array) — equal to neither 0 nor 1. A number assigned into a Bool array
+  turned the array numeric and mangled the Bools in it, and a Date and a
+  number crossed the same way. Assignment now keeps numbers, Strings, Bools
+  and Dates apart, as the matrix literal always has, and says how to cross:
+  "cannot assign Bool elements into a numeric array — float(b) or int(b)
+  makes the number".
+- **`pick` on string arrays crashed.** `pick(mask, ["a", "b"], ["c", "d"])`
+  freed strings still in use (a segfault). It works; `a` and `b` must be of
+  one kind, where before strings against numbers gave garbage.
+- **The same misread elsewhere**, found by the sweep. `mod`, `rem`, `atan2`
+  and `hypot` read a Bool's bytes or a record's pointer as a number;
+  `betainc` a Bool array; `date("ab", 2, 2)` gave year 0. They now want real
+  numbers and say so. `diag` of a Bool vector was all zeros and is 1 on the
+  diagonal; two-argument `min` and `max` of a Bool against a number, `norm`,
+  `det`, `inv` and the matrix divisions on Bool matrices now take the Bool
+  as 1 or 0, as the reductions and the matrix product always did. Matrix
+  division of string arrays is refused.
+
+### Changed
+- `packages/dist.cz` uses `int()` where it used `numel(1 : v)`.
+- MANUAL: the explicit crossings, in the section on types.
+
+### Known limits (KNOWN_LIMITATIONS.md)
+- Which functions count a Bool as 1 or 0 and which refuse it is two lists
+  without a rule; `float(mask)` works everywhere.
+- Eight builtins leak their scratch when they refuse an argument
+  (`quantile`, `hdual`, `var`, `std`, `median`, `cov`, `corr`, `diff`):
+  found by the sweep, not fixed here.
+
 ## 0.1.71 — discrete distributions, priors and MCMC in dist.cz
 
 Design entry 38 (owner: "one thing i missed is discrete distributions and

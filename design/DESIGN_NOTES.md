@@ -1381,7 +1381,8 @@ A GAP FOUND ON THE WAY, for the owner: there is no way to turn a whole
 Float into an Int. floor, round and / give Floats, and dimensions and
 indices must be Int, so n / 2 cannot size an array. The package uses
 numel(1 : v). TRIGGER for an int() builtin: the second package that needs
-the idiom.
+the idiom. (CLOSED 0.1.72, entry 39: the owner ruled for int() before the
+trigger fired, and the package now uses it.)
 VERIFICATION. tests/ref_dist.py (SciPy and ArviZ; not in the suite) checks
 every function on a grid, every rand by Kolmogorov-Smirnov or chi-squared,
 the diagnostics against ArviZ, and the sampler against four conjugate
@@ -1411,3 +1412,86 @@ the six; trigger: a mixture or a resampling step); rank-normalized R-hat
 and bulk/tail effective sizes (trigger: a heavy-tailed posterior where the
 classic ones mislead); a discrete-parameter sampler (sum the parameter out
 until one cannot be); thinning and saving of long runs.
+
+## 39. int() and float(); a value read as the wrong kind — SHIPPED 0.1.72
+(owner: "this is the second time we needed to work with type conversions.
+what kind of conversion functions do you see as useful? we already have
+scalar()"; then, on the answer, "yes, build both and fix the bool
+assignment". The first time was entry 35.)
+THE INVENTORY, taken before proposing. Crossings that existed: scalar
+(1x1 to scalar), dense and sparse, dualval and dualeps, real and imag, num
+and str, date and datestr, x[:] (any shape to a column), find (mask to
+indices). Missing: a whole Float to an Int (floor, ceil, round, trunc and /
+all give Floats, and dimensions and indices demand Int), and a Bool to a
+number (arithmetic refuses a Bool; a dummy regressor needed a map over an
+if).
+DECIDED: two functions, both elementwise.
+  int(x):   Int passes; a whole Float becomes an Int; a Bool 1 or 0;
+            anything not whole, nan, inf, out of range, or not real is
+            refused.
+  float(x): Int and Bool become Float; Float, complex and the duals pass
+            through, so it is 1.0 * x that also takes a Bool, and it flows
+            derivatives.
+int NEVER ROUNDS. A conversion that rounded would hide which of floor,
+ceil, round and trunc was meant; they stay the rounding functions and
+compose: int(floor(n / 2)). The refusal prints seventeen digits, so
+int(0.1 * 3 * 10) says 3.0000000000000004 and not "3 is not whole".
+THE THIRD PART, as in entry 35: where an Int is demanded and a Float
+arrives (an index, an index array, zeros/ones, eye, reshape, linspace) the
+error ends "int(x) makes an Int of a whole Float". For any other kind the
+message is what it was.
+CONSIDERED and rejected. (a) floor and round returning Int: the kind of
+the result would depend on the data — nan, inf and 1e30 have no Int — which
+is the ground on which entry 35 rejected the 1x1 product returning a
+scalar. (b) Whole Floats accepted as indices: x[0.1 * 30] would work or
+fail with the rounding of the data; Int-only fails every time, which is
+the better failure. (c) bool(x): x != 0 says it. (d) A general
+convert(x, kind): eleven kinds, two needed.
+THE BUG THE PROBING FOUND, and its class. Assigning a Bool into a numeric
+array stored the Bool's BYTES as a number: true became 4.94066e-324 in a
+Float array (the double whose bit pattern is 1) and 0 in an Int array; a
+number assigned into a Bool array turned the array numeric and mangled the
+Bools already in it; a Date and a number crossed the same way. A Value is
+a tagged union, and arr_set and as_double ended in an "else" arm that read
+one member whatever the tag said. That does not crash. It answers.
+FOUND BY INSTRUMENT, not by reading: a build in which those two arms abort,
+and a sweep calling every builtin and operator with a value of every kind.
+On 0.1.71 it flagged 518 of 48870 expressions. Beyond assignment: mod, rem,
+atan2 and hypot on a Bool or a record (mod({a = 1}, 2) was a pointer read
+as a double); betainc over a Bool array; date("ab", 2, 2) (year 0);
+diag of a Bool vector (all zeros); two-argument min and max of a Bool
+against a number; norm, det, inv and both matrix divisions on Bool
+matrices; matrix division of string arrays; and pick, which on string
+arrays handed borrowed strings to a routine that frees what it is given —
+pick(mask, ["a", "b"], ["c", "d"]) was a segfault.
+THE FIX, in two layers.
+  The floor: as_double and arr_set are TOTAL. A Bool read as a number is 1
+  or 0; a kind with no number in it is nan. A caller that forgets its gate
+  now gets a defined answer, never memory.
+  The gates: assignment keeps four classes apart (numeric, String, Bool,
+  Date), the matrix literal's law; mod, rem, atan2, hypot, betainc and date
+  want real numbers; matrix division wants numeric matrices; pick wants a
+  and b of one class, and retains what it selects.
+WHERE A BOOL IS COUNTED IT COUNTS AS 1 OR 0 — recorded, not designed. With
+the floor in place diag, min and max, norm, det, inv and the divisions take
+a Bool as the reductions and the matrix product always did. The math
+functions refuse it, as their one-argument cousins always did. So the
+language has two lists (KNOWN_LIMITATIONS has both) and no rule that
+generates them. PUT TO THE OWNER, not decided here: either everything that
+is not a reduction refuses a Bool and float() is the only door, or Bool
+counts everywhere a number is read. TRIGGER: the next time a mask is fed to
+something and the answer surprises.
+THE COUNTERMEASURE IS PERMANENT. The sanitizer build defines
+COZY_KIND_TRAP: there as_double's last arm and arr_set's kind mismatches
+abort with the word KINDTRAP. make test-asan runs the goldens under it
+(2671 clean: no legitimate path reaches either arm) and then
+tests/run_kinds.py, the sweep: 49450 expressions over 170 builtins and 73
+operator forms, about five seconds. It reads the builtin list from
+doc/builtins.tsv, so a builtin added tomorrow is swept without anyone
+remembering to. It was run against an instrumented 0.1.71 first, where it
+fails 518 times: a detector that has never been seen to fire is not one.
+FOUND AND NOT FIXED: with leak detection on the same sweep reports 109
+refused calls that do not free their scratch, in quantile, hdual, var,
+std, median, cov, corr and diff. That is the error-path class of LESSONS,
+not this one. The sweep runs with leak detection off and says why.
+TRIGGER: none needed — it is listed debt, one release of its own.

@@ -252,9 +252,49 @@ matrices — see the sparse matrices section).
 
 The type discipline is strict rather than coercive: `Bool` does not silently
 become a number in arithmetic or comparison (`1 == true` errors), and mixing
-`Bool` with numerics in an array literal is an error. The one deliberate blur:
+`Bool` with numerics in an array literal, or assigning one into an array of
+the other, is an error. The one deliberate blur:
 `Int` and `Float` compare and combine freely (`5 == 5.0` is `true`), and `/`
 always produces a `Float` (`4 / 2` is `2.0`).
+
+Where a kind must change, a function says so — the explicit crossings:
+`int(x)` and `float(x)` between the numeric kinds and from `Bool`,
+`scalar(x)` from a 1x1 array, `dense(S)` from a sparse matrix, `dualval(x)`
+from a dual, `num(s)` and `str(x)` to and from strings.
+
+`int` is the one you meet first. Dimensions and indices must be `Int`, and
+`/`, `floor`, `ceil`, `round` and `trunc` all give a `Float`, so half of an
+even number is not yet a dimension. The error names the way out, and `int`
+never rounds — a `Float` that is not whole is refused, because only you know
+which of the four rounding functions was meant:
+
+```
+cozy> let n = 6;
+cozy> zeros(n / 2, 1)
+error: dimensions must be Int — int(x) makes an Int of a whole Float
+cozy> zeros(int(n / 2), 1)'
+[0, 0, 0]
+cozy> int(7 / 2)
+error: int: 3.5 is not a whole number — floor, ceil, round or trunc makes one
+cozy> int(floor(7 / 2))
+3
+```
+
+`float` turns a condition into a number, which is how a dummy variable is
+made; `int` does the same when a count is wanted. Arithmetic on the `Bool`
+itself is refused:
+
+```
+cozy> let x = [3.5; 1; 2];
+cozy> x .* (x > 1.5)
+error: arithmetic on non-numbers (Float, Bool)
+cozy> x .* float(x > 1.5)
+[3.5; 0; 2]
+cozy> [ones(3, 1), float(x > 1.5)]
+[1, 1; 1, 0; 1, 1]
+cozy> int(x > 1.5)'
+[1, 0, 1]
+```
 
 Floating point behaves like floating point:
 
@@ -1713,6 +1753,8 @@ cozy> clear("scatter"); who
 | `format / format(n) / format(mode, digits)` | number display: format(n) sets SIGNIFICANT digits; format("fixed", d) / format("sci", d) / format("auto", d) set the mode and digits explicitly; format() shows the current setting |
 | `size(x)` | [rows, cols] of x (a scalar is 1x1) |
 | `scalar(x)` | the element of a 1x1 array as a true scalar (a matrix product is always a matrix: u' * u is 1x1); a scalar passes through |
+| `int(x)` | a whole Float as an Int, a Bool as 1 or 0 (elementwise; an Int passes through). Never rounds: floor, ceil, round or trunc first — they give Floats, and dimensions and indices must be Int |
+| `float(x)` | an Int as a Float, a Bool as 1.0 or 0.0 (elementwise; Float, complex and dual pass through): float(x > 0) is the dummy variable |
 | `length(x)` | longest dimension of x (0 if empty) |
 | `numel(x)` | number of elements (rows*cols) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |

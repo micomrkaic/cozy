@@ -273,6 +273,16 @@ Value arr_get(const ArrObj *a, size_t k)
 
 void arr_set(ArrObj *a, size_t k, Value v)
 {
+#ifdef COZY_KIND_TRAP          /* the sanitizer build (tests/run_kinds.py): a string
+     * stored among numbers, a number among strings, or anything that is not
+     * an element at all would be read back as bytes; the callers gate these */
+    if (((a->elt == ELT_STRING) != (v.kind == VAL_STRING) && !(a->elt == ELT_STRING && v.kind == VAL_NULL))
+        || v.kind == VAL_RECORD || v.kind == VAL_CLOSURE || v.kind == VAL_BUILTIN || v.kind == VAL_ARRAY) {
+        fprintf(stderr, "KINDTRAP arr_set: kind %d stored into an array of element type %d\n",
+                (int)v.kind, (int)a->elt);
+        abort();
+    }
+#endif
     switch (a->elt) {
     case ELT_STRING: {
         StrObj **cell = &((StrObj **)a->data)[k];
@@ -282,19 +292,31 @@ void arr_set(ArrObj *a, size_t k, Value v)
         *cell = incoming;
         break;
     }
+    /* A Bool stored into a numeric array is 1 or 0 (0.1.72). The language
+     * refuses that assignment before it gets here (do_index_set); this is
+     * the floor under it, for the builtins that build an array from values
+     * of several kinds: until 0.1.72 the "else" arms read the Bool's byte
+     * as part of a double (true became 4.94066e-324) or of an int64 (0). */
     case ELT_INT:
-        ((int64_t *)a->data)[k] = (v.kind == VAL_INT) ? v.as.i : (int64_t)v.as.f;
+        ((int64_t *)a->data)[k] = (v.kind == VAL_INT)  ? v.as.i
+                                : (v.kind == VAL_BOOL) ? (v.as.b ? 1 : 0)
+                                :                        (int64_t)v.as.f;
         break;
     case ELT_FLOAT:
-        ((double *)a->data)[k] = (v.kind == VAL_INT) ? (double)v.as.i : v.as.f;
+        ((double *)a->data)[k] = (v.kind == VAL_INT)  ? (double)v.as.i
+                               : (v.kind == VAL_BOOL) ? (v.as.b ? 1.0 : 0.0)
+                               :                        v.as.f;
         break;
     case ELT_DATE:
-        ((double *)a->data)[k] = v.as.f;             /* dates store their days */
+        ((double *)a->data)[k] = (v.kind == VAL_INT)  ? (double)v.as.i
+                               : (v.kind == VAL_BOOL) ? (v.as.b ? 1.0 : 0.0)
+                               :                        v.as.f;   /* dates store their days */
         break;
     case ELT_COMPLEX: {
         Cplx c;
         if      (v.kind == VAL_INT)     c = (Cplx){ (double)v.as.i, 0.0 };
         else if (v.kind == VAL_FLOAT)   c = (Cplx){ v.as.f, 0.0 };
+        else if (v.kind == VAL_BOOL)    c = (Cplx){ v.as.b ? 1.0 : 0.0, 0.0 };
         else                            c = v.as.z;
         ((Cplx *)a->data)[k] = c;
         break;

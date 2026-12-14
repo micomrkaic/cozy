@@ -1,0 +1,143 @@
+# int() and float() — the explicit crossings between the numeric kinds and
+# from Bool (0.1.72, design entry 39). floor, ceil, round, trunc and / give
+# Floats; dimensions and indices must be Int; arithmetic refuses a Bool.
+
+# --- int: a whole Float is an Int ---
+int(3.0)
+=> 3
+int(6 / 2)
+=> 3
+int(-4.0)
+=> -4
+int(-0.0)
+=> 0
+# an Int passes through; a Bool is 1 or 0
+int(7)
+=> 7
+[int(true), int(false)]
+=> [1, 0]
+# the result is an Int where a Float was refused
+zeros(int(6 / 2), 1)'
+=> [0, 0, 0]
+[10, 20, 30][int(4 / 2)]
+=> 20
+reshape([1, 2, 3, 4, 5, 6], int(6 / 3), int(sqrt(9)))
+=> [1, 2, 3; 4, 5, 6]
+eye(int(2.0))
+=> [1, 0; 0, 1]
+linspace(0, 1, int(3.0))
+=> [0, 0.5, 1]
+# elementwise: a matrix of whole Floats, an index array, a mask
+int([1.0, 2; 3, 4])
+=> [1, 2; 3, 4]
+let v = [10, 20, 30]; v[int([1.0, 3.0])]
+=> [10, 30]
+int([3, -1, 2] > 0)
+=> [1, 0, 1]
+sum(int([3, -1, 2] > 0))
+=> 2
+# an Int array passes through, an empty array stays empty
+int([1, 2, 3])
+=> [1, 2, 3]
+numel(int(zeros(0, 1)))
+=> 0
+# exact up to the edge of the Int range: 2^62 is whole and fits
+int(2.0^62) == 2^62
+=> true
+
+# --- int never rounds: that is floor's, ceil's, round's and trunc's business ---
+int(7 / 2)
+=> !int: 3.5 is not a whole number — floor, ceil, round or trunc makes one
+[int(floor(7 / 2)), int(ceil(7 / 2)), int(round(7 / 2)), int(trunc(-7 / 2))]
+=> [3, 4, 4, -3]
+# the refusal shows every digit: why a "whole" number was not
+int(0.1 * 3 * 10)
+=> !int: 3.0000000000000004 is not a whole number
+int([1.0, 2.5])
+=> !int: 2.5 is not a whole number
+int(nan)
+=> !int: nan is not a whole number
+int(inf)
+=> !int: inf does not fit an Int
+int(1e30)
+=> !int: 1e+30 does not fit an Int
+int(-1e19)
+=> !does not fit an Int
+# kinds with no whole number in them
+int("3")
+=> !int: expected a real number or a Bool, got String
+int(2 + 0i)
+=> !int: expected a real number or a Bool, got Complex
+int(dual(2, 1))
+=> !int: expected a real number or a Bool, got Dual
+int(["a", "b"])
+=> !int: expected real numbers or Bools, got String elements
+int({a = 1})
+=> !int: expected a real number or a Bool, got Record
+
+# --- float: an Int or a Bool as a Float ---
+float(3) / 2
+=> 1.5
+[float(true), float(false)]
+=> [1, 0]
+float([true, false, true])
+=> [1, 0, 1]
+# the dummy variable: a condition as a regressor
+let x = [3.5; -1; 2]; [ones(3, 1), float(x > 0)]
+=> [1, 1; 1, 0; 1, 1]
+[2.5, 4] .* float([true, false])
+=> [2.5, 0]
+let x = [3.5, -1, 2]; mean(float(x > 0))
+=> 0.666667
+# what arithmetic refuses without it
+[2.5, 4] .* [true, false]
+=> !arithmetic on non-numbers
+# a Float is a Float already; complex numbers and duals pass through, so float flows derivatives
+float(2.5)
+=> 2.5
+float(1 + 2i)
+=> 1+2i
+float(dual(2, 1))
+=> 2+1eps
+load("packages/autodiff.cz"); d(fn t -> float(t) ^ 2)(3.0)
+=> 6
+# an Int array becomes a Float array: zeros(int) then a Float assigned stays as it was, and the two agree
+float([1, 2, 3]) == [1, 2, 3]
+=> [true, true, true]
+numel(float(zeros(0, 1)))
+=> 0
+# int and float undo each other on whole numbers
+int(float(7)) == 7
+=> true
+int(float([true, false])) == [1, 0]
+=> [true, true]
+# refusals
+float("3")
+=> !float: expected a number or a Bool, got String
+float(date(2026, 1, 1))
+=> !float: expected a number or a Bool, got Date
+float(["a"])
+=> !float: expected numbers or Bools, got String elements
+
+# --- where an Int is demanded and a Float arrives, the error names int() ---
+zeros(6 / 2, 1)
+=> !dimensions must be Int — int(x) makes an Int of a whole Float
+ones(2, 2.0)
+=> !dimensions must be Int — int(x) makes an Int of a whole Float
+[1, 2, 3][4 / 2]
+=> !index must be an Int, got Float — int(x) makes an Int of a whole Float
+[1, 2; 3, 4][1, 2.0]
+=> !column index must be an Int, got Float — int(x) makes an Int of a whole Float
+[1, 2, 3][[1.0, 2.0]]
+=> !index array must be Int or logical, got Float — int(x) makes an Int of a whole Float
+eye(2.0)
+=> !eye: size must be a non-negative Int — int(x) makes an Int of a whole Float
+reshape([1, 2, 3, 4], 2.0, 2)
+=> !reshape: dimensions must be Int — int(x) makes an Int of a whole Float
+linspace(0, 1, 3.0)
+=> !linspace: count must be a positive Int — int(x) makes an Int of a whole Float
+# and says nothing of int() when the value is not a Float
+zeros("a", 1)
+=> !dimensions must be Int
+[1, 2, 3]["a"]
+=> !index must be an Int, got String

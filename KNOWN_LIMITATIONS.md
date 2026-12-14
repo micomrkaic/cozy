@@ -117,10 +117,20 @@ compiled.
   quantile (F(1, 1) at p = 1 - 1e-6 is 4e11, correct to five digits).
   `rand` is inversion: exact, reproducible, one uniform per draw, and a
   microsecond or two per draw for the ones measured (`binom`, `gam`).
-- **There is no conversion from a whole Float to an Int.** `floor`, `round`
-  and `/` give Floats, while dimensions and indices must be Int, so
-  `zeros(n / 2, 1)` is refused even for even `n`. `numel(1 : v)` is the
-  idiom (the length of a range is an Int).
+- **A Bool is refused by arithmetic and counted by the functions that count,
+  and the line between them is history, not design.** Refused: the operators
+  (`+ - * / ^`, elementwise and unary), comparison with a number, `prod`,
+  `trace`, `dot`, the math functions of one argument, and since 0.1.72 `mod`,
+  `rem`, `atan2`, `hypot`, `betainc`. Taken as 1 or 0: the reductions (`sum`,
+  `mean`, `var`, `cumsum`, `median`, `quantile`), the matrix product and
+  `kron`, `min` and `max`, `diag`, `norm`, `det`, `inv` and the matrix
+  divisions. `float(mask)` and `int(mask)` say which is meant and work
+  everywhere; one rule for the rest waits for a ruling (design entry 39).
+- **Eight builtins do not free their scratch when they refuse an argument**:
+  `quantile`, `hdual`, `var`, `std`, `median`, `cov`, `corr`, `diff` (for
+  example `quantile("ab", [1, 2, 3])`). A small leak on an error, found by
+  `tests/run_kinds.py` with leak detection on (109 of its calls); the sweep
+  runs with it off until they are fixed.
 
 ## The browser REPL
 
