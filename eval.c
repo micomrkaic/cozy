@@ -1404,7 +1404,7 @@ static Value mldivide(Interp *I, Value A, Value B)
         if (cozy_linalg()->solve_d(LUd, Xd, n, m) != 0)
             { free(LUd); free(Xd); runtime_error(I, "left division: matrix is singular"); }
         Value outd = val_array(ELT_FLOAT, n, m);
-        memcpy(as_arr(outd)->data, Xd, (size_t)n * m * sizeof(double));
+        if ((size_t)n * m != 0) memcpy(as_arr(outd)->data, Xd, (size_t)n * m * sizeof(double));
         free(LUd); free(Xd);
         return outd;
     }
@@ -1481,6 +1481,10 @@ static Value mpow(Interp *I, Value base, Value e)
         runtime_error(I, "matrix power requires a square matrix (got %ux%u)", b->rows, b->cols);
     if (e.kind != VAL_INT)
         runtime_error(I, "matrix power exponent must be an integer");
+    /* the products below refuse strings and dates; refuse them here, before
+     * the accumulator and the identity exist (0.1.73: both were left behind) */
+    if (b->elt == ELT_STRING || b->elt == ELT_DATE)
+        runtime_error(I, "matrix power: expected a numeric matrix, got %s elements", elt_name(b->elt));
     uint32_t n = b->rows;
     int64_t p = e.as.i;
 
@@ -2622,6 +2626,14 @@ static Value bi_hdual(Interp *I, Value *args, uint32_t n)
         if (is_array(args[i])) {
             ArrObj *a = as_arr(args[i]);
             any_array = true;
+            /* what hd_comp would refuse of an element, said of the array
+             * and said here: once the result is allocated nothing may raise
+             * (0.1.73: a string or date array left it behind, and an empty
+             * array was read at element 0) */
+            if (a->elt != ELT_INT && a->elt != ELT_FLOAT && a->elt != ELT_BOOL)
+                runtime_error(I, "hdual: components must be real numbers, got %s "
+                                 "(dual, hyper-dual, and complex may not nest)", elt_name(a->elt));
+            if ((size_t)a->rows * a->cols == 0) runtime_error(I, "hdual: an array argument is empty");
             if (a->rows * a->cols != 1) {
                 if (rows && (rows != a->rows || cols != a->cols))
                     runtime_error(I, "hdual: array arguments must share one shape");
@@ -6772,6 +6784,8 @@ static Value bi_det(Interp *I, Value *args, uint32_t n)
     if (a->cols != N) runtime_error(I, "det: matrix must be square (got %ux%u)", a->rows, a->cols);
     if (a->elt == ELT_DUAL || a->elt == ELT_HDUAL)
         runtime_error(I, "det on dual matrices is not supported — dualval(A) for the value part");
+    if (a->elt == ELT_STRING || a->elt == ELT_DATE)
+        runtime_error(I, "det: expected a numeric matrix, got %s elements", elt_name(a->elt));
     bool real_in = a->elt != ELT_COMPLEX;
     if (N == 0) return val_int(1);
     if (real_in && cozy_linalg()->det_d) {          /* entry 10: real dgetrf path */
@@ -6799,6 +6813,8 @@ static Value bi_inv(Interp *I, Value *args, uint32_t n)
     if (!is_array(args[0])) runtime_error(I, "inv: expected a square matrix, got %s", type_name(args[0].kind));
     ArrObj *a = as_arr(args[0]);
     if (a->rows != a->cols) runtime_error(I, "inv: matrix must be square (got %ux%u)", a->rows, a->cols);
+    if (a->elt == ELT_STRING || a->elt == ELT_DATE)
+        runtime_error(I, "inv: expected a numeric matrix, got %s elements", elt_name(a->elt));
     return inv_via_solve(I, args[0], a->rows);
 }
 
@@ -8089,6 +8105,13 @@ static Value bi_betainc(Interp *I, Value *args, uint32_t n)
     if (xa->elt != ELT_INT && xa->elt != ELT_FLOAT)
         runtime_error(I, "betainc: expected real x, got %s elements", elt_name(xa->elt));
     size_t nn = (size_t)xa->rows * xa->cols;
+    /* betainc_I's own refusals, made before the result is allocated (0.1.73:
+     * an x outside [0, 1] in the middle of the array left it behind) */
+    if (a <= 0.0 || b <= 0.0) runtime_error(I, "betainc: requires a > 0 and b > 0");
+    for (size_t k = 0; k < nn; k++) {
+        double x = as_double(arr_get(xa, k));
+        if (x < 0.0 || x > 1.0) runtime_error(I, "betainc: requires 0 <= x <= 1");
+    }
     Value out = val_array(ELT_FLOAT, xa->rows, xa->cols);
     for (size_t k = 0; k < nn; k++)
         ((double *)as_arr(out)->data)[k] = betainc_I(I, as_double(arr_get(xa, k)), a, b);
@@ -8558,6 +8581,20 @@ static double stat_elt(Interp *I, Value e, const char *who)
     return as_double(e);
 }
 
+/* The whole array's verdict, given before anything is allocated (0.1.73).
+ * An array has ONE element kind, so what stat_elt would say of each element
+ * can be said once of the array — and must be, here: stat_all, stat_dim,
+ * cov_matrix and cov_pair each malloc a buffer and then convert element by
+ * element, and a raise from stat_elt in that loop left the buffer behind.
+ * (cov_pair's comment said "element kinds already vetted". They were not.)
+ * After stat_vet, stat_elt cannot raise on an element of a. */
+static void stat_vet(Interp *I, const ArrObj *a, const char *who)
+{
+    if (a->elt == ELT_COMPLEX) runtime_error(I, "%s: complex data has no ordering", who);
+    if (a->elt != ELT_INT && a->elt != ELT_FLOAT && a->elt != ELT_BOOL)
+        runtime_error(I, "%s: expected real data, got %s", who, elt_name(a->elt));
+}
+
 typedef double (*StatKernel)(Interp *, double *, size_t, double);
 
 /* Two-pass variance. w = 0: sample (N-1, default); w = 1: population (N). */
@@ -8597,6 +8634,16 @@ static double st_quantile(Interp *I, double *buf, size_t n, double p)
     return buf[lo] + frac * (buf[lo + 1] - buf[lo]);
 }
 
+/* Everything stat_all refuses of its data, with no allocation: a caller that
+ * holds memory of its own (quantile over a vector of p) asks this first. */
+static void stat_vet_data(Interp *I, Value v, const char *who)
+{
+    if (is_num(v) && v.kind != VAL_COMPLEX) { (void)stat_elt(I, v, who); return; }
+    if (!is_array(v)) runtime_error(I, "%s: expected numeric data, got %s", who, type_name(v.kind));
+    stat_vet(I, as_arr(v), who);
+    if ((size_t)as_arr(v)->rows * as_arr(v)->cols == 0) runtime_error(I, "%s: empty data", who);
+}
+
 /* Apply kernel to every element of v (scalar / whole array). */
 static Value stat_all(Interp *I, Value v, StatKernel f, double param, const char *who)
 {
@@ -8604,11 +8651,9 @@ static Value stat_all(Interp *I, Value v, StatKernel f, double param, const char
         double d = stat_elt(I, v, who);
         return val_float(f(I, &d, 1, param));
     }
-    if (!is_array(v)) runtime_error(I, "%s: expected numeric data, got %s", who, type_name(v.kind));
+    stat_vet_data(I, v, who);                       /* every refusal, before the buffer */
     ArrObj *a = as_arr(v);
-    if (a->elt == ELT_COMPLEX) runtime_error(I, "%s: complex data has no ordering", who);
     size_t n = (size_t)a->rows * a->cols;
-    if (n == 0) runtime_error(I, "%s: empty data", who);
     double *buf = malloc(n * sizeof *buf);
     if (!buf) abort();
     for (size_t k = 0; k < n; k++) buf[k] = stat_elt(I, arr_get(a, k), who);
@@ -8620,7 +8665,7 @@ static Value stat_all(Interp *I, Value v, StatKernel f, double param, const char
 /* Apply kernel along dim (1 = down columns, 2 = across rows). */
 static Value stat_dim(Interp *I, ArrObj *a, int dim, StatKernel f, double param, const char *who)
 {
-    if (a->elt == ELT_COMPLEX) runtime_error(I, "%s: complex data has no ordering", who);
+    stat_vet(I, a, who);
     uint32_t slices = (dim == 1) ? a->cols : a->rows;
     uint32_t len    = (dim == 1) ? a->rows : a->cols;
     if (len == 0) runtime_error(I, "%s: empty dimension", who);
@@ -8649,7 +8694,7 @@ static void stat_col(Interp *I, ArrObj *a, uint32_t c, double *buf, const char *
 /* Covariance matrix of X's columns (rows = observations), or of two vectors. */
 static Value cov_matrix(Interp *I, ArrObj *X, double w, const char *who, bool to_corr)
 {
-    if (X->elt == ELT_COMPLEX) runtime_error(I, "%s: complex data has no ordering", who);
+    stat_vet(I, X, who);
     uint32_t n = X->rows, p = X->cols;
     if (n == 0 || p == 0) runtime_error(I, "%s: empty data", who);
     double *cols = malloc((size_t)n * p * sizeof *cols);
@@ -8694,7 +8739,7 @@ static size_t stat_veclen(Interp *I, Value v, const char *who)
     if (!is_array(v)) runtime_error(I, "%s: expected a vector, got %s", who, type_name(v.kind));
     ArrObj *a = as_arr(v);
     if (a->rows != 1 && a->cols != 1) runtime_error(I, "%s: expected a vector, got %ux%u", who, a->rows, a->cols);
-    if (a->elt == ELT_COMPLEX) runtime_error(I, "%s: complex data has no ordering", who);
+    stat_vet(I, a, who);
     size_t n = (size_t)a->rows * a->cols;
     if (n == 0) runtime_error(I, "%s: empty data", who);
     return n;
@@ -8810,7 +8855,7 @@ static Value bi_quantile(Interp *I, Value *args, uint32_t n)
     Value pv = args[1];
     if (is_num(pv)) {
         double p = stat_elt(I, pv, "quantile");
-        if (p < 0.0 || p > 1.0) runtime_error(I, "quantile: p must be in [0, 1]");
+        if (!(p >= 0.0 && p <= 1.0)) runtime_error(I, "quantile: p must be in [0, 1]");
         return stat_all(I, args[0], st_quantile, p, "quantile");
     }
     if (!is_array(pv)) runtime_error(I, "quantile: p must be a probability or a vector of them");
@@ -8819,12 +8864,19 @@ static Value bi_quantile(Interp *I, Value *args, uint32_t n)
         runtime_error(I, "quantile: p must be a probability or a vector of them");
     size_t np = (size_t)pa->rows * pa->cols;
     if (np == 0) runtime_error(I, "quantile: empty p");
+    /* first every refusal — the kind of p, each p's range, the data — and
+     * only then the result: until 0.1.73 it was allocated first and a bad p
+     * or bad data left it behind */
+    stat_vet(I, pa, "quantile");
+    for (size_t k = 0; k < np; k++) {
+        double p = stat_elt(I, arr_get(pa, k), "quantile");
+        if (!(p >= 0.0 && p <= 1.0)) runtime_error(I, "quantile: p must be in [0, 1]");
+    }
+    stat_vet_data(I, args[0], "quantile");
     Value out = val_array(ELT_FLOAT, pa->rows, pa->cols);
     double *od = (double *)as_arr(out)->data;
     for (size_t k = 0; k < np; k++) {
-        double p = stat_elt(I, arr_get(pa, k), "quantile");
-        if (p < 0.0 || p > 1.0) runtime_error(I, "quantile: p must be in [0, 1]");
-        Value r = stat_all(I, args[0], st_quantile, p, "quantile");
+        Value r = stat_all(I, args[0], st_quantile, stat_elt(I, arr_get(pa, k), "quantile"), "quantile");
         od[k] = r.as.f;
     }
     return out;
@@ -9226,7 +9278,13 @@ static Value bi_diff(Interp *I, Value *args, uint32_t n)
     if (!is_array(v)) runtime_error(I, "diff: expected an array");
     ArrObj *a = as_arr(v);
     uint32_t R = a->rows, C = a->cols;
-    EltType relt = a->elt == ELT_BOOL ? ELT_INT : a->elt;
+    /* the subtraction refuses strings; say so before the result is allocated
+     * (0.1.73: it was left behind) */
+    if (a->elt == ELT_STRING) runtime_error(I, "diff: expected numbers or dates, got String elements");
+    /* Date - Date is a number of days: the result of differencing dates is
+     * numeric. Until 0.1.73 it was stored back into a Date array, so
+     * diff([Jan 1, Feb 1]) printed 1970-02-01 where it meant 31. */
+    EltType relt = a->elt == ELT_BOOL ? ELT_INT : a->elt == ELT_DATE ? ELT_FLOAT : a->elt;
     if (R == 1 || C == 1) {
         size_t nn = (size_t)R * C, m = nn ? nn - 1 : 0;
         Value out = val_array(relt, R == 1 ? 1 : (uint32_t)m, R == 1 ? (uint32_t)m : 1);
@@ -9524,6 +9582,16 @@ static int64_t days_from_civil(int64_t y, int64_t m, int64_t d)
     int64_t doe = yoe * 365 + yoe/4 - yoe/100 + doy;
     return era * 146097 + doe - 719468;
 }
+/* A year, month or day as an integer. The bound is not a calendar rule (that
+ * is days_from_civil's arithmetic): it keeps the cast and the arithmetic
+ * defined. date(1e300, 1, 1) used to cast 1e300 to an int64. */
+static int64_t date_part(Interp *I, Value v)
+{
+    double x = want_real(I, v, "date");
+    if (!(x >= -1e9 && x <= 1e9))
+        runtime_error(I, "date: year, month and day must be between -1e9 and 1e9, got %g", x);
+    return (int64_t)x;
+}
 static void civil_from_days(double dd, int64_t *Y, int64_t *M, int64_t *D, double *frac)
 {
     int64_t z = (int64_t)(dd >= 0 ? dd : dd - 0.999999);
@@ -9572,9 +9640,7 @@ static Value bi_date(Interp *I, Value *args, uint32_t n)
         return val_date(v);
     }
     if (n == 3) {
-        int64_t y = args[0].kind == VAL_INT ? args[0].as.i : (int64_t)want_real(I, args[0], "date");
-        int64_t m = args[1].kind == VAL_INT ? args[1].as.i : (int64_t)want_real(I, args[1], "date");
-        int64_t d = args[2].kind == VAL_INT ? args[2].as.i : (int64_t)want_real(I, args[2], "date");
+        int64_t y = date_part(I, args[0]), m = date_part(I, args[1]), d = date_part(I, args[2]);
         if (m < 1 || m > 12 || d < 1 || d > 31)
             runtime_error(I, "date: month 1-12 and day 1-31, got (%lld, %lld)", (long long)m, (long long)d);
         return val_date((double)days_from_civil(y, m, d));

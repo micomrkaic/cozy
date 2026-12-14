@@ -553,3 +553,28 @@ that the next forgotten gate is a wrong number and not memory, the gates
 so that the language says no where it means no. (4) Run a new detector
 against the release that had the bug before trusting its silence on the
 one that does not: it flagged 518 expressions on 0.1.71.
+
+### Trap: allocate, then discover the argument is wrong (0.1.73)
+
+quantile("ab", [1, 2, 3]) refused, correctly, and left its result array
+behind; so did var, std, median, cov, corr, diff, hdual, betainc and the
+matrix power on a refused argument. Each allocated a buffer or a result
+and then converted the argument element by element in a loop whose
+conversion could raise; the longjmp skipped the free. The sanitizer suite
+would have said so, had any golden made one of these calls. None did: a
+refusal gets a golden when someone thinks of it, and nobody thinks of
+var of a string array.
+
+Laws. (1) Validate, then allocate. Every raise that depends only on the
+arguments goes before the first malloc; an array has one element kind, so
+"is every element acceptable" is one test on the array, not a loop. A
+function written this way needs no cleanup path at all. (2) A comment is
+not a check: "element kinds already vetted" stood above an unvetted loop.
+If a loop cannot raise, the line that makes it so is code.
+(3) The error paths are tested by calling things wrongly, in bulk, under
+the leak detector: tests/run_kinds.py makes 118680 calls, most of them
+refused, in make test-asan. (4) Widen a sweep's inputs before trusting
+its silence: with vectors only it found eight builtins; with matrices,
+empties and 1e300 it found two more and five defects of other kinds.
+(5) Read the output of the thing you are fixing: diff of two dates had
+been printing 1970-02-01 for "31 days", and no tool objects to that.
