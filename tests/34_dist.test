@@ -1,4 +1,5 @@
-# packages/dist.cz — cross-checked against SciPy (see file header)
+# packages/dist.cz — the continuous distributions, cross-checked against SciPy (see file header;
+# tests/ref_dist.py compares the whole grid). The discrete ones: 101_dist_discrete.test; MCMC: 102_mcmc.test.
 load("packages/dist.cz"); abs(norm.cdf(1.96, 0, 1) - 0.97500210) < 1e-7
 => true
 load("packages/dist.cz"); abs(norm.inv(0.975, 0, 1) - 1.9599640) < 1e-6
@@ -37,4 +38,115 @@ load("packages/dist.cz"); rng(7); let z = norm.rand(5000, 0, 1); (abs(mean(z)) <
 load("packages/dist.cz"); student.inv(1.5, 10)
 => !p must be in (0,1), got 1.5
 load("packages/dist.cz"); norm.inv(0, 0, 1)
+=> !p must be in (0,1)
+# --- log densities of the six (0.1.71), cross-checked against SciPy
+load("packages/dist.cz"); abs(norm.logpdf(0.3, 1, 2) - -1.673335714) < 1e-9 * 1.673335714
+=> true
+load("packages/dist.cz"); abs(student.logpdf(0.3, 5) - -1.022139343) < 1e-9 * 1.022139343
+=> true
+load("packages/dist.cz"); abs(chi2.logpdf(2.5, 3) - -1.710793167) < 1e-9 * 1.710793167
+=> true
+load("packages/dist.cz"); abs(fdist.logpdf(1.2, 5, 10) - -0.9127852996) < 1e-9
+=> true
+load("packages/dist.cz"); abs(expo.logpdf(1, 2) - -1.306852819) < 1e-9 * 1.306852819
+=> true
+load("packages/dist.cz"); abs(unif.logpdf(0.3, 0, 2) - -0.6931471806) < 1e-9
+=> true
+# a log density is the log of the density, and reaches where the density underflows
+load("packages/dist.cz"); abs(norm.logpdf(1.7, 0.5, 3) - ln(norm.pdf(1.7, 0.5, 3))) < 1e-12
+=> true
+load("packages/dist.cz"); [norm.pdf(60, 0, 1), norm.logpdf(60, 0, 1)]
+=> [0, -1800.92]
+# -inf outside the support, and for a parameter outside its domain (never an error: a posterior calls these with whatever the sampler proposes)
+load("packages/dist.cz"); [chi2.logpdf(-1, 3), fdist.logpdf(0, 2, 2), expo.logpdf(-0.1, 1), unif.logpdf(3, 0, 2)]
+=> [-inf, -inf, -inf, -inf]
+load("packages/dist.cz"); [norm.logpdf(0, 0, -1), student.logpdf(0, 0), chi2.logpdf(1, -2), expo.logpdf(1, 0), unif.logpdf(1, 2, 2)]
+=> [-inf, -inf, -inf, -inf, -inf]
+# the log densities flow dual numbers: a score by automatic differentiation
+load("packages/dist.cz"); load("packages/autodiff.cz"); abs(d(fn m -> norm.logpdf(1.5, m, 2))(0.5) - 0.25) < 1e-12
+=> true
+# --- gam, invgam, betadist, lognorm (0.1.71), cross-checked against SciPy
+load("packages/dist.cz"); abs(gam.pdf(1.5, 2, 3) - 0.1499714533) < 1e-9
+=> true
+load("packages/dist.cz"); abs(gam.cdf(1.5, 2, 3) - 0.938900519) < 1e-9
+=> true
+load("packages/dist.cz"); abs(gam.inv(0.5, 2, 3) - 0.5594489967) < 1e-8
+=> true
+load("packages/dist.cz"); abs(gam.logpdf(1.5, 2, 3) - -1.897310315) < 1e-9 * 1.897310315
+=> true
+load("packages/dist.cz"); abs(gam.cdf(0.01, 0.5, 1) - 0.112462916) < 1e-9
+=> true
+load("packages/dist.cz"); abs(gam.inv(0.999, 40, 0.1) - 624.1961201) < 1e-8 * 624.1961201
+=> true
+load("packages/dist.cz"); abs(invgam.pdf(0.5, 3, 2) - 1.172200889) < 1e-9 * 1.172200889
+=> true
+load("packages/dist.cz"); abs(invgam.cdf(0.5, 3, 2) - 0.2381033056) < 1e-9
+=> true
+load("packages/dist.cz"); abs(invgam.inv(0.5, 3, 2) - 0.7479262864) < 1e-8
+=> true
+load("packages/dist.cz"); abs(invgam.logpdf(0.5, 3, 2) - 0.1588830834) < 1e-9
+=> true
+load("packages/dist.cz"); abs(betadist.pdf(0.3, 2, 5) - 2.1609) < 1e-9 * 2.1609
+=> true
+load("packages/dist.cz"); abs(betadist.cdf(0.3, 2, 5) - 0.579825) < 1e-9
+=> true
+load("packages/dist.cz"); abs(betadist.inv(0.5, 2, 5) - 0.2644499833) < 1e-8
+=> true
+load("packages/dist.cz"); abs(betadist.logpdf(0.3, 2, 5) - 0.7705248016) < 1e-9
+=> true
+load("packages/dist.cz"); abs(betadist.inv(0.975, 0.5, 0.5) - 0.9984586669) < 1e-8
+=> true
+load("packages/dist.cz"); abs(lognorm.pdf(2, 1, 2) - 0.09856858034) < 1e-9
+=> true
+load("packages/dist.cz"); abs(lognorm.cdf(2, 1, 2) - 0.4390310097) < 1e-9
+=> true
+load("packages/dist.cz"); abs(lognorm.inv(0.9, 1, 2) - 35.27248263) < 1e-9 * 35.27248263
+=> true
+load("packages/dist.cz"); abs(lognorm.logpdf(2, 1, 2) - -2.317002726) < 1e-9 * 2.317002726
+=> true
+# identities: inv inverts cdf; densities integrate to cdf differences; invgam is the reciprocal of gam
+load("packages/dist.cz"); abs(gam.cdf(gam.inv(0.85, 3.5, 2), 3.5, 2) - 0.85) < 1e-9
+=> true
+load("packages/dist.cz"); abs(betadist.cdf(betadist.inv(0.15, 4, 2.5), 4, 2.5) - 0.15) < 1e-9
+=> true
+load("packages/dist.cz"); abs(integral(fn x -> gam.pdf(x, 3, 2), 0.5, 2) - (gam.cdf(2, 3, 2) - gam.cdf(0.5, 3, 2))) < 1e-8
+=> true
+load("packages/dist.cz"); abs(integral(fn x -> betadist.pdf(x, 2, 3), 0.1, 0.6) - (betadist.cdf(0.6, 2, 3) - betadist.cdf(0.1, 2, 3))) < 1e-8
+=> true
+load("packages/dist.cz"); abs(invgam.cdf(0.4, 3, 2) - (1 - gam.cdf(1 / 0.4, 3, 2))) < 1e-12
+=> true
+load("packages/dist.cz"); abs(lognorm.cdf(exp(1.3), 0.5, 2) - norm.cdf(1.3, 0.5, 2)) < 1e-12
+=> true
+load("packages/dist.cz"); abs(gam.pdf(0.7, 1, 2.5) - expo.pdf(0.7, 2.5)) < 1e-12
+=> true
+load("packages/dist.cz"); abs(gam.cdf(3, 2.5, 0.5) - chi2.cdf(3, 5)) < 1e-12
+=> true
+# outside the support
+load("packages/dist.cz"); [gam.pdf(-1, 2, 3), gam.cdf(-1, 2, 3), invgam.pdf(0, 3, 2), betadist.pdf(1.5, 2, 5), betadist.cdf(1.5, 2, 5), lognorm.pdf(-2, 0, 1), lognorm.cdf(0, 0, 1)]
+=> [0, 0, 0, 0, 1, 0, 0]
+load("packages/dist.cz"); [gam.logpdf(-1, 2, 3), invgam.logpdf(0, 3, 2), betadist.logpdf(1, 2, 5), lognorm.logpdf(0, 0, 1), gam.logpdf(1, -2, 3), betadist.logpdf(0.5, 0, 1), lognorm.logpdf(1, 0, 0)]
+=> [-inf, -inf, -inf, -inf, -inf, -inf, -inf]
+# sampling: reproducible, right moments (gam: mean a/b, variance a/b^2; betadist: mean a/(a+b))
+load("packages/dist.cz"); rng(7); let z = gam.rand(4000, 3, 2); (abs(mean(z) - 1.5) < 0.05) && (abs(var(z) - 0.75) < 0.08)
+=> true
+load("packages/dist.cz"); rng(7); let z = betadist.rand(4000, 2, 6); (abs(mean(z) - 0.25) < 0.01) && all(z > 0) && all(z < 1)
+=> true
+load("packages/dist.cz"); rng(7); let z = invgam.rand(4000, 5, 8); abs(mean(z) - 2) < 0.08
+=> true
+load("packages/dist.cz"); rng(7); let z = lognorm.rand(4000, 0, 0.5); abs(median(z) - 1) < 0.03
+=> true
+load("packages/dist.cz"); rng(3); let a = gam.rand(5, 2, 1); rng(3); let b = gam.rand(5, 2, 1); all(a == b)
+=> true
+# refusals: a bad parameter is refused by name; a bad probability as before
+load("packages/dist.cz"); gam.pdf(1, -1, 2)
+=> !gam: need shape > 0 and rate > 0, got -1 and 2
+load("packages/dist.cz"); invgam.cdf(1, 2, 0)
+=> !invgam: need shape > 0 and scale > 0, got 2 and 0
+load("packages/dist.cz"); betadist.inv(0.5, 0, 1)
+=> !betadist: need a > 0 and b > 0, got 0 and 1
+load("packages/dist.cz"); lognorm.rand(3, 0, -1)
+=> !lognorm: need sigma > 0, got -1
+load("packages/dist.cz"); gam.inv(1.2, 2, 3)
+=> !p must be in (0,1), got 1.2
+load("packages/dist.cz"); betadist.inv(0, 2, 3)
 => !p must be in (0,1)

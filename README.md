@@ -74,7 +74,7 @@ Fifteen standard packages, all written in Cozy itself (see PACKAGES.md;
 worked problems in BOOK.md): **autodiff** (exact derivatives: `d(f)` and
 `grad(f)` on dual numbers), **optim** (BFGS minimize/maximize, box bounds,
 constrained via augmented Lagrangian), **sparselin** (conjugate gradient and
-power iteration on sparse `S * v`), **dist** (probability distributions),
+power iteration on sparse `S * v`), **dist** (probability distributions, continuous and discrete, and MCMC),
 **poly** (polynomials, fitting, exact calculus), **finance** (TVM, bonds,
 cash flows, dates), **astro** (sun, moon, and places), **rmt** (structured
 random matrices), **phys** (CODATA constants), **scatter** (scatter plots),

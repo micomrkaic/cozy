@@ -1,5 +1,56 @@
 # Cozy changelog
 
+## 0.1.71 — discrete distributions, priors and MCMC in dist.cz
+
+Design entry 38 (owner: "one thing i missed is discrete distributions and
+MCMC in the dist package").
+
+### Added
+- **Six discrete distributions**: `binom`, `poisson`, `geom`, `nbinom`,
+  `hyper`, `dunif`, each a record with `pmf`, `cdf`, `inv`, `rand` and
+  `logpmf`. `cdf(x)` is defined for every real x and comes from the
+  incomplete beta and gamma functions (exact tails, nothing summed);
+  `inv(p)` is the smallest k with `cdf(k) >= p`. `geom` and `nbinom` count
+  failures (support from 0); `hyper(N, K, n)` is population, marked, drawn.
+- **Four more continuous families, the usual priors**: `gam` (shape and
+  RATE), `invgam` (shape and scale), `betadist` (`beta` is the builtin
+  function), `lognorm`, each with `pdf`, `cdf`, `inv`, `rand` and `logpdf`.
+- **Log densities on every distribution**, the six that existed included:
+  `norm.logpdf`, `student.logpdf`, ... They are finite where the density
+  underflows, flow dual numbers, and return `-inf` — not an error — both
+  outside the support and for a parameter outside its domain, so they can be
+  the terms of a log posterior.
+- **`mcmc.metropolis(logp, x0, n, opts = {})`**: draws from any density
+  given by its log. Random-walk Metropolis; step size and proposal
+  covariance are tuned during a discarded burn-in (windows that double in
+  length) and then frozen, so the kept draws come from a fixed kernel. Four
+  chains by default; options `burn`, `chains`, `scale`, `adapt`; `x0` may be
+  a matrix of starts. Returns `{draws, logp, accept, mean, sd, ess, rhat, n,
+  burn, chains}`. About 500000 iterations a second for one parameter and
+  130000 for ten.
+- **`mcmc.ess`, `mcmc.rhat`, `mcmc.summary`**: effective sample size and
+  split R-hat (the estimators of BDA3; they agree with ArviZ's
+  `method = "mean"` and `method = "split"` to 1e-13), and the posterior
+  table. Chains that never moved report `nan`.
+- `tests/ref_dist.py`: the independent reference (SciPy, ArviZ) for the
+  whole package; `tests/101_dist_discrete.test`, `tests/102_mcmc.test` and
+  an extended `tests/34_dist.test` carry its numbers. 2554 goldens (2381).
+
+### Changed
+- `help(norm)` and the other five original records list five functions,
+  not four (`logpdf`). Nothing that existed changed its value.
+- PACKAGES.md chapter 1 is rewritten around the larger package; its one
+  transcript that printed an error above the command that caused it now
+  prints it below.
+
+### Known limits (KNOWN_LIMITATIONS.md)
+- A random walk: efficiency falls as one over the number of parameters.
+  Hamiltonian Monte Carlo on the exact gradients is parked with its trigger
+  (entry 38).
+- The diagnostics are the classic ones, not rank-normalized.
+- There is no conversion from a whole Float to an Int; the package uses
+  `numel(1 : v)`.
+
 ## 0.1.70 — a build that does not depend on the register allocator
 
 ### Fixed

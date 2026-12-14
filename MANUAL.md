@@ -626,11 +626,12 @@ cozy> help(tic)
       e.g.  tic                               % starts the timer
 cozy> load("packages/dist.cz")
 cozy> help(norm)
-  norm — a record of 4 functions
+  norm — a record of 5 functions
     norm.pdf         normal density at x.
     norm.cdf         normal distribution function.
     norm.inv         normal quantile (the inverse CDF), 0 < p < 1.
     norm.rand        a column of n normal draws (seeded by rng).
+    norm.logpdf      ln of the normal density; -inf if sigma <= 0.
   help(norm.pdf) or help("norm.pdf") for any one of them
 cozy> help("norm.cdf")
   dist_norm_cdf(x, mu, sigma)
