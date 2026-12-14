@@ -1,5 +1,39 @@
 # Cozy changelog
 
+## 0.1.73 — refused calls leave nothing behind
+
+Addendum to design entry 39 (owner: "let's fix this now").
+
+### Fixed
+- **Nine builtins and the matrix power leaked memory when they refused an
+  argument.** `var`, `std`, `median`, `cov`, `corr`, `quantile`, `diff`,
+  `hdual`, `betainc` over an array, and a string or date matrix raised to a
+  power: each
+  allocated its buffer or its result and then raised from the loop that
+  filled it (`quantile("ab", [1, 2, 3])`, `var(["a", "b"])`,
+  `betainc([0.2, 2.5], 2, 2)`). Every refusal that depends only on the
+  arguments is now made before anything is allocated. The messages are the
+  same; `quantile` also refuses a `nan` probability.
+- **`diff` of dates gives days.** `diff([date(2026, 1, 1), date(2026, 2,
+  1)])` printed `[1970-02-01]`: the 31 days had been stored back as a date.
+  It is `[31]`.
+- **`hdual` with an empty array argument** read an element the array does
+  not have; it is refused.
+- **`det` and `inv` of a string or date matrix** read the elements as
+  numbers; they are refused, as matrix division has been since 0.1.72.
+- **`date(1e300, 1, 1)`** cast 1e300 to an integer (undefined); the parts
+  of a date must lie between -1e9 and 1e9.
+- `inv(zeros(0, 0))` and the product of empty matrices passed a null
+  pointer to `memcpy`/`memset`; the answers were right and still are.
+
+### Changed
+- **`tests/run_kinds.py` runs with leak detection on and a wider net**:
+  matrices of strings and dates, complex and dual arrays, empty arrays,
+  `nan`, `inf`, `1e300`, a sparse matrix. 118680 expressions, most of them
+  refusals, about a minute in `make test-asan`. On 0.1.72 it flags 332.
+  2715 goldens (2671).
+- KNOWN_LIMITATIONS no longer lists the leaks.
+
 ## 0.1.72 — int() and float(); a value read as the wrong kind
 
 Design entry 39 (owner: "what kind of conversion functions do you see as

@@ -1495,3 +1495,34 @@ refused calls that do not free their scratch, in quantile, hdual, var,
 std, median, cov, corr and diff. That is the error-path class of LESSONS,
 not this one. The sweep runs with leak detection off and says why.
 TRIGGER: none needed — it is listed debt, one release of its own.
+ADDENDUM, 0.1.73 (owner: "let's fix this now"). CLOSED, and wider than
+listed. The eight were four places: the statistics helpers (stat_all,
+stat_dim, cov_matrix, cov_pair, behind var, std, median, cov, corr),
+quantile over a vector of p, diff, and hdual. Each allocated and then
+raised from the loop that filled the allocation. The remedy is the same
+everywhere and needs no cleanup code: an array has ONE element kind, so
+what the loop would refuse of an element can be refused of the array,
+before the allocation (stat_vet). cov_pair carried the comment "element
+kinds already vetted, so no error path needs cleanup"; they were not, and
+the comment had stood in for the check.
+THE SWEEP WAS WIDENED BEFORE IT WAS TRUSTED: matrices of strings and of
+dates, complex and dual arrays, empty arrays, nan and inf, 1e300, a sparse
+matrix. 118680 expressions; on 0.1.72 it then flagged 332: two more
+leaks (betainc over an array, with an x outside [0, 1]; a string or date
+matrix to a power) and five things that were not leaks:
+  hdual with an empty array argument read element 0 of nothing;
+  det of a string matrix read the strings as numbers (the 0.1.72 gate
+    covered division and not det);
+  inv(zeros(0, 0)) and the product of empty matrices passed a null pointer
+    to memcpy and memset (undefined even for zero bytes);
+  date(1e300, 1, 1) cast 1e300 to an int64;
+  and diff of dates stored the day counts back AS DATES — diff of January
+    1 and February 1 printed 1970-02-01 and meant 31. No sanitizer flags
+    that one; it was read off the screen while fixing the leak next to it.
+All fixed. The sweep now runs with leak detection ON, in make test-asan,
+about a minute: most of its calls are refusals, so it is the test of the
+error paths that LESSONS said the project never had ("the class never
+closes"). It closes the part of the class a call with bad arguments can
+reach. It does not reach a raise that needs good arguments and a bad
+state (a singular matrix, a closure that raises inside map): those keep
+the array_build_abort idiom.

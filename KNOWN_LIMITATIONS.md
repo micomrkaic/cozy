@@ -126,11 +126,6 @@ compiled.
   `kron`, `min` and `max`, `diag`, `norm`, `det`, `inv` and the matrix
   divisions. `float(mask)` and `int(mask)` say which is meant and work
   everywhere; one rule for the rest waits for a ruling (design entry 39).
-- **Eight builtins do not free their scratch when they refuse an argument**:
-  `quantile`, `hdual`, `var`, `std`, `median`, `cov`, `corr`, `diff` (for
-  example `quantile("ab", [1, 2, 3])`). A small leak on an error, found by
-  `tests/run_kinds.py` with leak detection on (109 of its calls); the sweep
-  runs with it off until they are fixed.
 
 ## The browser REPL
 

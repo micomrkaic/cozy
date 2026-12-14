@@ -1026,6 +1026,7 @@ static int t0_det_d(double *M, uint32_t n, double *out)
 static int t0_gemm_d(const double *A, const double *B, double *C,
                      uint32_t m, uint32_t k, uint32_t n)
 {
+    if ((size_t)m * n == 0) return 0;               /* an empty product: C may be null */
     memset(C, 0, (size_t)m * n * sizeof *C);
     for (uint32_t i = 0; i < m; i++) {
         double *restrict ci = &C[(size_t)i*n];

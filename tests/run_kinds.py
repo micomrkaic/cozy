@@ -13,10 +13,15 @@ there the two places every such read goes through — as_double's last arm and
 arr_set's kind mismatches — abort with the word KINDTRAP instead of answering.
 For each builtin in doc/builtins.tsv it forms calls of one, two and three
 arguments from a small set of values of each kind (Bool, String, record,
-date, function, number, arrays of them), and the operator and assignment
-forms likewise. An expression may answer or refuse; what it may not do is
-trap, crash, or draw a sanitizer report. A builtin added tomorrow is swept
-without anyone remembering to.
+date, function, number, arrays and matrices of them, complex, dual, sparse,
+empty, nan and inf, numbers too large for an int), and the operator and
+assignment forms likewise. An expression may answer or refuse; what it may
+not do is trap, crash, draw a sanitizer report — or LEAK. Most of these calls
+are refused, so the sweep is also the test of the error paths: a builtin
+that allocates and then raises is caught here (0.1.73 found and fixed ten
+such: the statistics functions, quantile, diff, hdual, betainc and the
+matrix power). A builtin added tomorrow is swept without anyone remembering
+to.
 
     python3 tests/run_kinds.py            # in `make test-asan`
     VMTEST=./other python3 tests/run_kinds.py
@@ -46,6 +51,10 @@ ODD = [  # one or two values of each kind that is not a number
     "true", "[true, false, true]", "[true, false; false, true]",
     '"ab"', '["a", "b"]', "{a = 1}", "date(2026, 1, 1)",
     "[date(2026, 1, 1), date(2026, 2, 1)]", "(fn x -> x)", "sin",
+    # 0.1.73: matrices of the odd kinds, the other numeric kinds, and the edges
+    '["a", "b"; "c", "d"]', "[date(2026, 1, 1), date(2026, 2, 1); date(2026, 3, 1), date(2026, 4, 1)]",
+    "[1+2i, 3]", "[1+2i, 3; 4, 5i]", "[dual(1, 1), dual(2, 0)]", "zeros(0, 1)", "zeros(0, 0)", "[2.5]", "null",
+    "[nan, 1.5, inf]", "-1", "0", "1e300", "sparse([1.0, 0; 0, 2])",
 ]
 NUM = ["2", "1.5", "[1.5, 2.5, 3.5]", "[1.0, 2; 3, 4]", "[1, 2, 3]"]
 
@@ -85,21 +94,15 @@ for f in FORMS:
                 break
 
 
-# Leak detection is OFF here, knowingly. With it on, this sweep also reports
-# 109 refused calls that do not free what they had allocated, in eight
-# builtins: quantile (58), hdual (24), var, median and cov (6 each), std and
-# corr (4 each), diff (1). That is the error-path class (LESSONS), not this
-# one; it is listed in KNOWN_LIMITATIONS and waits for its own release. Turn
-# detect_leaks back on when it has had one.
 def run(batch):
     r = subprocess.run([VMTEST], input="\n".join(batch) + "\n", capture_output=True, text=True,
-                       timeout=900, env=dict(os.environ, COZY_PLOT_TERM="ascii", ASAN_OPTIONS="detect_leaks=0"))
+                       timeout=900, env=dict(os.environ, COZY_PLOT_TERM="ascii"))
     bad = r.returncode != 0 or "KINDTRAP" in r.stderr or "Sanitizer" in r.stderr or "runtime error:" in r.stderr
     return bad, r
 
 
 found = []
-STEP = 400
+STEP = 2000
 for i in range(0, len(exprs), STEP):
     batch = exprs[i:i + STEP]
     bad, _ = run(batch)
@@ -117,9 +120,9 @@ for i in range(0, len(exprs), STEP):
             found.append((e, why[:110]))
 
 if found:
-    print(f"kind sweep: {len(found)} of {len(exprs)} expressions read a value as the wrong kind, or crashed")
+    print(f"kind sweep: {len(found)} of {len(exprs)} expressions read a value as the wrong kind, crashed or leaked")
     for e, why in found[:40]:
         print(f"  {e}\n      {why}")
     sys.exit(1)
 print(f"kind sweep: {len(exprs)} expressions over {len(names) - len(SKIP & set(names))} builtins and "
-      f"{len(FORMS)} operator forms; none read a value as the wrong kind")
+      f"{len(FORMS)} operator forms; none read a value as the wrong kind, crashed or leaked")
