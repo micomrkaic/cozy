@@ -96,7 +96,34 @@ if [[ $WITH_COZY == 1 ]]; then
     has "prompt: lookfor words" "    std " "$out"
     out="$(printf 'let lookfor = 3\nlookfor\n' | ./cozy 2>&1)"
     has "prompt: a variable named lookfor still works" "3" "$out"
+    # help and who take names bare too (0.1.75)
+    out="$(printf 'load("dist");\nhelp norm.pdf\n' | ./cozy 2>&1)"
+    has   "prompt: help name.field" "  norm.pdf(x, mu, sigma)" "$out"
+    out="$(printf 'load("dist");\nhelp dist\n' | ./cozy 2>&1)"
+    has   "prompt: help pkg lists its records" "    norm             pdf cdf inv rand logpdf" "$out"
+    out="$(printf 'load("dist");\nwho dist sorted\n' | ./cozy 2>&1)"
+    has   "prompt: who pkg" "  betadist     record     (5 fields)" "$out"
+    out="$(printf 'help "sqrt" ;\n' | ./cozy 2>&1)"
+    has   "prompt: help with a quoted name and a semicolon" "  sqrt(x)" "$out"
+    out="$(printf 'let who = 3\nwho\nwho + 1\n' | ./cozy 2>&1)"
+    has   "prompt: a variable named who still works" "4" "$out"
 fi
+# a package's function is named as it is called: by help, in a package's listing, in a trace (0.1.75)
+out="$(vm 'load("dist"); help(norm.pdf)')"
+has   "help: the name a package function is called by" "  norm.pdf(x, mu, sigma)" "$out"
+has   "help: the description without the repeated signature" "      normal density at x." "$out"
+hasnt "help: not the name its file gave it" "dist_norm_pdf" "$out"
+out="$(vm 'load("dist"); let f = mcmc.metropolis; help(f)')"
+has   "help: also when held in a variable" "  mcmc.metropolis(logp, x0, n, opts = {})" "$out"
+out="$(vm 'load("dist"); help(eval("dist_phi", "dist"))')"
+has   "help: a helper says it is one" "package helper, not exported, 1 argument  (packages/dist.cz)" "$out"
+out="$(vm 'load("dist"); help("dist")')"
+has   "help(pkg): the record a builtin's name covers is listed" "    norm             pdf cdf inv rand logpdf" "$out"
+has   "help(pkg): says how to reach one function" "help(norm.pdf) for one function of a record" "$out"
+out="$(vm 'load("dsge"); dsge.bk(dsge.rbc())')"
+has   "trace: public name, file and line" "    in dsge.bk (packages/dsge.cz line " "$out"
+has   "trace: a helper by its own name" "    in dg_ss (packages/dsge.cz line " "$out"
+
 
 if [[ $fails -ne 0 ]]; then echo "script: $fails of $n FAILED" >&2; exit 1; fi
-echo "script: $n checks — files echo from shell and session alike, quiet on request; lookfor finds by description"
+echo "script: $n checks — files echo from shell and session alike, quiet on request; lookfor finds by description; help, who and traces name a package function as it is called"

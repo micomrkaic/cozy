@@ -1665,3 +1665,22 @@ RULED (owner, 2026-12-14, on the three questions the prototype left open):
   load("optim") always gave grad ("yes");
   a package does not read the workspace at all: what it needs is passed as
   an argument ("yes").
+ADDENDUM, 0.1.75 (owner, the day 0.1.74 was installed: "the help behavior
+and in general function calls are inconsistent. i have to do
+help(norm.pdf) but the function name is listed as dist_norm"). 0.1.74 hid
+the helpers' names from the workspace and went on PRINTING them: help
+headed norm.pdf's page dist_norm_pdf(x, mu, sigma), and a trace said "in
+dist_norm_pdf (line 91)". Before 0.1.74 that name could be typed; after,
+it was a name shown to someone who cannot use it. The conversion had
+repaired lookfor, the hints and help's "package function" line, each when
+a test failed; the header and the trace had no test that named them.
+DECIDED: one function answers "what is this package function called from
+outside" (pkg_public_name: the export that holds it, or the path through
+an exported record), and every surface that prints a package function's
+name asks it: help's header, help of a function held in a variable, the
+trace. What the package does not export keeps its file's name and is said
+to be a helper. help("pkg") lists a record with its fields (it had listed
+functions only, and skipped norm, finding the builtin the record covers).
+The trace also says which file its line is a line of. And the prompt takes
+help and who with bare words, as it took lookfor: the owner's first four
+attempts were help norm, help dist, help dist_norm and help dist.norm.

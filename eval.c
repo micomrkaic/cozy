@@ -4027,6 +4027,46 @@ static Pkg *pkg_of_env(const EnvObj *e)
     for (size_t i = 0; e && i < g_npkg; i++) if (g_pkgs[i]->env == e) return g_pkgs[i];
     return nullptr;
 }
+/* The name a package's function is called by from outside: the export
+ * that holds it, or the path to it through an exported record
+ * (norm.pdf, mcmc.metropolis). False if the package exports it nowhere. */
+static bool pkg_public_in(Value v, const Chunk *c, char *buf, size_t cap, size_t len, int depth)
+{
+    if (v.kind == VAL_CLOSURE) return as_clo(v)->chunk == c;
+    if (v.kind != VAL_RECORD || depth > 3) return false;
+    RecObj *r = as_rec(v);
+    for (uint32_t i = 0; i < r->count; i++) {
+        int w = snprintf(buf + len, cap - len, ".%.*s", (int)r->keylens[i], r->keys[i]);
+        if (w < 0 || (size_t)w >= cap - len) continue;
+        if (pkg_public_in(r->vals[i], c, buf, cap, len + (size_t)w, depth + 1)) return true;
+    }
+    buf[len] = '\0';
+    return false;
+}
+static bool pkg_public_name(const Chunk *c, char *buf, size_t cap)
+{
+    Pkg *p = pkg_of_env(c->home);
+    for (size_t k = 0; p && k < p->nexp; k++) {
+        Value v;
+        if (!env_lookup(p->env, p->exp[k], p->explen[k], &v)) continue;
+        int w = snprintf(buf, cap, "%.*s", (int)p->explen[k], p->exp[k]);
+        bool hit = w > 0 && (size_t)w < cap && pkg_public_in(v, c, buf, cap, (size_t)w, 0);
+        value_release(v);
+        if (hit) return true;
+    }
+    return false;
+}
+
+const char *pkg_frame_name(const Chunk *c, char *buf, size_t cap)
+{
+    Pkg *p = c->home ? pkg_of_env(c->home) : nullptr;
+    if (!p) return nullptr;
+    if (!pkg_public_name(c, buf, cap))
+        snprintf(buf, cap, "%.*s", c->fnamelen ? (int)(c->fnamelen > 80 ? 80 : c->fnamelen) : 4,
+                 c->fnamelen ? c->fname : "<fn>");
+    return lg_label(p->path);
+}
+
 static Pkg *pkg_live(const char *path)
 {
     for (size_t i = 0; i < g_npkg; i++)
@@ -6488,11 +6528,22 @@ static const char *doc_line_text(const char *s, const char *e, uint32_t *len)
     *len = (uint32_t)(e - s);
     return s;
 }
+static bool pkg_public_name(const Chunk *c, char *buf, size_t cap);
 static void help_closure(FILE *out, CloObj *cl)
 {
     const Chunk *c = cl->chunk;
     const char *nm = c->fnamelen ? c->fname : "fn";
     uint32_t nml = c->fnamelen ? c->fnamelen : 2;
+    /* A package's function is shown under the name it is CALLED by
+     * (norm.pdf), not the name its file gave it (dist_norm_pdf), which
+     * nobody outside the package can type (entry 40). One the package does
+     * not export keeps its own name, and is said to be a helper. */
+    char pub[128];
+    bool helper = false;
+    if (c->home) {
+        if (pkg_public_name(c, pub, sizeof pub)) { nm = pub; nml = (uint32_t)strlen(pub); }
+        else helper = c->fnamelen > 0;             /* (a nameless one was made by a package's function) */
+    }
     /* parameter text: between "fn" and the first "->" of the lambda source */
     const char *ps = NULL, *pe = NULL;
     if (c->src && c->srclen > 2) {
@@ -6526,8 +6577,10 @@ static void help_closure(FILE *out, CloObj *cl)
                     while (ql && *q == ' ') { q++; ql--; }
                     ex[nex] = q; exl[nex] = ql; nex++; }
             } else if (L) {
-                /* a leading "name(...): " repeats the signature — drop it */
-                if (first && L > nml && !strncmp(tx, nm, nml) && tx[nml] == '(') {
+                /* a leading "name(...): " repeats the signature — drop it,
+                 * under the function's own name or the one it is called by */
+                if (first && ((L > nml && !strncmp(tx, nm, nml) && tx[nml] == '(') ||
+                              (c->fnamelen && L > c->fnamelen && !strncmp(tx, c->fname, c->fnamelen) && tx[c->fnamelen] == '('))) {
                     const char *colon = memchr(tx, ':', L);
                     if (colon) { uint32_t skip = (uint32_t)(colon + 1 - tx);
                         while (skip < L && tx[skip] == ' ') skip++;
@@ -6546,7 +6599,7 @@ static void help_closure(FILE *out, CloObj *cl)
         if (hp) shelf = lg_label(hp->path);
     }
     uint32_t np = c->nparams, nd = c->ndefaults;
-    fprintf(out, "      %s, ", shelf ? "package function" : "your function");
+    fprintf(out, "      %s, ", helper ? "package helper, not exported" : shelf ? "package function" : "your function");
     if (nd) fprintf(out, "%u to %u arguments", np - nd, np);
     else fprintf(out, "%u argument%s", np, np == 1 ? "" : "s");
     if (shelf) fprintf(out, "  (%s)", shelf);
@@ -6898,10 +6951,28 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
             }
             else if (gi >= 0) {
                 fprintf(vout(), "  %s — %zu name%s\n", g_lg[gi].path, g_lg[gi].n, g_lg[gi].n == 1 ? "" : "s");
+                int nrec = 0; char recname[96] = "";
                 for (size_t m = 0; m < g_lg[gi].n; m++) {
-                    for (uint32_t i = 0; g && i < g->count; i++) {
-                        if (g->namelens[i] != g_lg[gi].lens[m] ||
-                            memcmp(g->names[i], g_lg[gi].names[m], g->namelens[i])) continue;
+                    /* the user's binding of the name, not a builtin it covers (dist's norm) */
+                    Value *mv = help_global(I, g_lg[gi].names[m], g_lg[gi].lens[m]);
+                    for (uint32_t i = 0; mv && g && i < g->count; i++) {
+                        if (&g->vals[i] != mv) continue;
+                        if (g->vals[i].kind == VAL_RECORD) {       /* a record: name what it holds */
+                            RecObj *r = as_rec(g->vals[i]);
+                            fprintf(vout(), "    %-16.*s", (int)g->namelens[i], g->names[i]);
+                            if (r->count && r->vals[0].kind == VAL_CLOSURE) nrec++;
+                            if (recname[0] == '\0' && r->count && r->vals[0].kind == VAL_CLOSURE)
+                                snprintf(recname, sizeof recname, "%.*s.%.*s", (int)g->namelens[i], g->names[i],
+                                         (int)r->keylens[0], r->keys[0]);
+                            int col = 21;
+                            for (uint32_t f = 0; f < r->count; f++) {
+                                if (col + (int)r->keylens[f] > 76 && f + 1 < r->count) { fputs(" ...", vout()); break; }
+                                fprintf(vout(), " %.*s", (int)r->keylens[f], r->keys[f]);
+                                col += 1 + (int)r->keylens[f];
+                            }
+                            fputc('\n', vout());
+                            break;
+                        }
                         if (g->vals[i].kind != VAL_CLOSURE) break;
                         const Chunk *c = as_clo(g->vals[i])->chunk;
                         /* first non-example doc line, minus a leading "name(...): " */
@@ -6928,7 +6999,10 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
                         break;
                     }
                 }
-                fprintf(vout(), "  help(\"name\") or help(name) for any one of them\n");
+                if (nrec && recname[0])
+                    fprintf(vout(), "  help(name) for any one of them; help(%s) for one function of a record\n", recname);
+                else
+                    fprintf(vout(), "  help(\"name\") or help(name) for any one of them\n");
             }
             else if (found && found->kind != VAL_STRING) { Value a2 = *found; bi_help(I, &a2, 1); }   /* x = an array: its shape */
             else if (found) fprintf(vout(), "  %.*s: a %s value\n", (int)s->len, s->data, type_name(found->kind));

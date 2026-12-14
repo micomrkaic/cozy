@@ -654,7 +654,11 @@ answer rather than an error — including, for a package not yet loaded,
 how to load it. A record lists its fields, one line each — so a record
 used as a namespace shows what it offers — and a dotted name is a path
 into a record, quoted or not. Inside a function, `help(x)` on a local
-variable or parameter describes its value.
+variable or parameter describes its value. A package's function is shown
+under the name you call it by (`norm.cdf`), which is also the name an
+error's trace gives it, with its file and line. At the prompt the
+parentheses can go too: `help norm.cdf`, `help dist`, and likewise
+`who dist`.
 
 ```
 cozy> help(dist)
@@ -674,8 +678,8 @@ cozy> help(norm)
     norm.logpdf      ln of the normal density; -inf if sigma <= 0.
   help(norm.pdf) or help("norm.pdf") for any one of them
 cozy> help("norm.cdf")
-  dist_norm_cdf(x, mu, sigma)
-      norm.cdf(x, mu, sigma): normal distribution function.
+  norm.cdf(x, mu, sigma)
+      normal distribution function.
       package function, 3 arguments  (packages/dist.cz)
       e.g.  norm.cdf(1.96, 0, 1)                 % 0.975002
 cozy> help("norm.nope")
@@ -1762,8 +1766,8 @@ cozy> clear("scatter"); who
 | `whof \| whof("sorted")` | your functions only (shorthand for who("functions")) |
 | `whor \| whor("sorted")` | your records only (shorthand for who("records")) |
 | `whos` | the whole workspace, sorted by name (who("sorted")) |
-| `who \| who("functions", "sorted")` | list the workspace; filter by "records"/"functions"/"vars", add "sorted" for name order |
-| `help / help(x) / help("name")` | help lists every builtin; help(name) or help("name") describes a function, lists a record's fields or a loaded package's functions, or follows a path such as norm.cdf; a bare name is looked up, not run. To find a function by what it does, lookfor("words") |
+| `who \| who("functions", "sorted") \| who("pkg")` | list the workspace: a loaded package as one line, then your names; who("pkg") lists what a package exports; filter by "records"/"functions"/"vars", add "sorted" for name order. At the prompt the words can go bare: who dist |
+| `help / help(x) / help("name") / help name` | help lists every builtin; help(name) or help("name") describes a function, lists a record's fields or what a loaded package exports, or follows a path such as norm.cdf (a package's function is shown under the name it is called by); a bare name is looked up, not run. At the prompt the words can go bare: help norm.cdf. To find a function by what it does, lookfor("words") |
 | `lookfor("words") \| lookfor words` | find things by what they do: searches the names and descriptions of every builtin and every package function (loaded or not: it says which package to load) and the text of the manual, the book and the packages guide, section by section. Several words must all appear; case does not matter. The bare-words form works at the prompt |
 | `system(cmd)` | run a shell command string; return its exit status |
 | `dis(f)` | disassemble a function's bytecode (compiler/VM introspection) |

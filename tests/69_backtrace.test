@@ -6,3 +6,8 @@ let inner = fn x -> x[5]; let middle = fn v -> inner(v) * 2; middle([1; 2])
 => !in middle (line
 let f = fn x -> sqrt("no"); map(f, [1; 2])
 => !in f (line
+# a package's function: the name it is called by, and the file the line is a line of (0.1.75)
+load("dist"); norm.pdf("a", 0, 1)
+=> !in norm.pdf (packages/dist.cz line
+load("dsge"); dsge.bk(dsge.rbc())
+=> !in dg_ss (packages/dsge.cz line

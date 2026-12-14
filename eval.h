@@ -39,6 +39,10 @@ const char *exe_dir(void);                 /* dir of the running binary ("" in w
 FILE   *fopen_asset(const char *path);     /* read-only open: cwd, exe dir, installed share */
 EnvObj *globals_new(void);                 /* env preloaded with builtins (+1 ref) */
 EnvObj *vm_running_home(Interp *I);        /* the home of the code that is running now (vm.c) */
+struct Chunk;
+const char *pkg_frame_name(const struct Chunk *c, char *buf, size_t cap);   /* a package's function as a trace
+                                              names it: the name it is called by, else its own; returns the
+                                              package's file, or null for code that is no package's (eval.c) */
 
 Value eval_map_builtin(void);
 Value eval_map_reduce_builtin(void);   /* (x ~> f) |> r in one pass; never bound to a name */

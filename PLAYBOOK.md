@@ -607,3 +607,15 @@ would not have. Then record the override as an override. (5) When a
 change hides names, grep the documents and the tests for them first:
 the book used two helpers as if they were public, seventeen goldens
 called helpers, and lookfor advertised names nobody could call any more.
+
+(0.1.75, the same trap from its other side.) Hiding the helpers' names was
+half of it: help and the error trace went on printing them, so the day
+after 0.1.74 the owner was shown dist_norm_pdf and could type only
+norm.pdf. Law (6): when a name stops being usable somewhere, list every
+place the program PRINTS a function's name — not only where it reads one —
+and make each ask the same question. Three had been fixed as their tests
+failed (lookfor, the hints, help's provenance line); two had no test that
+named them (help's header, the trace), and a surface without a test is
+found by the user. Law (7): watch what the user types before he finds the
+right form. help norm, help dist, help dist_norm, help dist.norm: four
+attempts are four votes for a syntax.

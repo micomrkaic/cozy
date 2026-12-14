@@ -26,6 +26,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <signal.h>
 #include <setjmp.h>
@@ -729,8 +730,42 @@ int repl_run(void)
                     w += sprintf(w, "lookfor(\"");
                     for (const char *c = arg; *c; c++) { if (*c == '"' || *c == '\\') *w++ = '\\'; *w++ = *c; }
                     strcpy(w, "\")");
-                    free(line); line = call;
+                    free(line); line = call; q = line;    /* (q pointed into the old line: the
+                                                             tests below read it) */
                 }
+            }
+            /* help norm.pdf  ->  help("norm.pdf");  who dist sorted  ->  who("dist", "sorted").
+             * The words are names, not expressions: who and help with nothing
+             * after them, or with a parenthesis, are the calls they always were. */
+            for (int cw = 0; cw < 2; cw++) {
+                const char *word = cw ? "who" : "help";
+                if (!(arg = match_command(q, word))) continue;
+                if (!(isalpha((unsigned char)*arg) || *arg == '_' || *arg == '"')) break;
+                size_t al = strlen(arg);
+                while (al && (arg[al - 1] == ' ' || arg[al - 1] == '\t' || arg[al - 1] == ';')) al--;
+                char *call = malloc(2 * al + 32), *w = call;
+                if (!call) break;
+                w += sprintf(w, "%s(", word);
+                const char *c = arg, *end = arg + al;
+                bool firstarg = true;
+                while (c < end) {
+                    while (c < end && (*c == ' ' || *c == '\t' || *c == ',')) c++;
+                    if (c >= end) break;
+                    if (!firstarg) { *w++ = ','; *w++ = ' '; }
+                    firstarg = false;
+                    *w++ = '"';
+                    bool quoted = *c == '"';
+                    if (quoted) c++;
+                    for (; c < end && (quoted ? *c != '"' : (*c != ' ' && *c != '\t' && *c != ',')); c++) {
+                        if (*c == '"' || *c == '\\') *w++ = '\\';
+                        *w++ = *c;
+                    }
+                    if (quoted && c < end) c++;
+                    *w++ = '"';
+                }
+                strcpy(w, ")");
+                free(line); line = call; q = line;        /* (q pointed into the old line) */
+                break;
             }
             if ((arg = match_command(q, "pretty"))) {
                 if (!strcmp(arg, "on") || !strcmp(arg, "1"))       value_set_multiline(true);

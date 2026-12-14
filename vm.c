@@ -213,7 +213,13 @@ void vm_backtrace(Interp *I, char *buf, size_t cap)
                 ip = fr->chunk->code_len - 1;
             uint32_t line = fr->chunk->lines ? fr->chunk->lines[ip] : 0;
             const Chunk *c = fr->chunk;
-            if (c->fnamelen)
+            char pub[128];
+            const char *file = c->home ? pkg_frame_name(c, pub, sizeof pub) : nullptr;
+            if (file)                            /* a package's function: the name it is called
+                                                    by, and the file the line is a line of */
+                off += (size_t)snprintf(buf + off, cap - off,
+                                        "\n    in %s (%s line %u)", pub, file, line);
+            else if (c->fnamelen)
                 off += (size_t)snprintf(buf + off, cap - off,
                                         "\n    in %.*s (line %u)",
                                         (int)(c->fnamelen > 80 ? 80 : c->fnamelen),

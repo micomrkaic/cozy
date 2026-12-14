@@ -1,5 +1,37 @@
 # Cozy changelog
 
+## 0.1.75 — a package's function is named as you call it
+
+Addendum to design entry 40 (owner, on 0.1.74: "the help behavior and in
+general function calls are inconsistent. i have to do help(norm.pdf) but
+the function name is listed as dist_norm").
+
+### Fixed
+- **`help(norm.pdf)` was headed `dist_norm_pdf(x, mu, sigma)`**: the name
+  the package's file gives the function, which since 0.1.74 nobody outside
+  the package can type. It is headed `norm.pdf(x, mu, sigma)`, the
+  description no longer repeats the signature, and the same holds for a
+  function held in a variable. A helper reached through `eval("name",
+  "pkg")` keeps its own name and is called "package helper, not exported".
+- **`help("dist")` left `norm` out** of the package's list (it found the
+  builtin `norm` that the record covers), and listed no record at all:
+  only functions had a line. Each record is listed with what it holds
+  (`norm   pdf cdf inv rand logpdf`).
+- **An error's trace named `dist_norm_pdf (line 91)`** — line 91 of what?
+  A package's function is named as it is called, with its file: `in
+  norm.pdf (packages/dist.cz line 91)`. Helpers keep their own names.
+- The prompt read memory it had just freed after rewriting `lookfor
+  words` into a call (the tests that follow looked at the old line). No
+  wrong behavior was seen; the pointer is renewed.
+
+### Added
+- **`help norm.pdf`, `help dist`, `who dist`, `who dist sorted`** at the
+  prompt, in the terminal and in the browser: the words go bare, as
+  `lookfor`'s already did. `help` and `who` alone, or with a parenthesis,
+  are the calls they always were, and a variable called `who` still works.
+
+2762 goldens (2760); 60 script checks (46).
+
 ## 0.1.74 — packages have names of their own: export()
 
 Design entry 40, which overrides entry 7 (owner, on 147 lines of `who`
