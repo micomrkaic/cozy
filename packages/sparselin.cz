@@ -65,3 +65,7 @@ let powerit_from = fn A, x0 -> (
 let powerit = fn A -> (
   let n = size(A)[1];
   powerit_from(A, ones(n, 1)))
+
+# What the workspace gets: the rest of this file (sl_dot, sl_norm) stays in
+# the package (design entry 40).
+export("cg", "powerit_from", "powerit")

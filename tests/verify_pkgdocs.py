@@ -11,6 +11,8 @@ between) — help(NAME) renders it in the builtins' format. This script
 demo.cz is generated from BOOK.md and is exempt from (1)."""
 import re, subprocess, sys, os, glob
 os.chdir(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, 'tools')
+from pkg_exports import exports, top_level_names
 VMTEST = os.environ.get('VMTEST', './vmtest')
 
 def doc_block_before(lines, i):
@@ -30,7 +32,15 @@ def doc_block_before(lines, i):
 lint_bad = ok = bad = checked = 0
 for path in sorted(glob.glob('packages/*.cz')):
     pkg = os.path.basename(path)
-    lines = open(path).read().split('\n')
+    text = open(path).read()
+    lines = text.split('\n')
+    # A package with names of its own (entry 40): an example that calls a
+    # helper by name runs through the door, eval(code, "pkg").
+    faces = exports(text)
+    private = set(top_level_names(text)) - set(faces) if faces is not None else set()
+    # every standard package is one; demo and tutor run in the workspace by nature
+    if faces is None and pkg not in ('demo.cz', 'tutor.cz'):
+        lint_bad += 1; print(f"NOT A PACKAGE ({pkg}): {path} has no export line")
     for i, line in enumerate(lines):
         m = re.match(r'^let\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*fn\b', line)
         if not m:
@@ -52,6 +62,9 @@ for path in sorted(glob.glob('packages/*.cz')):
             expr, _, expected = eg.partition('%=')
             expected = expected.split('%')[0].strip()
             prog = f'load("{path}")\n{expr.rstrip()}\n'
+            if private & set(re.findall(r'[A-Za-z_][A-Za-z_0-9]*', expr)):
+                code = expr.strip().replace('\\', '\\\\').replace('"', '\\"')
+                prog = f'load("{path}")\neval("{code}", "{path}")\n'
             r = subprocess.run([VMTEST], input=prog, capture_output=True, text=True, timeout=60,
                                env=dict(os.environ, COZY_PLOT_TERM='ascii'))
             got = (r.stdout + r.stderr).strip()

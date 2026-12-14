@@ -1,5 +1,76 @@
 # Cozy changelog
 
+## 0.1.74 — packages have names of their own: export()
+
+Design entry 40, which overrides entry 7 (owner, on 147 lines of `who`
+after one `load`: "is there a way to organize this better?"; then "we need
+B", three rulings, and "do this for all other packages").
+
+### Fixed
+- **A variable of yours could change what a package computed.** Every
+  helper of a loaded package was a workspace global, and a package's
+  functions looked their names up there. `let dist_pi = 3; norm.pdf(0, 0,
+  1)` answered 0.408248 without a word; `let dist_isint = 5` made
+  `binom.pmf` fail; `keep("norm")` stranded `norm.cdf` on an undefined
+  name; and loading a package overwrote a variable that shared a helper's
+  name. None of these can happen now.
+
+### Added
+- **`export("name", ...)`** at the top level of a file makes it a
+  package. Its `let`s go into a table of its own; the workspace gets the
+  exported names and nothing else, and `who` lists those as the package.
+  A package's functions read their own names and the standard library,
+  never the workspace. A file without an export line loads as it always
+  did.
+- **All fifteen library packages are packages.** Loaded together they put
+  122 names in the workspace, where 0.1.73 put 385: `dist` 17 (of 147),
+  `dsge`, `nowcast`, `fred` and `phys` one record each, `symb` 25 (of 42),
+  `optim` 10 (of 15), `astro` 16 (of 23), `finance` 17 (of 19),
+  `sparselin` 3 (of 5), `autodiff` 3 (of 4); `ts`, `poly`, `rmt` and
+  `scatter` export everything they define.
+- **`load` checks a package when it loads it.** Every name the package's
+  functions use must be its own or the standard library's — in every
+  function, called or not — or the load fails, naming the function and the
+  name. A package that fails gives the workspace nothing.
+- **A package builds on packages.** `load` inside a package's file makes
+  the loaded exports that package's names too (and the workspace's, as
+  before: `load("optim")` still gives you `grad`). A package already
+  loaded is not run a second time for it.
+- **`eval(code, "pkg")`** reads and assigns a loaded package's own names,
+  helpers included: `eval("dist_pi", "dist")`. For looking inside, and for
+  testing a helper.
+
+### Changed
+- **A helper is no longer callable from the prompt.** `dist_Phi`,
+  `sl_norm`, `op_dot`, the `dg_` functions and their like were never
+  documented, but they were reachable; they are reached through
+  `eval("name", "pkg")` now. The book used two of them (`dist_Phi` in the
+  probit problem, `sl_norm` in the sparse one) and uses `norm.cdf` and
+  `max(abs(...))` instead; the numbers are the same.
+- **`lookfor` lists a package function by the name you call it by**
+  (`binom.cdf`, `dsge.irf`, not `dist_binom_cdf`, `dsge_irf`), and no
+  longer lists four helpers that cannot be called.
+- **`help`** names the package of a package's function from the function
+  itself; `help(dsge)` no longer adds a line about `who("dsge")`, which
+  now has one name to list. `who` says "1 name".
+- **`save`** writes a package's function held in a variable as
+  `eval("name", "pkg")` (its source names helpers the workspace does not
+  have), and refuses one made inside a package, such as `d(sin)`.
+- **`run()` of a package is refused**, before any of it lands in the
+  workspace: a package is loaded.
+- The hint "it lives in packages/x.cz" is given for exported names only
+  (194, from 458). It had been offering `i`, a `let` inside a function of
+  dist.cz.
+- Speed: one to two percent slower on the three timings taken (a loop of
+  calls, package calls, an MCMC run), which is also what this release
+  measures with the old interpreter loop put back: not distinguishable
+  from zero here. Design entry 40 has the figures.
+- `demo.cz` and `tutor.cz` are not packages: they run in the workspace
+  what you would have typed. KNOWN_LIMITATIONS has a Packages section.
+- PACKAGES.md "Writing your own" teaches the package law in place of the
+  helper-prefix convention; `make test` fails a library package without an
+  export line. 2760 goldens (2715).
+
 ## 0.1.73 — refused calls leave nothing behind
 
 Addendum to design entry 39 (owner: "let's fix this now").

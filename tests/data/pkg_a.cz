@@ -1,0 +1,15 @@
+# pkg_a.cz — a fixture package (design entry 40): five faces, the rest its own.
+let a_k = 10
+let a_count = 0
+# a_bump(): count calls in the package's own variable.
+# e.g. a_bump() >= 1                        %= true
+let a_bump = fn -> (a_count = a_count + 1; a_count)
+# a_f(x): x plus the package's a_k plus the package's own sum.
+let a_f = fn x -> x + a_k + sum([1, 2])
+# internal: a name the standard library also has; the package's wins, inside it.
+let sum = fn v -> 100
+let a_g = fn x -> sum(x)
+let a_ev = fn s -> eval(s)
+let a_load = fn -> load("tests/data/pkg_b.cz")
+export("a_f", "a_g", "a_bump")
+export("a_ev", "a_load")

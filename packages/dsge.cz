@@ -1063,3 +1063,7 @@ let dsge = {model = dsge_model, steady = dsge_steady, bk = dsge_bk, solve = dsge
             vardecomp = dsge_vardecomp, occbin = dsge_occbin,
             solve2 = dsge_solve2, simulate2 = dsge_simulate2, irf2 = dsge_irf2, mean2 = dsge_mean2,
             rbc = dsge_rbc, nk = dsge_nk, zlb = dsge_zlb}
+
+% What the workspace gets: the dsge_ functions are reached through the
+% record, the dg_ helpers not at all (design entry 40).
+export("dsge")

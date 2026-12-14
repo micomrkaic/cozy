@@ -23,3 +23,6 @@ let phys = {
   au    = 1.495978707e11,       % astronomical unit, m (exact)
   ly    = 9460730472580800      % light year, m (exact: c * Julian year)
 }
+
+% What the workspace gets: one record of constants (design entry 40).
+export("phys")

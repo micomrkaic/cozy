@@ -165,7 +165,7 @@ load("dsge"); let two = fn eq -> dsge.model({vars = "x", shocks = "e", params = 
 # the two root counts agree: the pencil's finite nonzero roots are the solver's
 load("dsge"); let big = dsge.model({vars = "a b c d", shocks = "e", params = {r = 0.9}, model = ["a = 0.5 * a(+1) + 0.2 * b(-1) + e"; "b = 0.4 * b(+1) + 0.3 * a + 0.1 * c(-1)"; "c = r * c(-1) + 0.1 * d(+1) + e"; "d = 0.3 * d(-1) + a(+1) - c"], init = {a = 0.0, b = 0.0, c = 0.0, d = 0.0}}); let b = dsge.bk(big); [b.unstable, b.forward]
 => [3, 3]
-.. let L = dg_lin(big, big.params); let all = dg_roots(L.A, L.B, L.C); max(abs(all[2:7, 1] - b.roots)) < 1e-8
+.. let dg_lin = eval("dg_lin", "dsge"); let dg_roots = eval("dg_roots", "dsge"); let L = dg_lin(big, big.params); let all = dg_roots(L.A, L.B, L.C); max(abs(all[2:7, 1] - b.roots)) < 1e-8
 => true
 .. [all[1] < 1e-8, all[8] == inf]
 => [true, true]

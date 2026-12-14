@@ -72,3 +72,7 @@ let conv = fn a, b -> (
     end
   end;
   out)
+
+# What the workspace gets: every name of this file (design entry 40).
+export("companion", "roots", "polyval", "polyfit", "polyder", "polyint",
+       "conv")

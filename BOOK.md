@@ -747,10 +747,10 @@ runtime; `fields` lists the API. The failing line is the lesson, staged
 deliberately: copying the record to `m` and `keep`ing only `m` looks
 like encapsulation, but `z`'s body still says `stats.se`, resolved at
 call time — and `keep` deleted `stats`. A record namespace hides the
-face, never the body: helpers must survive in the workspace, which is
-why every standard package tag-prefixes its internals (`op_`, `ad_`,
-`sl_`) so one glob spares them. The full authoring convention lives in
-the packages guide.
+face, never the body: in the workspace, helpers must survive. A package
+is the cure — a file that ends with `export(...)` keeps its helpers in
+a table of its own, where `keep` cannot reach them — and every standard
+package is one. The authoring rules live in the packages guide.
 
 ## 10. Calculus
 
@@ -1552,7 +1552,7 @@ cozy> let s = cg(L, ones(n, 1)); s.iters
 200
 cozy> s.relres < 1e-9
 true
-cozy> sl_norm(dense(L) * s.x - ones(n, 1)) < 1e-7
+cozy> max(abs(dense(L) * s.x - ones(n, 1))) < 1e-7
 true
 ```
 
@@ -3195,7 +3195,7 @@ cozy> let X = [ones(n, 1), randn(n, 1)]
             1     0.297808
             1      1.61634 ]
 cozy> let ε = randn(n, 1); let y = pick(X * βtrue + ε > 0, 1.0, 0.0);
-cozy> let Φ = dist_Phi
+cozy> let Φ = fn z -> norm.cdf(z, 0, 1)
 <fn/1>
 cozy> let ℓ = fn b -> sum[i = 1:n] (let p = Φ((X[i, :] * b)[1, 1]); y[i] * log(p) + (1 - y[i]) * log(1 - p))
 <fn/1>

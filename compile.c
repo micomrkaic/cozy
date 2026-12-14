@@ -282,6 +282,7 @@ static void emit_const(Chunk *c, Value v, uint32_t line)
 static void emit_name_op_g(Chunk *c, uint8_t op, const char *s, uint32_t len, uint32_t line)
 {
     uint32_t idx = chunk_add_name(c, s, len);
+    if (op == OP_GET_VAR || op == OP_SET_VAR) c->name_global[idx] = 1;   /* a name looked up at run time */
     chunk_emit(c, op, line);
     chunk_emit_u16(c, (uint16_t)idx, line);
 }
@@ -878,6 +879,7 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
     Chunk *proto = malloc(sizeof *proto);
     if (!proto) abort();
     chunk_init(proto);
+    proto->home = I->compile_home;
     proto->src = n->as.lambda.src; proto->srclen = n->as.lambda.srclen;
     uint32_t np = n->as.lambda.params.count;
     proto->nparams = np;                                  /* arity only; params are slots */
@@ -935,6 +937,7 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
 bool vm_compile(Interp *I, AstNode *stmt, Chunk *out)
 {
     chunk_init(out);
+    out->home = I->compile_home;
     /* Save and restore the caller's unwind target on every exit. Without
      * this, I->jmp is left pointing at this (returned) frame; any later
      * longjmp — e.g. load() re-raising after an inner vm_eval_program —

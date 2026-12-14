@@ -21,11 +21,11 @@ ast(fn x -> x^x).body.r.op
 => "var"
 load("packages/symb.cz"); show(simp(ddx(ast(fn x -> x^2 + sin(x)).body)))
 => "((2 * x) + cos(x))"
-load("packages/optim.cz"); ast(op_dot).body.op
+load("packages/optim.cz"); ast(eval("op_dot", "optim")).body.op
 => "sum"
-.. ast(op_dot).body.l.op
+.. ast(eval("op_dot", "optim")).body.l.op
 => "emul"
-.. ast(op_bt).body.op
+.. ast(eval("op_bt", "optim")).body.op
 => "block"
 .. ast(minimize_con).params
 => ["f", "x0", "cons"]

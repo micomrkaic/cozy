@@ -509,7 +509,7 @@ let demo_sec15 = fn -> (
   dshow("load(\"packages/sparselin.cz\");");
   dshow("let s = cg(L, ones(n, 1)); s.iters");
   dshow("s.relres < 1e-9");
-  dshow("sl_norm(dense(L) * s.x - ones(n, 1)) < 1e-7");
+  dshow("max(abs(dense(L) * s.x - ones(n, 1))) < 1e-7");
   dwait();
   dhead("15.2 — Derivatives that are exact, not approximate");
   dshow("load(\"packages/autodiff.cz\"); format(6)");
@@ -578,7 +578,7 @@ let demo_sec15 = fn -> (
   dshow("let n = 600; let βtrue = [0.5; -1.0]");
   dshow("let X = [ones(n, 1), randn(n, 1)]");
   dshow("let ε = randn(n, 1); let y = pick(X * βtrue + ε > 0, 1.0, 0.0);");
-  dshow("let Φ = dist_Phi");
+  dshow("let Φ = fn z -> norm.cdf(z, 0, 1)");
   dshow("let ℓ = fn b -> sum[i = 1:n] (let p = Φ((X[i, :] * b)[1, 1]); y[i] * log(p) + (1 - y[i]) * log(1 - p))");
   dshow("let fit = minimize_newton(fn b -> -ℓ(b), zeros(2, 1));");
   dshow("fit.x");
@@ -1105,7 +1105,7 @@ let demo_playprob = fn s2, k2 -> (
     dshow("load(\"packages/sparselin.cz\");");
     dshow("let s = cg(L, ones(n, 1)); s.iters");
     dshow("s.relres < 1e-9");
-    dshow("sl_norm(dense(L) * s.x - ones(n, 1)) < 1e-7");
+    dshow("max(abs(dense(L) * s.x - ones(n, 1))) < 1e-7");
     null) end;
   if s2 == 15 & k2 == 2 then (dhead("15.2 — Derivatives that are exact, not approximate");
     dshow("load(\"packages/autodiff.cz\"); format(6)");
@@ -1174,7 +1174,7 @@ let demo_playprob = fn s2, k2 -> (
     dshow("let n = 600; let βtrue = [0.5; -1.0]");
     dshow("let X = [ones(n, 1), randn(n, 1)]");
     dshow("let ε = randn(n, 1); let y = pick(X * βtrue + ε > 0, 1.0, 0.0);");
-    dshow("let Φ = dist_Phi");
+    dshow("let Φ = fn z -> norm.cdf(z, 0, 1)");
     dshow("let ℓ = fn b -> sum[i = 1:n] (let p = Φ((X[i, :] * b)[1, 1]); y[i] * log(p) + (1 - y[i]) * log(1 - p))");
     dshow("let fit = minimize_newton(fn b -> -ℓ(b), zeros(2, 1));");
     dshow("fit.x");

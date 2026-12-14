@@ -578,3 +578,32 @@ its silence: with vectors only it found eight builtins; with matrices,
 empties and 1e300 it found two more and five defects of other kinds.
 (5) Read the output of the thing you are fixing: diff of two dates had
 been printing 1970-02-01 for "31 days", and no tool objects to that.
+
+### Trap: the helper that was everybody's global (0.1.74)
+
+let dist_pi = 3; norm.pdf(0, 0, 1) answered 0.408248. No error, no
+warning: dist.cz kept its pi in a global called dist_pi, a package's
+functions looked their names up in the workspace at call time, and the
+workspace now said 3. The same door let keep("norm") strand norm.cdf,
+and let load("dist") overwrite a user's variable. Design entry 7 had
+weighed this and chosen a convention (prefix the helpers); the owner
+found it from the other side, as 147 lines of who.
+
+Laws. (1) A convention that keeps two parties' names apart is not a
+mechanism, and the failure it permits is silent: the prefix made a
+collision unlikely, and made nobody look. Where one party's names can
+change the other's arithmetic, separate the tables (entry 40: a package's
+names are its own). (2) Complaints about clutter are reports about scope.
+"The listing is unwieldy" was the visible half of "these are all your
+globals"; ask what else can reach what is listed. (3) An error that waits
+for a call is found only where there is a golden. The first rule of
+entry 40 turned a workspace read into an error at call time; the link
+check turned it into an error at load, in every function, and settled in
+one run what a suite could only sample. If the compiler already knows a
+fact (which names are globals), ask it; do not wait for execution to
+stumble on it. (4) Before overriding a recorded decision, run its losing
+case: three lines of transcript did what an argument about namespaces
+would not have. Then record the override as an override. (5) When a
+change hides names, grep the documents and the tests for them first:
+the book used two helpers as if they were public, seventeen goldens
+called helpers, and lookfor advertised names nobody could call any more.

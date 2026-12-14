@@ -1,0 +1,113 @@
+# Packages (design entry 40): a file with an export line keeps its names to
+# itself; the workspace gets the exported ones. Fixtures: tests/data/pkg_*.cz.
+# The workspace holds the faces and nothing else
+load("tests/data/pkg_a.cz"); who
+=>   tests/data/pkg_a.cz      5 names   (who("pkg_a") to list)
+load("tests/data/pkg_a.cz"); a_k
+=> !undefined name 'a_k'
+load("tests/data/pkg_a.cz"); a_f(1)
+=> 111
+# a package may have a name the standard library has; the workspace keeps the library's
+load("tests/data/pkg_a.cz"); [a_g([1, 2, 3]), sum([1, 2, 3])]
+=> [100, 6]
+# a variable of a helper's name changes nothing in the package
+load("tests/data/pkg_a.cz"); let a_k = 999; let sum = 5; a_f(1)
+=> 111
+# keep and clear cannot take a helper from under a face that survives
+load("tests/data/pkg_a.cz"); keep("a_f"); a_f(1)
+=> 111
+load("tests/data/pkg_a.cz"); let f = a_f; keep("f"); f(1)
+=> 111
+# a package's variable is the package's: assigned by its functions, kept between calls
+load("tests/data/pkg_a.cz"); a_bump(); a_bump()
+=> 2
+# the workspace is not a package's to read or to assign: found when the file is loaded,
+# in every function, called or not, with the function named or placed
+let wsvar = 7; load("tests/data/pkg_reads_ws.cz")
+=> !pkg_reads_ws.cz': the function at line 4 uses 'wsvar', which is neither the package's own name nor the standard library's (the workspace has one
+.. r_ok(1)
+=> !undefined name 'r_ok'
+load("tests/data/pkg_assigns_ws.cz")
+=> !pkg_assigns_ws.cz': s_set uses 'counter', which is neither the package's own name nor the standard library's
+# ... and in a string a package's function evaluates, when it is evaluated
+load("tests/data/pkg_a.cz"); let wsvar = 7; a_ev("wsvar")
+=> !undefined name 'wsvar' in a package — a package reads its own names and the standard library
+load("tests/data/pkg_a.cz"); let wsvar = 7; a_ev("wsvar = 2")
+=> !assignment to 'wsvar' in a package
+# eval in a package's function reads what the function reads
+load("tests/data/pkg_a.cz"); let a_k = 999; a_ev("a_k")
+=> 10
+# the door: eval(code, "pkg") reads and assigns a package's own names, and adds none
+load("tests/data/pkg_a.cz"); eval("a_k + 1", "pkg_a")
+=> 11
+load("tests/data/pkg_a.cz"); eval("a_count = 50", "pkg_a"); a_bump()
+=> 51
+load("tests/data/pkg_a.cz"); eval("a_k", "tests/data/pkg_a.cz")
+=> 10
+load("tests/data/pkg_a.cz"); eval("let zzz = 1", "pkg_a")
+=> !a package's names are fixed once its file has loaded
+eval("1", "nosuch")
+=> !no loaded package 'nosuch'
+# a re-load is a new table; a function held from the old one keeps the old one
+load("tests/data/pkg_a.cz"); a_bump(); let old = a_bump; load("tests/data/pkg_a.cz"); [old(), a_bump()]
+=> [2, 1]
+# a package built on a package: the inner faces are the outer's to call, and the workspace's too
+load("tests/data/pkg_b.cz"); b_h(1)
+=> 222
+load("tests/data/pkg_b.cz"); names("funcs")
+=> ["a_bump"; "a_ev"; "a_f"; "a_g"; "a_load"; "b_h"]
+# ... and one already loaded is not run a second time
+load("tests/data/pkg_a.cz"); a_bump(); load("tests/data/pkg_b.cz"); a_bump()
+=> 2
+load("tests/data/pkg_b.cz"); clear; a_load(); "unreached"
+=> !undefined name 'a_load'
+# a package that fails gives the workspace nothing
+load("tests/data/pkg_bad_export.cz")
+=> !exports 'nosuch', which it never defines
+.. c1
+=> !undefined name 'c1'
+load("tests/data/pkg_bad_run.cz")
+=> !load: error in 'tests/data/pkg_bad_run.cz': undefined name 'definitely_undefined'
+.. c2
+=> !undefined name 'c2'
+# a package's file loads only packages; a package is loaded, not run; export is a package's
+load("tests/data/pkg_on_plain.cz")
+=> !has no export line — a package's file can load only packages
+run("tests/data/pkg_a.cz")
+=> !is a package (it has an export line)
+.. a_k
+=> !undefined name 'a_k'
+export("x")
+=> !export: belongs at the top level of a file that load() reads
+# save writes a held package function as where to fetch it (help: the manual's norm.cdf transcript)
+load("tests/data/pkg_a.cz"); let f = a_f; save("/tmp/g106.cz"); clear; load("/tmp/g106.cz"); f(1)
+=> 111
+# the shipped packages that are converted: dist, autodiff, optim
+load("dist"); [numel(names("funcs")), numel(names("vars"))]
+=> [0, 17]
+load("dist"); names("vars")'
+=> ["betadist", "binom", "chi2", "dunif", "expo", "fdist", "gam", "geom", "hyper", "invgam", "lognorm", "mcmc", "nbinom", "norm", "poisson", "student", "unif"]
+load("dist"); let dist_pi = 3; let dist_isint = 5; [norm.pdf(0, 0, 1), binom.pmf(3, 10, 0.5)]
+=> [0.398942, 0.117188]
+load("dist"); keep("norm"); norm.cdf(0, 0, 1)
+=> 0.5
+load("optim"); let grad = 3; let op_dot = 7; minimize(fn x -> (x[1] - 1)^2 + (x[2] + 2)^2, [0.0; 0.0]).x'
+=> [1, -2]
+load("optim"); names("funcs")
+=> ["d"; "grad"; "hess"; "maximize"; "maximize_box"; "maximize_con"; "maximize_newton"; "minimize"; "minimize_box"; "minimize_con"; "minimize_con_al"; "minimize_con_nl"; "minimize_newton"]
+# every standard package is one: all fifteen loaded leave their exports in the workspace and nothing else (385 names before 0.1.74)
+load("astro"); load("autodiff"); load("dist"); load("dsge"); load("finance"); load("fred"); load("nowcast"); load("optim"); load("phys"); load("poly"); load("rmt"); load("scatter"); load("sparselin"); load("symb"); load("ts"); [numel(names("funcs")), numel(names("vars"))]
+=> [99, 23]
+load("dsge"); load("nowcast"); load("fred"); names("vars")'
+=> ["dsge", "fred", "nowcast"]
+# a helper of one package and a variable of the user's may be called the same
+load("sparselin"); let sl_dot = 0; let s = cg(sparse([4, 1; 1, 3]), [1; 2]); max(abs(s.x - [1; 7] / 11)) < 1e-9
+=> true
+load("dsge"); let dg_funcs = 0; let dg_rcond = 0; let dg_ss = 0; dsge.bk(dsge.model(dsge.rbc())).verdict
+=> "determinate"
+# a helper is reached through the door, by the package's short name or its path
+load("dsge"); eval("dg_rcond(eye(3))", "dsge")
+=> 1
+# the example package of the manual
+load("tests/data/shapes.cz"); let sh_pi = 3; [circle_area(2), eval("sh_pi", "shapes")]
+=> [12.5664, 3.14159]

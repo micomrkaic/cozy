@@ -1,0 +1,3 @@
+load("tests/data/mathlib.cz")
+let c_f = fn x -> cube(x)
+export("c_f")

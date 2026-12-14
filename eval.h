@@ -19,6 +19,10 @@ typedef struct Interp {
     uint32_t cur_line, cur_col;   /* updated as evaluation proceeds, for diagnostics */
     bool     had_error;
     EnvObj  *globals;             /* current global frame (for who/help introspection) */
+    EnvObj  *compile_home;        /* the package whose file is being compiled, or null:
+                                     stamped on every chunk made meanwhile (chunk.h: home) */
+    EnvObj  *builtins;            /* the standard library alone, as a table that never
+                                     changes: what a package sees under its own names */
     uint64_t rng_s[4];            /* xoshiro256** state (never all-zero) */
     bool     line_borrows_src;    /* set by the compiler when the compiled line
                                      creates values pointing into its source or
@@ -34,6 +38,7 @@ void    vm_backtrace(Interp *I, char *buf, size_t cap);
 const char *exe_dir(void);                 /* dir of the running binary ("" in wasm) */
 FILE   *fopen_asset(const char *path);     /* read-only open: cwd, exe dir, installed share */
 EnvObj *globals_new(void);                 /* env preloaded with builtins (+1 ref) */
+EnvObj *vm_running_home(Interp *I);        /* the home of the code that is running now (vm.c) */
 
 Value eval_map_builtin(void);
 Value eval_map_reduce_builtin(void);   /* (x ~> f) |> r in one pass; never bound to a name */

@@ -41,3 +41,6 @@ let hess = fn f -> fn x -> (
   end;
   H
 )
+
+# What the workspace gets; ad_seed stays in the package (design entry 40).
+export("d", "grad", "hess")

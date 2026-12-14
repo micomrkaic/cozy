@@ -141,6 +141,30 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
+## Packages (0.1.74, design entry 40)
+
+- **`demo.cz` and `tutor.cz` are not packages.** They run in the workspace
+  what you would have typed, and the prompt reads the tutor's state from
+  workspace variables; a package reads no workspace. Their names (43 and
+  30) are the workspace's while they are loaded, under their own lines in
+  `who`.
+- **A re-loaded package's old table lives until exit.** A function held
+  from before the re-load keeps working on the old table; the memory is
+  freed when the session ends. A long session that re-loads a large
+  package many times grows by one copy of its values each time.
+- **An exported variable is a copy.** The workspace gets the value the
+  variable had when the file finished; a package's function that assigns
+  it later changes the package's own. Export a function that returns it.
+- **`save` cannot write a function made inside a package** (one returned
+  by a package's function, such as `d(sin)`); it says so. A package's
+  top-level function held in a variable is saved as
+  `eval("name", "pkg")`, which needs the package loaded first — `save`
+  writes the `load` lines first.
+- **`who` does not list a package's own names.** `eval("name", "pkg")`
+  reads one; the file is the list.
+- **dist's `norm` record still covers the builtin `norm` in the workspace**
+  after `load("dist")`. Inside other packages the builtin is the builtin.
+
 ## Language features
 
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped

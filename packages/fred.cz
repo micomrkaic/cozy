@@ -210,3 +210,7 @@ let fred_us = {
 }
 
 let fred = {download = fred_download, series = fred_series, panel = fred_panel, pandemic = fred_pandemic, us = fred_us}
+
+% What the workspace gets: the fred_ functions are reached through the
+% record, the fr_ helpers not at all (design entry 40).
+export("fred")

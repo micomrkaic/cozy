@@ -107,6 +107,10 @@ struct EnvObj {
                                 checked against the slot, every miss falls back to the scan */
     uint32_t     index_cap;
     bool         index_stale;
+    bool         sealed;     /* a package's names, after its file has run (entry 40):
+                                no binding is ever added again, so what the standard
+                                library answers for a name the package lacks stays the
+                                answer, and may be remembered (vm.c) */
 };
 
 /* --- refcounting --- */

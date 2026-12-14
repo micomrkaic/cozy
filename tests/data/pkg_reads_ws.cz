@@ -1,0 +1,5 @@
+# pkg_reads_ws.cz — a fixture that must not load: a function inside a record,
+# never called, reads a name only the workspace has.
+let r_ok = fn x -> x + 1
+let r_rec = {deep = {r_inner = fn -> wsvar}}
+export("r_ok", "r_rec")

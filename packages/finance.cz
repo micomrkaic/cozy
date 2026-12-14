@@ -189,3 +189,9 @@ let days360 = fn y1, m1, d1, y2, m2, d2 -> (
   let dd1 = min(d1, 30);
   let dd2 = if (d2 == 31) && (dd1 == 30) then 30 else d2 end;
   (y2 - y1) * 360 + (m2 - m1) * 30 + (dd2 - dd1))
+
+# What the workspace gets: the rest of this file (fin_check_i, fin_rate_hi)
+# stays in the package (design entry 40).
+export("pmt", "fv", "pv", "nper", "rate", "npv", "irr", "bond_price",
+       "bond_ytm", "bond_duration", "bond_mduration", "bond_convexity",
+       "amort", "days", "dateadd", "dow", "days360")

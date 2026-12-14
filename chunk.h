@@ -90,6 +90,9 @@ typedef struct Chunk {
     Value    *consts;   uint32_t nconst, cconst;   /* owned */
     const char **names; uint32_t *namelens;
     uint32_t  nname, cname;                          /* non-owning arena slices */
+    uint8_t  *name_global;  /* parallel to names: 1 if this name is read or assigned as a
+                               global (OP_GET_VAR, OP_SET_VAR), 0 for a record's field name
+                               or a let: what a package's link check asks about (entry 40) */
     EnvCache *name_cache;   /* parallel to names: where a global of that name was last
                                found (value.h). One entry per place the name is written,
                                since names are pooled by source position. */
@@ -104,6 +107,11 @@ typedef struct Chunk {
     const char *fname; uint32_t fnamelen;   /* function name for backtraces
                                                (the let-binding; empty = anonymous) */
     const char *doc; uint32_t doclen;       /* docstring span (into the kept source) */
+    EnvObj *home;       /* the package whose file this code was written in (entry 40):
+                           its names are read and written THERE, and then in the
+                           standard library; never in the workspace. Null for code
+                           written anywhere else, which reads the session's names.
+                           Non-owning: a package's names live until exit (eval.c). */
 } Chunk;
 
 void     chunk_init(Chunk *c);
