@@ -153,6 +153,58 @@ report("discrete cdf (absolute)", worst["dcdf"], 1e-10)
 report("discrete inv (must be the same integer)", worst["dinv"], 0)
 report("discrete logpmf", worst["logpmf"], 1e-10)
 
+# ---- 1b. arrays: the same numbers as one call per element --------------------
+# Group 1 calls every function one x at a time and compares with scipy. Here
+# each function is given an array (a column, a row, a matrix), then arrays of
+# PARAMETERS, and must return exactly what the one-at-a-time calls return, in
+# the argument's shape: so what group 1 establishes holds for arrays. The
+# arguments include points outside the support, non-integers for the
+# discrete ones, inf and nan.
+def array_checks():
+    lines = ['let same = fn A, B -> all(size(A) == size(B)) && all((A == B) | ((A != A) & (B != B)));',
+             'let bad = 0;',
+             'let chk = fn ok, what -> ( if !ok then print("MISMATCH " + what) end; if ok then 0 else 1 end );']
+    n = 0
+    for table, fns in ((CONT, ("pdf", "cdf", "inv", "logpdf")), (DISC, ("pmf", "cdf", "inv", "logpmf"))):
+        for name, spec in table.items():
+            plists, make = spec[0], spec[1]
+            cols = list(zip(*plists))                                   # parameter j of every set
+            mids = [float(make(*pr).ppf(0.4)) for pr in plists]         # one sensible x per set
+            for pr in plists:
+                d = make(*pr)
+                x = np.concatenate([d.ppf(P), [-3.5, 0.0, 0.5, 1.0, 2.0, 1e6, np.inf, -np.inf, np.nan]])
+                x = np.where(np.isnan(x) & (np.arange(len(x)) < len(P)), 0.0, x)
+                args = ", ".join(repr(v) if isinstance(v, int) else repr(float(v)) for v in pr)
+                X = "[" + "; ".join("nan" if v != v else ("inf" if v == np.inf else ("-inf" if v == -np.inf else repr(float(v)))) for v in x) + "]"
+                lines.append(f"let X = {X}; let Pq = {lit(P)};")
+                for f in fns:
+                    A = "Pq" if f == "inv" else "X"
+                    one = f"(fn x -> {name}.{f}(x, {args}))"
+                    for shape, expr in (("column", A), ("row", f"{A}'"), ("matrix", f"reshape({A}[1 : 8, 1], 2, 4)")):
+                        lines.append(f'bad = bad + chk(same({name}.{f}({expr}, {args}), ({expr}) ~> {one}), "{name}.{f} {shape} ({args})");')
+                        n += 1
+            # arrays of parameters, with an array of x and with one x
+            K = len(plists)
+            pa = [lit(c) for c in cols]
+            pnames = [f"A{j}" for j in range(len(cols))]
+            lines.append("; ".join(f"let {nm} = {v}" for nm, v in zip(pnames, pa)) + f"; let Xc = {lit(mids)}; let Pc = {lit(np.linspace(0.1, 0.9, K))}; let I = (1 : {K})';")
+            for f in fns:
+                A = "Pc" if f == "inv" else "Xc"
+                x0 = "0.3" if f == "inv" else repr(mids[0])
+                each = ", ".join(f"{nm}[i]" for nm in pnames)
+                lines.append(f'bad = bad + chk(same({name}.{f}({A}, {", ".join(pnames)}), I ~> (fn i -> {name}.{f}({A}[i], {each}))), "{name}.{f} parameter arrays");')
+                lines.append(f'bad = bad + chk(same({name}.{f}({x0}, {", ".join(pnames)}), I ~> (fn i -> {name}.{f}({x0}, {each}))), "{name}.{f} one x, parameter arrays");')
+                n += 2
+    lines.append('print("{}", bad);')
+    out = cozy("\n".join(lines)).strip().split("\n")
+    for l in out[:-1]:
+        print("    " + l)
+    return int(float(out[-1])), n
+
+
+nbad, ncheck = array_checks()
+report(f"arrays equal one call per element ({ncheck} checks)", nbad, 0)
+
 # ---- 2. rand against the distribution it claims -----------------------------
 pmin = 1.0
 n = 20000

@@ -1957,3 +1957,42 @@ VERIFIED: tests/ref_table.py against pandas (199 comparisons, cell for
 cell; inner and left joins row for row), tests/114_table.test.
 MEASURED (200000 rows): sortby on two keys 0.12 s; groupby into 5000 groups
 0.11 s; join against 5000 keys 0.17 s; outer 0.19 s.
+
+### 41.6 — distributions over arrays — SHIPPED 0.1.81
+(the hole: "norm.pdf(x, 0, 1) wants a scalar.")
+DECIDED:
+  Every pdf, pmf, cdf, inv, logpdf, logpmf of the sixteen distributions
+  takes arrays, for x AND for each parameter: arrays of one shape, a number
+  going with every element (the language's own rule for elementwise
+  operators, so nothing new to learn). The result has that shape; numbers
+  in, a number out. rand is unchanged (it already returns a column).
+  Parameter arrays are not a luxury: a regression's likelihood is
+  sum(norm.logpdf(y, X * b, s)), a mean for every observation.
+  ONE code path for numbers and arrays. The densities and their logs are
+  array formulas with masks (pick) where the scalar code had `if`: a point
+  outside the support is 0 (or -inf) in its own element. The formula is
+  evaluated at a harmless stand-in there (ln(1), not ln(-1), which would
+  turn the whole array complex) and the mask chooses afterwards. Cost: a
+  call with one x is about twice as slow as it was (0.4 against 0.2
+  microseconds), accepted for not having two implementations to keep
+  equal.
+  Where there is no array formula, an element at a time (dist_over): the
+  quantiles found by fzero or integer bisection, and the distribution
+  functions that need betainc with varying parameters (the builtin takes an
+  array only for x) or a sum (hyper). The scalar kernels of those are the
+  0.1.71 code, untouched.
+  Parameter checks: a pdf or cdf refuses if ANY element of a parameter is
+  out of range (naming the array); a log density returns -inf in the
+  elements that are, as before for scalars, because in a posterior the
+  parameters are what is sampled.
+VERIFIED: tests/ref_dist.py gained a group: 836 array calls (columns, rows,
+matrices, parameter arrays, one x with parameter arrays; arguments outside
+the support, non-integers, inf, nan), each required to equal one call per
+element EXACTLY. One call per element is what the older groups compare
+with scipy, so their agreement carries over. The group was shown to fail
+(a factor 1 + 1e-15 gives 671 mismatches).
+MEASURED: norm.logpdf on a million points 0.06 s (0.19 s as a map over the
+old scalar function); poisson.logpmf 0.2 microseconds an element; binom.cdf
+0.65; student.inv 5.6.
+NOT DONE: betainc and gammainc with dual numbers (derivatives of the
+gamma- and beta-family distribution functions by their parameters).

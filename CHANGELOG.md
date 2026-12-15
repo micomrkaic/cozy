@@ -1,5 +1,27 @@
 # Cozy changelog
 
+## 0.1.81 — the distributions take arrays
+
+Piece 6 of design entry 41.
+
+### Changed
+- **Every `pdf`, `pmf`, `cdf`, `inv`, `logpdf` and `logpmf` in dist.cz takes
+  arrays**, for `x` and for each parameter (arrays of one shape; a number
+  goes with every element). `norm.pdf([-1, 0, 1], 0, 1)` is three
+  densities; `sum(norm.logpdf(y, X * b, s))` is a regression's log
+  likelihood, and dual numbers pass through it. A million normal log
+  densities take 0.06 s, where mapping the old function over them took
+  0.19 s.
+- A point outside the support is 0 (or `-inf` for a log density) in its
+  own element. `pdf`, `pmf` and `cdf` refuse a parameter that is out of
+  range anywhere in an array; the log densities return `-inf` there, as
+  they did for a single value.
+- A call with one `x` costs about twice what it did (0.4 microseconds for
+  `norm.logpdf`): numbers and arrays share one implementation.
+
+Values are unchanged: `tests/ref_dist.py` agrees with SciPy as before, and
+836 array calls equal one call per element exactly. 3175 goldens (3136).
+
 ## 0.1.80 — table.cz: sort, group, join
 
 Piece 5 of design entry 41.

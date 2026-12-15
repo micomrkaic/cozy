@@ -1,0 +1,86 @@
+# dist.cz over arrays (0.1.81): every pdf, pmf, cdf, inv, logpdf and logpmf takes arrays for x and for the parameters. tests/ref_dist.py checks 836 array calls against one call per element.
+# an array of x gives an array of that shape; one x still gives one number
+load("dist"); norm.pdf([-1, 0, 1], 0, 1)
+=> [0.241971, 0.398942, 0.241971]
+load("dist"); norm.logpdf([0, 1; 2, 3], 0, 1)
+=> [-0.918939, -1.41894; -2.91894, -5.41894]
+load("dist"); size(norm.cdf((1 : 5)', 0, 1))
+=> [5, 1]
+load("dist"); norm.pdf(0, 0, 1)
+=> 0.398942
+load("dist"); binom.pmf(0 : 4, 4, 0.5)
+=> [0.0625, 0.25, 0.375, 0.25, 0.0625]
+load("dist"); binom.cdf(0 : 4, 4, 0.5)
+=> [0.0625, 0.3125, 0.6875, 0.9375, 1]
+load("dist"); poisson.pmf([0; 1; 2], 1)
+=> [0.367879; 0.367879; 0.18394]
+load("dist"); format(6); chi2.cdf([0.5, 3.841, 10], 1)
+=> [0.520500, 0.949986, 0.998435]
+load("dist"); format(6); student.cdf([-2.015, 0, 2.015], 5)
+=> [0.0500031, 0.500000, 0.949997]
+# quantiles of several probabilities at once
+load("dist"); norm.inv([0.025, 0.5, 0.975], 0, 1)
+=> [-1.95996, 0, 1.95996]
+load("dist"); format(6); student.inv([0.9, 0.95, 0.975], 10)
+=> [1.37218, 1.81246, 2.22814]
+load("dist"); binom.inv([0.1, 0.5, 0.9], 10, 0.3)
+=> [1, 3, 5]
+load("dist"); format(6); chi2.inv([0.9; 0.95; 0.99], 2)'
+=> [4.60517, 5.99146, 9.21034]
+# the parameters may be arrays too, of x's shape: a mean for every observation, as in a regression
+load("dist"); norm.logpdf([1; 2; 3], [1; 2; 3], 1)'
+=> [-0.918939, -0.918939, -0.918939]
+load("dist"); norm.pdf(0, [0, 1, 2], 1)
+=> [0.398942, 0.241971, 0.053991]
+load("dist"); format(6); norm.cdf([1.5, 1.5], [0, 1], [1, 0.5])
+=> [0.933193, 0.841345]
+load("dist"); format(6); poisson.pmf([2; 2], [1; 4])'
+=> [0.183940, 0.146525]
+load("dist"); format(6); binom.cdf([3, 3], [10, 20], 0.3)
+=> [0.649611, 0.107087]
+load("dist"); format(6); gam.inv(0.5, [1, 2, 3], 1)
+=> [0.693147, 1.67835, 2.67406]
+# outside the support a density is 0 and its log -inf, element by element; so is the log density at a bad parameter, while pdf and cdf refuse one
+load("dist"); expo.pdf([-1, 0, 1], 1)
+=> [0, 1, 0.367879]
+load("dist"); gam.logpdf([-1, 1], 2, 1)
+=> [-inf, -1]
+load("dist"); norm.logpdf([0; 0], [0; 0], [1; -1])'
+=> [-0.918939, -inf]
+load("dist"); norm.logpdf([0, 1], 0, -1)
+=> [-inf, -inf]
+load("dist"); binom.logpmf([0, 1.5, 2, 5], 4, 0.5)
+=> [-2.77259, -inf, -0.980829, -inf]
+load("dist"); poisson.pmf([-1, 0, 0.5], 2) == [0, exp(-2), 0]
+=> [true, true, true]
+load("dist"); unif.pdf([-1, 0.5, 3], 0, 2)
+=> [0, 0.5, 0]
+load("dist"); unif.cdf([-1, 0.5, 3], 0, 2)
+=> [0, 0.25, 1]
+load("dist"); dunif.cdf([0, 1, 3.5, 6, 9], 1, 6)
+=> [0, 0.166667, 0.5, 1, 1]
+load("dist"); betadist.cdf([-0.5, 0.5, 1.5], 2, 2)
+=> [0, 0.5, 1]
+load("dist"); norm.pdf([0, nan, inf], 0, 1)
+=> [0.398942, nan, 0]
+# a likelihood is a sum over the data, and its gradient one dual pass per parameter: for a normal sample, [sum(y - mu), sum((y - mu)^2) - n] at sigma = 1; a probit gradient against scipy
+load("dist"); load("autodiff"); let y = [0.5; 1.5; -0.3]; grad(fn th -> sum(norm.logpdf(y, th[1], th[2])))([0.0; 1.0])'
+=> [1.7, -0.41]
+load("dist"); load("autodiff"); let k = [3; 0; 2]; d(fn l -> sum(poisson.logpmf(k, l)))(2.0)
+=> -0.5
+load("dist"); load("autodiff"); let X = [1, 0; 1, 1; 1, 2]; let y = [1; 0; 1]; let ll = fn b -> sum(ln(norm.cdf((2 * y - 1) .* (X * b), 0, 1))); max(abs(grad(ll)([0.2; 0.1]) - [0.23878991; 0.12559944])) < 1e-8
+=> true
+# a regression by maximum likelihood on the array form: the slope and intercept of y = 1 + 2 x recovered
+load("optim"); load("dist"); let x = (0 : 9)'; let y = 1 + 2 * x; let nll = fn b -> -sum(norm.logpdf(y, b[1] + b[2] * x, 1)); let r = minimize(nll, [0.0; 0.0]); max(abs(r.x - [1; 2])) < 1e-6
+=> true
+# refusals: shapes that do not agree, a probability outside (0, 1) anywhere in an array, a bad parameter anywhere
+load("dist"); norm.pdf([1, 2, 3], [0, 1], 1)
+=> !shape mismatch: 1x3 vs 1x2
+load("dist"); student.cdf([1, 2, 3], [2, 3])
+=> !dist: the argument and the parameters must be numbers or arrays of one shape
+load("dist"); norm.inv([0.5, 1.5], 0, 1)
+=> !quantile: p must be in (0,1), got [0.5, 1.5]
+load("dist"); gam.pdf([1, 2], 2, [3, -1])
+=> !gam: need shape > 0 and rate > 0, got 2 and [3, -1]
+load("dist"); binom.cdf([1, 2], [4, 4.5], 0.5)
+=> !binom: need a whole n >= 0 and 0 <= p <= 1, got n = [4, 4.5], p = 0.5

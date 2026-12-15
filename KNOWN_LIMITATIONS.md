@@ -173,8 +173,19 @@ compiled.
   limit included (9066 steps in both), with step sizes equal to 10 digits
   at the default tolerance and to between 5 and 10 at `rtol = 1e-10`. The
   solution at a requested time agreed to 1e-11 throughout.
-- **The distributions take one `x` at a time.** `norm.pdf(x, 0, 1)` wants a
-  scalar; over an array, `xs ~> (fn x -> norm.pdf(x, 0, 1))`. Quantiles
+- **Some distribution functions are computed an element at a time.** All
+  of them take arrays (0.1.81), and the densities, masses and their logs
+  are array formulas (about 0.06 microseconds an element). But a quantile
+  with no closed form is a root search for each element, and the
+  distribution functions of `student`, `fdist`, `betadist`, `binom`,
+  `nbinom` and `hyper` call the incomplete beta function (or a sum) once
+  for each: about a microsecond an element, more for the quantiles. A
+  call with a single `x` costs about twice what it did before 0.1.81
+  (0.4 microseconds for `norm.logpdf`), the price of one code path for
+  numbers and arrays. Dual numbers pass through the log densities, and
+  through the distribution functions and quantiles that are closed
+  formulas (`norm`, `lognorm`, `expo`, `unif`); not through those built
+  on the incomplete gamma or beta function, or on a search. Quantiles
   with no closed form are roots of the CDF by `fzero` and are right to about
   1e-12 in probability, which in a flat tail is not many digits of the
   quantile (F(1, 1) at p = 1 - 1e-6 is 4e11, correct to five digits).

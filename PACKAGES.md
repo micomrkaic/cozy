@@ -32,9 +32,31 @@ Sixteen distributions and a sampler for the ones you write yourself.
   write down, with `mcmc.ess`, `mcmc.rhat` and `mcmc.summary` to say whether
   the draws can be trusted.
 
-Parameters are explicit: `norm.cdf(x, mu, sigma)`. The functions take one `x`
-at a time; over an array use `~>`. Quantiles with no closed form use bracket
-expansion plus `fzero` on the CDF; the quantile domain is `0 < p < 1`.
+Parameters are explicit: `norm.cdf(x, mu, sigma)`. `x` may be an array, and
+so may each parameter (arrays of one shape; a number goes with every
+element), so a log likelihood is one line: `sum(norm.logpdf(y, X * b, s))`.
+Quantiles with no closed form use bracket expansion plus `fzero` on the CDF;
+the quantile domain is `0 < p < 1`.
+
+```
+cozy> load("packages/dist.cz")
+cozy> norm.pdf([-1, 0, 1], 0, 1)
+[0.241971, 0.398942, 0.241971]
+cozy> binom.cdf(0 : 4, 4, 0.5)
+[0.0625, 0.3125, 0.6875, 0.9375, 1]
+cozy> student.inv([0.9, 0.95, 0.975], 10)
+[1.37218, 1.81246, 2.22814]
+cozy> let y = [1.2; 0.7; 2.9]; let x = [0; 1; 2];
+cozy> sum(norm.logpdf(y, 1 + x, 0.5))
+-4.15737
+cozy> load("packages/autodiff.cz")
+cozy> grad(fn b -> sum(norm.logpdf(y, b[1] + b[2] * x, 0.5)))([1.0; 1.0])'
+[-4.8, -6]
+```
+
+The last line is the gradient of a regression's log likelihood in its
+intercept and slope: dual numbers pass through the log densities, arrays
+and all, which is what `minimize` and `mcmc.metropolis` run on.
 Cross-checked against SciPy and ArviZ (`tests/ref_dist.py`,
 `tests/34_dist.test`, `tests/101_dist_discrete.test`, `tests/102_mcmc.test`).
 
