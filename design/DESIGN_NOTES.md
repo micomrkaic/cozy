@@ -1684,3 +1684,93 @@ functions only, and skipped norm, finding the builtin the record covers).
 The trace also says which file its line is a line of. And the prompt takes
 help and who with bare words, as it took lookfor: the owner's first four
 attempts were help norm, help dist, help dist_norm and help dist.norm.
+
+## 41. The numerical primitives, the language and scale: a campaign in eleven pieces
+(owner, on "this version is pretty complete, are there any holes we can see
+a priori?" and a list in five groups: "i'm fine with light econometrics for
+now, let's beef up the numerical primitives and language itself first +
+scale. so in the above list, 2, 3, and 5 should be done now".)
+The list was made by RUNNING candidates on 0.1.75, not from memory: about
+a hundred expressions, each either answering or naming what is missing.
+THIS OVERRIDES the wait-for-friction rule for the pieces named here, by the
+owner's instruction, and three recorded decisions with it: tensors (entry
+6: "sequenced last", trigger not fired), the tape (entry 37: parked), and a
+sparse direct solve (considered and declined at 0.1.5x as "a large piece of
+work for one use"). Each is recorded as an override where it ships.
+RULED (owner, 2026-12-14, four questions):
+  N-d arrays     a separate tensor kind, as entry 6 designed it; array stays
+                 two-dimensional and the conformance suite is untouched.
+  Parallelism    pmap by forked processes. Not threads in the interpreter:
+                 its values are reference-counted without locks and its
+                 state is in statics.
+  Windows        document WSL; no port.
+  Delivery       one pull request per piece, opened as ready, without
+                 asking each time; he merges when he likes.
+NOT BUILT, and why: arrays of records. Entry 6 rejected heterogeneous lists
+("Octave's cell array ... do not relitigate without a friction transcript")
+and an array of records is one. Tables stay records of columns; the table
+package (piece 5) is where join, group-by and sort-by go. Told to the owner
+before starting; his to overrule.
+THE PIECES, in order: (1) pinv, rank, nullspace, expm; order, argmax,
+argmin, match, sort "desc"; set.cz. (2) catching an error. (3) FFT. (4)
+interpolation, an ODE solver, a multivariate root finder. (5) table.cz. (6)
+distributions over arrays. (7) a sparse direct solve and sparse
+eigenvalues. (8) pmap. (9) the tensor kind. (10) reverse-mode
+differentiation. (11) Windows by WSL, documented.
+
+### 41.1 — pinv, rank, nullspace, expm; order, argmax, argmin, match; set.cz — SHIPPED 0.1.76
+DECIDED:
+  Builtins, not a package, for the eight: they are of the kind det, inv,
+  sort and find already are, and there is no prelude written in Cozy to
+  put three-line definitions in. set.cz is a package, as entry 6 said sets
+  would be ("set.cz over sorted arrays").
+  One SVD, three readings. pinv, rank and nullspace share svd's kernel call
+  and its snap rule (svd_thin), so they cannot disagree about which singular
+  values are zero. Default tolerance max(m, n) * eps * the largest; a second
+  argument is an absolute tolerance.
+  The name is nullspace: null is the null value. Its columns' signs are
+  fixed (largest entry real and positive, first within 1e-12 on a tie:
+  eig's rule, for the reason in LESSONS); with nullity above one the basis
+  is the backend's and the documents say to test A*N and N'N.
+  expm is scaling and squaring with the [13/13] Pade approximant (Higham
+  2005), degree 13 at every norm, in complex arithmetic for real and
+  complex alike. A real matrix pays two to four times what a real
+  implementation would; recorded in KNOWN_LIMITATIONS.
+  order is the primitive under sorting by a key (R's name; sortperm and
+  argsort were the others). Stable, so that ordering by one column and then
+  another works. nan is last ascending AND descending: a missing value is
+  not the largest. sort(x, "desc") is defined through it.
+  argmax and argmin refuse a missing element by name and take "omit": max
+  answers nan there, and a position cannot be nan.
+  match(x, table) is the one primitive under membership and joins: order
+  the table once, bisect for each x. ismember is match > 0. nan matches
+  nothing. Strings among numbers is refused, not answered 0.
+FOUND WHILE BUILDING, all three in code that was there before:
+  as_cplx read the Int member of anything that was not Complex or Float.
+  svd(["a", "b"]).S was [1.3e14]: the string's pointer. eig, lu, qr, chol,
+  schur and rcond the same, and a Date matrix gave the bits of its double.
+  This is 0.1.72's bug (entry 39) in the third reader; that release fixed
+  as_double and arr_set and wrote "the two places" in the Makefile. as_cplx
+  now asks as_double (so it has its floor and its trap), and to_cplx, the
+  gate of every decomposition, refuses String and Date. With the gate taken
+  out again the kind sweep flags them, which it could not before.
+  svd on tier0 returned nan in every entry when TWO OR MORE columns were
+  exactly dependent on the rest. Measured on the old kernel, random square
+  matrices with only two nonzero rows: nan for 1762 of 5000 at n = 4, 2748
+  at n = 5, 3100 at n = 6. With one dependent column (a row of zeros, a
+  repeated column, a column that is the sum of two) never, in 5000 each at
+  n = 2 to 6: it takes two annihilated columns rotating against each other.
+  Each shrinks by eps a sweep, is never "orthogonal relative to its own
+  length" because it is nothing but noise, and after a dozen sweeps its
+  squared length is denormal and s / a overflows. Found because nullspace
+  pads a wide matrix with rows of zeros. Fixed in the kernel: such a column
+  is left alone and made exactly zero, and the rotation forms its phase
+  before it scales. The same 60000 matrices, and 200000 more: none nan.
+  The reference script passed a matrix of nan through four comparisons:
+  max(w, nan) is w. Its max now makes a nan the worst there is.
+VERIFIED by tests/ref_linalg.py against numpy and scipy: pinv to 1e-14 and
+the four Moore-Penrose conditions; rank; nullspace by A N = 0, N'N = I and
+the projector N N' against scipy's; expm on 76 matrices (real and complex,
+n to 12, norms 1e-3 to 60, and Moler and Van Loan's example) to 2e-13;
+order, sort desc, argmax, argmin and match on 40 trials with repeats and
+nan, exactly.

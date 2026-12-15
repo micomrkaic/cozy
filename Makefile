@@ -25,8 +25,9 @@ ifneq ($(WERROR),)
     CFLAGS += -Wno-error=clobbered
   endif
 endif
-# COZY_KIND_TRAP: in this build the two places where a Value's bytes can be
-# read as the wrong kind abort instead of answering (as_double, arr_set);
+# COZY_KIND_TRAP: in this build the places where a Value's bytes can be
+# read as the wrong kind abort instead of answering (as_double, arr_set, and
+# since 0.1.76 as_cplx, which reads through as_double);
 # tests/run_kinds.py, in test-asan, calls every builtin with every kind.
 ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DCOZY_KIND_TRAP
 LDFLAGS ?=

@@ -1,0 +1,53 @@
+# set.cz — sets over sorted arrays: membership, union, intersection, difference.
+#
+#   load("set")
+#   ismember(x, s)    for each element of x, is it in s     -> Bool, shaped as x
+#   union(a, b)       the distinct elements of either       -> sorted row
+#   intersect(a, b)   the distinct elements of both         -> sorted row
+#   setdiff(a, b)     the distinct elements of a not in b   -> sorted row
+#
+# A set is an array, of numbers or of strings; there is no set kind (design
+# entry 6). The answers are sorted and without repeats, as unique() gives
+# them. Everything rests on one builtin, match(x, table), which orders the
+# table once and finds each x by bisection: a million lookups in a million
+# keys are a few seconds, not a trillion comparisons. nan is in no set, not
+# even one that has a nan in it: it is missing data, and equal to nothing.
+
+# internal: any array or scalar as a row; the empty array stays empty.
+let set_row = fn a -> if numel(a) == 0 then [] else [a][:]' end
+
+# ismember(x, s): for each element of x, whether it occurs in s. The answer
+# has x's shape, and is a mask: a[ismember(a, keys)] keeps the rows of a
+# whose value is one of keys.
+# e.g. ismember([1, 5, 2], [2, 1])              %= [true, false, true]
+#      ismember("b", ["a", "b"])                %= true
+let ismember = fn x, s -> match(x, s) > 0
+
+# union(a, b): the distinct elements of a and b together, as a sorted row.
+# e.g. union([3, 1], [1, 2])                    %= [1, 2, 3]
+#      union(["b"], ["a", "b"])                 %= ["a", "b"]
+let union = fn a, b -> (
+    if numel(a) == 0 then unique(set_row(b))
+    else (if numel(b) == 0 then unique(set_row(a)) else unique([set_row(a), set_row(b)]) end) end
+)
+
+# intersect(a, b): the distinct elements of a that also occur in b, as a
+# sorted row (empty if there are none).
+# e.g. intersect([3, 1, 3, 2], [2, 3, 9])       %= [2, 3]
+#      numel(intersect([1, 2], [3]))            %= 0
+let intersect = fn a, b -> (
+    let u = unique(set_row(a));
+    if numel(u) == 0 then u else u[match(u, b) > 0] end
+)
+
+# setdiff(a, b): the distinct elements of a that do not occur in b, as a
+# sorted row.
+# e.g. setdiff([3, 1, 3, 2], [2, 9])            %= [1, 3]
+#      setdiff(["a", "b", "c"], ["b"])          %= ["a", "c"]
+let setdiff = fn a, b -> (
+    let u = unique(set_row(a));
+    if numel(u) == 0 then u else u[match(u, b) == 0] end
+)
+
+# What the workspace gets; set_row stays in the package (design entry 40).
+export("ismember", "union", "intersect", "setdiff")

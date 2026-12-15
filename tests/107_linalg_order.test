@@ -1,0 +1,174 @@
+# pinv, rank, nullspace, expm, order, argmax, argmin, match, sort "desc" (0.1.76).
+# Values checked against numpy and scipy by tests/ref_linalg.py.
+# pinv: the Moore-Penrose inverse, by the SVD
+pinv([1, 2; 3, 4; 5, 6])
+=> [-1.33333, -0.333333, 0.666667; 1.08333, 0.333333, -0.416667]
+let A = [1, 2; 3, 4; 5, 6]; max(abs(A * pinv(A) * A - A)) < 1e-12
+=> true
+pinv([1, 2; 2, 4])
+=> [0.04, 0.08; 0.08, 0.16]
+pinv([2, 0; 0, 0])
+=> [0.5, 0; 0, 0]
+pinv([1, 1e-10; 0, 0], 1e-6)
+=> [1, 0; 1e-10, 0]
+pinv([1i, 0; 0, 2])
+=> [-1i, 0+0i; 0+0i, 0.5+0i]
+size(pinv(zeros(0, 3)))
+=> [3, 0]
+pinv([1, 2; 3, 4], -1)
+=> !pinv: the tolerance must be a number >= 0
+pinv("a")
+=> !pinv: expected a matrix, got String
+pinv([1, nan])
+=> !pinv: the matrix has a nan or inf entry
+# rank: the number of singular values above the tolerance
+rank([1, 2; 2, 4])
+=> 1
+rank(eye(3))
+=> 3
+rank(zeros(2, 3))
+=> 0
+rank([1, 2; 2, 4.0001])
+=> 2
+rank([1, 2; 2, 4.0001], 1e-3)
+=> 1
+rank([1, 2, 3; 4, 5, 6; 7, 8, 9])
+=> 2
+rank(zeros(0, 3))
+=> 0
+rank(["a"])
+=> !rank: expected a numeric matrix, got String elements
+# nullspace: an orthonormal basis of { x : A x = 0 }; the largest entry of each column is positive
+nullspace([1, 2; 2, 4])
+=> [0.894427; -0.447214]
+nullspace([1, 0, 0; 0, 1, 0])
+=> [0; 0; 1]
+size(nullspace(eye(3)))
+=> [3, 0]
+let A = [1, 2, 3; 4, 5, 6; 7, 8, 9]; let N = nullspace(A); [size(N), int(max(abs(A * N)) < 1e-12)]
+=> [3, 1, 1]
+nullspace([1, 2, 3; 4, 5, 6; 7, 8, 9])
+=> [-0.408248; 0.816497; -0.408248]
+let N = nullspace([1, 1, 1]); [size(N), int(max(abs([1, 1, 1] * N)) < 1e-12), int(max(abs(N' * N - eye(2))) < 1e-12)]
+=> [3, 2, 1, 1]
+nullspace(zeros(0, 2))
+=> [1, 0; 0, 1]
+nullspace([1, 1i])
+=> [0.707107+0i; 0.707107i]
+# expm: the matrix exponential (scaling and squaring, Pade 13)
+expm(zeros(2, 2))
+=> [1, 0; 0, 1]
+expm([0, 1; 0, 0])
+=> [1, 1; 0, 1]
+expm([1, 0; 0, 2])
+=> [2.71828, 0; 0, 7.38906]
+max(abs(expm([0, -pi; pi, 0]) + eye(2))) < 1e-14
+=> true
+max(abs(expm([-49, 24; -64, 31]) - [-0.735759, 0.551819; -1.47152, 1.10364])) < 1e-5
+=> true
+max(abs(expm([1i * pi, 0; 0, 0]) - [-1, 0; 0, 1])) < 1e-14
+=> true
+let A = [1, 2; 3, 4]; max(abs(expm(A) * expm(-A) - eye(2))) < 1e-12
+=> true
+expm([1, 2, 3])
+=> !expm: matrix must be square (got 1x3)
+expm(sparse(eye(2)))
+=> !expm on sparse is not supported
+expm([1e400, 0; 0, 0])
+=> !expm: the matrix has a nan or inf entry
+# order: the positions that sort; stable; nan last in both directions
+order([3, 1, 2])
+=> [2, 3, 1]
+order([3, 1, 2], "desc")
+=> [1, 3, 2]
+order(["pear"; "apple"; "fig"])
+=> [2; 3; 1]
+order([2, nan, 1])
+=> [3, 1, 2]
+order([2, nan, 1], "desc")
+=> [1, 3, 2]
+order([2, 1, 2, 1])
+=> [2, 4, 1, 3]
+order([2, 1, 2, 1], "desc")
+=> [1, 3, 2, 4]
+let x = [30, 10, 20]; x[order(x)]
+=> [10, 20, 30]
+order(5)
+=> 1
+order([])
+=> []
+order([1, 2; 3, 4])
+=> !order: expected a vector (got 2x2) — order one column, A[:, j], and index the rows with the result
+order([1, 2], "down")
+=> !order: the second argument is "asc" or "desc"
+order([1i, 2])
+=> !order: Complex data has no ordering
+# sort: the descending form
+sort([3, nan, 1], "desc")
+=> [3, 1, nan]
+sort(["b", "a", "c"], "desc")
+=> ["c", "b", "a"]
+sort([1, 4; 3, 2], "desc")
+=> [3, 4; 1, 2]
+sort([3, 1, 2], "asc")
+=> [1, 2, 3]
+sort([1, 2], "up")
+=> !sort: the second argument is "asc" or "desc"
+# argmax, argmin: the first position; a missing element is an error unless "omit"
+argmax([3, 7, 7, 1])
+=> 2
+argmin([3, 7, 0, 1])
+=> 3
+argmax([1, 5; 7, 2])
+=> 3
+argmax([1, nan, 3])
+=> !argmax: element 2 is missing (nan) — argmax(x, "omit") passes over the missing
+argmax([1, nan, 3], "omit")
+=> 3
+argmin([nan, nan], "omit")
+=> !argmin: every element is missing (nan)
+argmax([])
+=> !argmax: empty array
+argmax(["a", "b"])
+=> !argmax: undefined for strings — order(x) puts them in order
+argmax(4)
+=> 1
+# match: the first position of each x in a table, or 0
+match(3, [5, 3, 3])
+=> 2
+match([1, 3, 9], [5, 3, 3, 1])
+=> [4, 2, 0]
+match(["b", "z"], ["a", "b"])
+=> [2, 0]
+match([1, nan], [nan, 1])
+=> [2, 0]
+match([1, 2; 3, 4], [4, 1])
+=> [2, 0; 0, 1]
+match(2, [])
+=> 0
+match([], [1, 2])
+=> []
+match("a", [1, 2])
+=> !match: cannot look for strings among numbers
+match(2.0, [1, 2])
+=> 2
+# svd on the tier0 kernel returned nan for this matrix (rank 2, three rows of zeros) until 0.1.76
+let s = svd([0.2883, 0.7105, 0.3819, -0.5877, 0.2056; -0.5281, -0.7218, 0.0756, -0.9497, -0.232; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0]); [any(isnan(s.S)), any(isnan(s.U[:])), any(isnan(s.V[:])), s.S[3] == 0]
+=> [false, false, false, true]
+svd([0.2883, 0.7105, 0.3819, -0.5877, 0.2056; -0.5281, -0.7218, 0.0756, -0.9497, -0.232; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0]).S'
+=> [1.33611, 1.04767, 0, 0, 0]
+# a decomposition read a String as its pointer and a Date as the bits of its double until 0.1.76
+svd(["a", "b"])
+=> !svd: expected a numeric matrix, got String elements
+eig(["a", "b"; "c", "d"])
+=> !eig: expected a numeric matrix, got String elements
+lu(["a"])
+=> !lu: expected a numeric matrix, got String elements
+qr([date("2026-01-01")])
+=> !qr: expected a numeric matrix, got Date elements
+chol(["a"])
+=> !chol: expected a numeric matrix, got String elements
+schur(["a"])
+=> !schur: expected a numeric matrix, got String elements
+rcond(["a"])
+=> !rcond: expected a numeric matrix, got String elements

@@ -1,5 +1,46 @@
 # Cozy changelog
 
+## 0.1.76 — pinv, rank, nullspace, expm; order, argmax, match; sets
+
+The first of eleven pieces (design entry 41: owner, "let's beef up the
+numerical primitives and language itself first + scale").
+
+### Added
+- **`pinv(A)`, `rank(A)`, `nullspace(A)`**: the Moore-Penrose inverse, the
+  rank, and an orthonormal basis of the null space, for a matrix of any
+  shape, real or complex. Three readings of one SVD with one rule for what
+  is zero (below `max(m, n) * eps` times the largest singular value; a
+  second argument gives an absolute tolerance).
+- **`expm(A)`**: the matrix exponential, by scaling and squaring with the
+  degree-13 Pade approximant.
+- **`order(x)`**: the positions that sort a vector, so `x[order(x)]` is
+  `sort(x)` and `names[order(score, "desc")]` ranks one array by another.
+  Stable; numbers or strings; nan last in both directions.
+- **`sort(x, "desc")`**.
+- **`argmax(x)`, `argmin(x)`**: the position of the first largest or
+  smallest element. A missing element is an error that says so;
+  `argmax(x, "omit")` passes over the missing.
+- **`match(x, table)`**: the position of each element of `x` in `table`, 0
+  where absent. The primitive under membership and joins.
+- **`set.cz`**: `ismember`, `union`, `intersect`, `setdiff` over arrays of
+  numbers or strings. `load("set")`.
+
+### Fixed
+- **A decomposition of a String matrix answered with numbers.**
+  `svd(["a", "b"]).S` was `[1.3e14]` (the string's pointer); `eig`, `lu`,
+  `qr`, `chol`, `schur` and `rcond` did the same, and a Date matrix gave the
+  bits of its double. They refuse, as `det` and `inv` did. This was the
+  bug of 0.1.72 in a third function that reads a value's bytes; the
+  sanitizer build's sweep covers it now.
+- **`svd` could return nan on the built-in backend** (and so in the
+  browser) when two or more columns were exactly dependent on the rest: of
+  random 5x5 matrices with only two nonzero rows, more than half. One
+  dependent column was never enough. OpenBLAS and Accelerate builds were
+  not affected.
+
+Checked against numpy and scipy by `tests/ref_linalg.py`. 2864 goldens
+(2762); 209 builtins (201).
+
 ## 0.1.75 — a package's function is named as you call it
 
 Addendum to design entry 40 (owner, on 0.1.74: "the help behavior and in

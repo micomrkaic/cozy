@@ -92,6 +92,18 @@ compiled.
   gives a gradient for a few evaluations whatever k is, is not built
   (design entry 37).
 
+- **`expm` works in complex arithmetic for every matrix.** A real matrix gets
+  a real answer but pays for the complex products: two to four times what a
+  real implementation would cost. It uses the degree-13 Pade approximant at
+  every norm, which is as accurate as the lower degrees for small matrices
+  and a few products dearer.
+- **`nullspace` returns a basis, not the basis.** Each column's sign is fixed
+  (its largest entry is positive), but with two or more columns any rotation
+  of them spans the same space, and which one comes back depends on the
+  backend. Test `A * N` and `N' * N`; do not compare entries across machines.
+- **`match` and the set functions compare numbers exactly.** 0.1 + 0.2 is not
+  a member of [0.3]. Round the keys first, or key on integers and strings.
+
 - **`mcmc.metropolis` is a random walk, tuned only in burn-in.** Its
   efficiency falls as one over the number of parameters: about a fifth of
   the draws are worth keeping for one parameter, a few percent for ten, and

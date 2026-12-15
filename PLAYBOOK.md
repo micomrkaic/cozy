@@ -619,3 +619,32 @@ named them (help's header, the trace), and a surface without a test is
 found by the user. Law (7): watch what the user types before he finds the
 right form. help norm, help dist, help dist_norm, help dist.norm: four
 attempts are four votes for a syntax.
+
+### Trap: the third reader, and the check that could not see nan (0.1.76)
+
+svd(["a", "b"]).S answered [1.3e14]. as_cplx ended "else the Int member":
+a String came back as its pointer. 0.1.72 had found exactly this in
+as_double and arr_set, fixed both, built a detector for the class (abort in
+the wrong-kind arm, call everything with every kind) and written "the two
+places" above it. There were three. The detector was silent about the
+third for four releases because the third had no arm to abort in.
+
+The same week, the reference script for nullspace reported "A N = 0: ok,
+worst 2.7e-16" for a matrix N that was nan in every entry. It kept a running
+worst with max(w, x), and max(w, nan) is w.
+
+Laws. (1) When a bug is in "the function that reads X", list every function
+that reads X before writing how many there are: grep for the union's
+members, not for the name of the one that failed. (2) A detector is silent
+where it was not installed, and that silence reads as a pass. After fixing
+a member of a class, take the fix out again and watch the detector fire;
+if it does not, it does not cover that member (done here: with to_cplx's
+gate removed the sweep names every decomposition). (3) A comparison that
+accumulates with max or min, or tests "error > tolerance", passes nan. A
+checker's first test is: feed it nan. Write the test so that only a good
+value passes ("not (x <= tol)" fails nan; "x > tol" does not). (4) A new
+function is a new caller of old code, with inputs the old callers never
+sent. nullspace pads a matrix with zero rows, and the SVD kernel under it
+had returned nan for such matrices since its convergence test went in;
+svd's own goldens never had one. Run the reference for the new function
+before believing the old one under it.

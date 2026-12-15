@@ -182,9 +182,13 @@ static inline bool hd_pow(HDual x, HDual y, HDual *r)
     *r = hd_chain(e, exp(e.v), exp(e.v), exp(e.v));
     return true;
 }
-static Cplx   as_cplx(Value v)  { return v.kind == VAL_COMPLEX ? v.as.z
-                                       : v.kind == VAL_FLOAT   ? (Cplx){ v.as.f, 0.0 }
-                                                               : (Cplx){ (double)v.as.i, 0.0 }; }
+/* TOTAL since 0.1.76. The last arm used to be "else the Int member", so a
+ * String came back as its pointer and a Date as the bits of its double:
+ * svd(["a", "b"]).S was [1.3e14]. as_double and arr_set were made total at
+ * 0.1.72 (entry 39); this was the third reader of a Value's bytes, and the
+ * decompositions all read through it. It asks as_double now, and so has
+ * as_double's floor (nan) and its trap in the sanitizer build. */
+static Cplx   as_cplx(Value v)  { return v.kind == VAL_COMPLEX ? v.as.z : (Cplx){ as_double(v), 0.0 }; }
 
 /* ---- the power operator's share of the complex tower ----------------------
  * A negative real raised to a fractional power has no real value, and C's
@@ -7093,6 +7097,8 @@ static Cplx *to_cplx(Interp *I, Value v, uint32_t *rows, uint32_t *cols, const c
     if (a->elt == ELT_DUAL || a->elt == ELT_HDUAL)
         runtime_error(I, "%s on dual matrices is not supported — autodiff flows through "
                          "elementwise ops, matmul, and reductions; dualval(A) for the value part", who);
+    if (a->elt == ELT_STRING || a->elt == ELT_DATE)      /* (validate, then allocate) */
+        runtime_error(I, "%s: expected a numeric matrix, got %s elements", who, elt_name(a->elt));
     *rows = a->rows; *cols = a->cols;
     size_t nn = (size_t)a->rows * a->cols;
     Cplx *d = malloc((nn ? nn : 1) * sizeof *d);
@@ -8089,6 +8095,31 @@ static Value bi_ordschur(Interp *I, Value *args, uint32_t n)
     return record3("U", Uo, "T", To, "k", val_int((int64_t)k));
 }
 
+/* The thin SVD of A (m x nc, row-major), on the real routine when the data
+ * is real and the backend has one. U is m x k, s has k entries, V is nc x k,
+ * k = min(m, nc), all allocated by the caller. The snap rule is applied: a
+ * singular value at the noise scale of the largest is exactly 0. Shared by
+ * svd, pinv, rank and nullspace, so they agree on what is zero. */
+static void svd_thin(const Cplx *Araw, uint32_t m, uint32_t nc, bool ro, Cplx *U, double *s, Cplx *V)
+{
+    uint32_t k = m < nc ? m : nc;
+    if (ro && cozy_linalg()->svd_d) {                   /* entry 10 phase 2: dgesvd */
+        size_t ca = (size_t)m * nc, cu = (size_t)m * k, cv = (size_t)nc * k;
+        double *Ad = malloc((ca ? ca : 1) * sizeof *Ad);
+        double *Ud = malloc((cu ? cu : 1) * sizeof *Ud);
+        double *Vd = malloc((cv ? cv : 1) * sizeof *Vd);
+        if (!Ad || !Ud || !Vd) abort();
+        for (size_t q = 0; q < ca; q++) Ad[q] = Araw[q].re;
+        cozy_linalg()->svd_d(Ad, m, nc, Ud, s, Vd);
+        for (size_t q = 0; q < cu; q++) U[q] = (Cplx){ Ud[q], 0 };
+        for (size_t q = 0; q < cv; q++) V[q] = (Cplx){ Vd[q], 0 };
+        free(Ad); free(Ud); free(Vd);
+    } else
+    cozy_linalg()->svd(Araw, m, nc, U, s, V);
+    for (uint32_t i = 1; i < k; i++)              /* same snap rule: s below */
+        if (s[i] <= 1e-12 * s[0]) s[i] = 0.0;     /* noise scale is exact 0  */
+}
+
 static Value bi_svd(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
@@ -8098,21 +8129,8 @@ static Value bi_svd(Interp *I, Value *args, uint32_t n)
     Cplx   *U = malloc((size_t)(m  ? m  : 1) * (k ? k : 1) * sizeof *U);
     Cplx   *V = malloc((size_t)(nc ? nc : 1) * (k ? k : 1) * sizeof *V);
     double *s = malloc((k ? k : 1) * sizeof *s);
-    if (ro && cozy_linalg()->svd_d) {                   /* entry 10 phase 2: dgesvd */
-        size_t ca = (size_t)m * nc, cu = (size_t)m * k, cv = (size_t)nc * k;
-        double *Ad = malloc((ca ? ca : 1) * sizeof *Ad);
-        double *Ud = malloc((cu ? cu : 1) * sizeof *Ud);
-        double *Vd = malloc((cv ? cv : 1) * sizeof *Vd);
-        for (size_t q = 0; q < ca; q++) Ad[q] = Araw[q].re;
-        cozy_linalg()->svd_d(Ad, m, nc, Ud, s, Vd);
-        for (size_t q = 0; q < cu; q++) U[q] = (Cplx){ Ud[q], 0 };
-        for (size_t q = 0; q < cv; q++) V[q] = (Cplx){ Vd[q], 0 };
-        free(Ad); free(Ud); free(Vd);
-    } else
-    cozy_linalg()->svd(Araw, m, nc, U, s, V);
+    svd_thin(Araw, m, nc, ro, U, s, V);
     free(Araw);
-    for (uint32_t i = 1; i < k; i++)              /* same snap rule: s below */
-        if (s[i] <= 1e-12 * s[0]) s[i] = 0.0;     /* noise scale is exact 0  */
 
     Value Uval = from_cplx(U, m,  k, ro);
     Value Vval = from_cplx(V, nc, k, ro);
@@ -8120,6 +8138,221 @@ static Value bi_svd(Interp *I, Value *args, uint32_t n)
     for (uint32_t i = 0; i < k; i++) ((double *)as_arr(Sval)->data)[i] = s[i];
     free(U); free(V); free(s);
     return record3("U", Uval, "S", Sval, "V", Vval);
+}
+
+/* ---- pinv, rank, nullspace, expm (0.1.76) ------------------------------
+ * The first three are three readings of one SVD, so they share svd_thin and
+ * its snap rule and cannot disagree about which singular values are zero.
+ * "Validate, then allocate" (0.1.73): everything that can refuse does so in
+ * mat_planes, before a buffer exists. */
+static Cplx *mat_planes(Interp *I, Value v, uint32_t *m, uint32_t *nc, bool *ro, const char *who)
+{
+    Cplx *A = to_cplx(I, v, m, nc, who);              /* refuses sparse, dual, String, Date, a non-matrix */
+    size_t nn = (size_t)*m * *nc;
+    for (size_t q = 0; q < nn; q++)
+        if (!isfinite(A[q].re) || !isfinite(A[q].im)) {
+            free(A);
+            runtime_error(I, "%s: the matrix has a nan or inf entry", who);
+        }
+    *ro = arr_real(v);
+    return A;
+}
+/* The tolerance below which a singular value counts as zero, if the caller
+ * gave one (absolute, a number >= 0); -1 if not, and the default is then
+ * max(m, n) * eps * the largest singular value. Checked before anything is
+ * allocated. */
+static double tol_arg(Interp *I, Value *args, uint32_t n, const char *who)
+{
+    if (n < 2) return -1;
+    double t = (args[1].kind == VAL_INT || args[1].kind == VAL_FLOAT) ? as_double(args[1]) : (double)NAN;
+    if (!(t >= 0)) runtime_error(I, "%s: the tolerance must be a number >= 0", who);
+    return t;
+}
+
+static Value bi_pinv(Interp *I, Value *args, uint32_t n)
+{
+    double given = tol_arg(I, args, n, "pinv");
+    uint32_t m, nc; bool ro;
+    Cplx *A = mat_planes(I, args[0], &m, &nc, &ro, "pinv");
+    uint32_t k = m < nc ? m : nc;
+    if (k == 0) { free(A); return val_array(ELT_FLOAT, nc, m); }
+    Cplx   *U = malloc((size_t)m * k * sizeof *U);
+    Cplx   *V = malloc((size_t)nc * k * sizeof *V);
+    double *s = malloc(k * sizeof *s);
+    Cplx   *P = calloc((size_t)nc * m, sizeof *P);
+    if (!U || !V || !s || !P) abort();
+    svd_thin(A, m, nc, ro, U, s, V);
+    free(A);
+    double tol = given >= 0 ? given : (double)(m > nc ? m : nc) * DBL_EPSILON * s[0];
+    for (uint32_t t = 0; t < k; t++) {                /* P = V * diag(1/s) * U^H over the kept values */
+        if (!(s[t] > tol)) continue;
+        double inv = 1.0 / s[t];
+        for (uint32_t j = 0; j < nc; j++) {
+            Cplx v = V[(size_t)j * k + t];
+            for (uint32_t i = 0; i < m; i++) {
+                Cplx u = U[(size_t)i * k + t];        /* times conj(u) */
+                P[(size_t)j * m + i].re += inv * (v.re * u.re + v.im * u.im);
+                P[(size_t)j * m + i].im += inv * (v.im * u.re - v.re * u.im);
+            }
+        }
+    }
+    Value out = from_cplx(P, nc, m, ro);
+    free(U); free(V); free(s); free(P);
+    return out;
+}
+
+static Value bi_rank(Interp *I, Value *args, uint32_t n)
+{
+    double given = tol_arg(I, args, n, "rank");
+    uint32_t m, nc; bool ro;
+    Cplx *A = mat_planes(I, args[0], &m, &nc, &ro, "rank");
+    uint32_t k = m < nc ? m : nc;
+    if (k == 0) { free(A); return val_int(0); }
+    Cplx   *U = malloc((size_t)m * k * sizeof *U);
+    Cplx   *V = malloc((size_t)nc * k * sizeof *V);
+    double *s = malloc(k * sizeof *s);
+    if (!U || !V || !s) abort();
+    svd_thin(A, m, nc, ro, U, s, V);
+    free(A); free(U); free(V);
+    double s0 = s[0]; int64_t r = 0;
+    double tol = given >= 0 ? given : (double)(m > nc ? m : nc) * DBL_EPSILON * s0;
+    for (uint32_t t = 0; t < k; t++) if (s[t] > tol) r++;
+    free(s);
+    return val_int(r);
+}
+
+/* nullspace(A): an orthonormal basis of { x : A x = 0 }, as the columns of
+ * an n x (n - rank) matrix. The SVD is taken of A padded with zero rows to
+ * at least n of them, so that V has all n columns. Each column's sign (its
+ * phase, if complex) is fixed by making its largest entry real and positive,
+ * the first such within 1e-12 if several tie (the rule eig follows, for the
+ * reason LESSONS gives: a tie decided by the last ulp differs by backend).
+ * With more than one column the basis itself is still the backend's choice:
+ * any rotation of it spans the same space. */
+static Value bi_nullspace(Interp *I, Value *args, uint32_t n)
+{
+    double given = tol_arg(I, args, n, "nullspace");
+    uint32_t m, nc; bool ro;
+    Cplx *A = mat_planes(I, args[0], &m, &nc, &ro, "nullspace");
+    if (nc == 0) { free(A); return val_array(ELT_FLOAT, 0, 0); }
+    uint32_t p = m > nc ? m : nc;                     /* rows after padding */
+    Cplx   *B = calloc((size_t)p * nc, sizeof *B);
+    Cplx   *U = malloc((size_t)p * nc * sizeof *U);
+    Cplx   *V = malloc((size_t)nc * nc * sizeof *V);
+    double *s = malloc(nc * sizeof *s);
+    if (!B || !U || !V || !s) abort();
+    if ((size_t)m * nc != 0) memcpy(B, A, (size_t)m * nc * sizeof *B);
+    free(A);
+    svd_thin(B, p, nc, ro, U, s, V);
+    free(B); free(U);
+    double tol = given >= 0 ? given : (double)p * DBL_EPSILON * s[0];
+    uint32_t r = 0;
+    for (uint32_t t = 0; t < nc; t++) if (s[t] > tol) r++;
+    free(s);
+    uint32_t d = nc - r;
+    Cplx *N = malloc(((size_t)nc * d + 1) * sizeof *N);
+    if (!N) abort();
+    for (uint32_t c = 0; c < d; c++) {
+        double big = 0;
+        for (uint32_t j = 0; j < nc; j++) {
+            Cplx v = V[(size_t)j * nc + r + c];
+            double a = hypot(v.re, v.im);
+            if (a > big) big = a;
+        }
+        Cplx ph = { 1, 0 };                           /* conj(anchor) / |anchor| */
+        for (uint32_t j = 0; j < nc; j++) {
+            Cplx v = V[(size_t)j * nc + r + c];
+            double a = hypot(v.re, v.im);
+            if (a >= big * (1 - 1e-12) && a > 0) { ph = (Cplx){ v.re / a, -v.im / a }; break; }
+        }
+        for (uint32_t j = 0; j < nc; j++) {
+            Cplx v = V[(size_t)j * nc + r + c];
+            N[(size_t)j * d + c] = (Cplx){ v.re * ph.re - v.im * ph.im, v.re * ph.im + v.im * ph.re };
+        }
+    }
+    Value out = from_cplx(N, nc, d, ro);
+    free(V); free(N);
+    return out;
+}
+
+/* expm(A): the matrix exponential by scaling and squaring with the [13/13]
+ * Pade approximant (Higham 2005, "The scaling and squaring method for the
+ * matrix exponential revisited"): A is halved s times until its 1-norm is
+ * under theta_13, the approximant r(A) = (V - U)^-1 (V + U) is formed from
+ * A^2, A^4, A^6 (six products), and the result is squared s times. Degree 13
+ * is used at every norm; the lower degrees Higham offers for small norms
+ * save products, not accuracy. Computed in complex arithmetic for real and
+ * complex A alike; a real A gets a real answer. */
+static void z_mul(const Cplx *A, const Cplx *B, Cplx *C, uint32_t n)
+{
+    if (cozy_linalg()->gemm_z) { cozy_linalg()->gemm_z(A, B, C, n, n, n); return; }
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < n; j++) {
+            Cplx acc = { 0, 0 };
+            for (uint32_t t = 0; t < n; t++) {
+                Cplx p = c_mul(A[(size_t)i * n + t], B[(size_t)t * n + j]);
+                acc.re += p.re; acc.im += p.im;
+            }
+            C[(size_t)i * n + j] = acc;
+        }
+}
+static Value bi_expm(Interp *I, Value *args, uint32_t nargs)
+{
+    (void)nargs;
+    static const double b[14] = { 64764752532480000.0, 32382376266240000.0, 7771770303897600.0,
+        1187353796428800.0, 129060195264000.0, 10559470521600.0, 670442572800.0, 33522128640.0,
+        1323241920.0, 40840800.0, 960960.0, 16380.0, 182.0, 1.0 };
+    const double theta13 = 5.371920351148152;
+    if (is_array(args[0]) && as_arr(args[0])->rows != as_arr(args[0])->cols)
+        runtime_error(I, "expm: matrix must be square (got %ux%u)", as_arr(args[0])->rows, as_arr(args[0])->cols);
+    uint32_t n, nc; bool ro;
+    Cplx *A = mat_planes(I, args[0], &n, &nc, &ro, "expm");
+    if (n == 0) { free(A); return val_array(ELT_FLOAT, 0, 0); }
+    size_t nn = (size_t)n * n;
+    double norm1 = 0;
+    for (uint32_t j = 0; j < n; j++) {
+        double col = 0;
+        for (uint32_t i = 0; i < n; i++) col += hypot(A[(size_t)i * n + j].re, A[(size_t)i * n + j].im);
+        if (col > norm1) norm1 = col;
+    }
+    int s = 0;
+    if (norm1 > theta13) {
+        s = (int)ceil(log2(norm1 / theta13));
+        if (s > 1023) { free(A); runtime_error(I, "expm: the matrix is too large in norm (%g) for its exponential to be a number", norm1); }
+        double f = ldexp(1.0, -s);
+        for (size_t q = 0; q < nn; q++) { A[q].re *= f; A[q].im *= f; }
+    }
+    Cplx *A2 = malloc(nn * sizeof *A2), *A4 = malloc(nn * sizeof *A4), *A6 = malloc(nn * sizeof *A6);
+    Cplx *W  = malloc(nn * sizeof *W),  *U  = malloc(nn * sizeof *U),  *V  = malloc(nn * sizeof *V);
+    if (!A2 || !A4 || !A6 || !W || !U || !V) abort();
+    z_mul(A, A, A2, n); z_mul(A2, A2, A4, n); z_mul(A2, A4, A6, n);
+#define COMB(dst, c6, c4, c2) for (size_t q = 0; q < nn; q++) { \
+        (dst)[q].re = (c6) * A6[q].re + (c4) * A4[q].re + (c2) * A2[q].re; \
+        (dst)[q].im = (c6) * A6[q].im + (c4) * A4[q].im + (c2) * A2[q].im; }
+    COMB(W, b[13], b[11], b[9]);                      /* U = A (A6 W + b7 A6 + b5 A4 + b3 A2 + b1 I) */
+    z_mul(A6, W, V, n);
+    COMB(W, b[7], b[5], b[3]);
+    for (size_t q = 0; q < nn; q++) { W[q].re += V[q].re; W[q].im += V[q].im; }
+    for (uint32_t i = 0; i < n; i++) W[(size_t)i * n + i].re += b[1];
+    z_mul(A, W, U, n);
+    COMB(W, b[12], b[10], b[8]);                      /* V = A6 W + b6 A6 + b4 A4 + b2 A2 + b0 I */
+    z_mul(A6, W, V, n);
+    COMB(W, b[6], b[4], b[2]);
+#undef COMB
+    for (size_t q = 0; q < nn; q++) { V[q].re += W[q].re; V[q].im += W[q].im; }
+    for (uint32_t i = 0; i < n; i++) V[(size_t)i * n + i].re += b[0];
+    for (size_t q = 0; q < nn; q++) {                 /* (V - U) R = (V + U) */
+        Cplx u = U[q], v = V[q];
+        W[q] = (Cplx){ v.re - u.re, v.im - u.im };
+        A2[q] = (Cplx){ v.re + u.re, v.im + u.im };
+    }
+    int bad = cozy_linalg()->solve(W, A2, n, n);      /* A2 becomes R */
+    Cplx *R = A2, *T = A4;
+    for (int i = 0; i < s && !bad; i++) { z_mul(R, R, T, n); Cplx *sw = R; R = T; T = sw; }
+    Value out = bad ? val_null() : from_cplx(R, n, n, ro);
+    free(A); free(A2); free(A4); free(A6); free(W); free(U); free(V);
+    if (bad) runtime_error(I, "expm: the Pade system was singular (this should not happen: report the matrix)");
+    return out;
 }
 
 /* ---- elementwise math (scalar or array) --------------------------------- *
@@ -9579,9 +9812,12 @@ static int cmp_val_asc(const void *x, const void *y)
     return (a < b) ? -1 : (a > b) ? 1 : 0;      /* leave the rest unsorted.          */
 }
 
+static Value sort_desc(Interp *I, Value v);
+static bool  desc_arg(Interp *I, Value v, const char *who);
 static Value bi_sort(Interp *I, Value *args, uint32_t n)
 {
-    (void)n; Value v = args[0];
+    Value v = args[0];
+    if (n == 2 && desc_arg(I, args[1], "sort")) return sort_desc(I, v);
     if (is_num(v)) return value_retain(v);
     if (!is_array(v)) runtime_error(I, "sort: expected an array or number");
     ArrObj *a = as_arr(v);
@@ -9635,6 +9871,183 @@ static Value bi_sort(Interp *I, Value *args, uint32_t n)
         free(col);
     }
     return out;
+}
+
+/* ---- order, sort's "desc", argmax and argmin, match (0.1.76) ------------
+ * One ordering serves all of them: cmp_val_asc, under which numbers are
+ * compared as numbers, strings as strings, and nan is last. Descending is
+ * that order reversed with nan STILL last: a missing value is not the
+ * largest. The sorts here are stable merge sorts of positions, so equal
+ * elements keep the order they came in, which is what makes order() usable
+ * for sorting a table by one column and then another. */
+static void sortable(Interp *I, Value v, const char *who)
+{
+    if (is_num(v) && v.kind != VAL_COMPLEX && v.kind != VAL_DUAL && v.kind != VAL_HDUAL) return;
+    if (v.kind == VAL_BOOL || v.kind == VAL_STRING || v.kind == VAL_DATE) return;
+    if (!is_array(v)) runtime_error(I, "%s: expected an array, a number or a string, got %s", who, type_name(v.kind));
+    EltType e = as_arr(v)->elt;
+    if (e == ELT_COMPLEX || e == ELT_DUAL || e == ELT_HDUAL)
+        runtime_error(I, "%s: %s data has no ordering", who, elt_name(e));
+}
+static bool desc_arg(Interp *I, Value v, const char *who)
+{
+    if (v.kind == VAL_STRING) {
+        StrObj *s = as_str(v);
+        if (s->len == 4 && !memcmp(s->data, "desc", 4)) return true;
+        if (s->len == 3 && !memcmp(s->data, "asc", 3)) return false;
+    }
+    runtime_error(I, "%s: the second argument is \"asc\" or \"desc\"", who);
+}
+static bool val_is_nan(Value v) { return v.kind != VAL_STRING && isnan(as_double(v)); }
+static int cmp_val_ord(const Value *x, const Value *y, bool desc)
+{
+    if (!desc) return cmp_val_asc(x, y);
+    bool nx = val_is_nan(*x), ny = val_is_nan(*y);
+    if (nx || ny) return nx ? (ny ? 0 : 1) : -1;      /* nan last in both directions */
+    return -cmp_val_asc(x, y);
+}
+/* idx[0..n) becomes the positions of v in order; tmp is scratch of the same size */
+static void order_sort(const Value *v, uint32_t *idx, uint32_t *tmp, size_t n, bool desc)
+{
+    for (size_t i = 0; i < n; i++) idx[i] = (uint32_t)i;
+    for (size_t w = 1; w < n; w *= 2) {
+        for (size_t lo = 0; lo < n; lo += 2 * w) {
+            size_t mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
+            size_t a = lo, b = mid, o = lo;
+            while (a < mid && b < hi)
+                tmp[o++] = cmp_val_ord(&v[idx[a]], &v[idx[b]], desc) <= 0 ? idx[a++] : idx[b++];
+            while (a < mid) tmp[o++] = idx[a++];
+            while (b < hi)  tmp[o++] = idx[b++];
+        }
+        memcpy(idx, tmp, n * sizeof *idx);
+    }
+}
+/* the elements of a scalar or an array as borrowed Values; the caller frees the buffer */
+static Value *elems_of(Value v, size_t *n)
+{
+    if (!is_array(v)) {
+        Value *b = malloc(sizeof *b);
+        if (!b) abort();
+        b[0] = v; *n = 1;
+        return b;
+    }
+    ArrObj *a = as_arr(v);
+    *n = (size_t)a->rows * a->cols;
+    Value *b = malloc((*n ? *n : 1) * sizeof *b);
+    if (!b) abort();
+    for (size_t k = 0; k < *n; k++) b[k] = arr_get(a, k);
+    return b;
+}
+
+static Value bi_order(Interp *I, Value *args, uint32_t n)
+{
+    bool desc = n == 2 ? desc_arg(I, args[1], "order") : false;
+    sortable(I, args[0], "order");
+    if (!is_array(args[0])) return val_int(1);
+    ArrObj *a = as_arr(args[0]);
+    if (a->rows != 1 && a->cols != 1 && (size_t)a->rows * a->cols != 0)
+        runtime_error(I, "order: expected a vector (got %ux%u) — order one column, A[:, j], and index the rows with the result",
+                      a->rows, a->cols);
+    size_t nn; Value *v = elems_of(args[0], &nn);
+    uint32_t *idx = malloc((nn ? nn : 1) * sizeof *idx), *tmp = malloc((nn ? nn : 1) * sizeof *tmp);
+    if (!idx || !tmp) abort();
+    order_sort(v, idx, tmp, nn, desc);
+    Value out = val_array(ELT_INT, a->rows, a->cols);
+    int64_t *o = (int64_t *)as_arr(out)->data;
+    for (size_t k = 0; k < nn; k++) o[k] = (int64_t)idx[k] + 1;
+    free(v); free(idx); free(tmp);
+    return out;
+}
+
+/* sort(A, "desc"): by positions, so that the same ordering (and the same
+ * place for nan) as order(A, "desc") is used. A matrix is sorted by column. */
+static Value sort_desc(Interp *I, Value v)
+{
+    sortable(I, v, "sort");
+    if (!is_array(v)) return value_retain(v);
+    ArrObj *a = as_arr(v);
+    uint32_t R = a->rows, C = a->cols;
+    Value out = val_array(a->elt, R, C); ArrObj *o = as_arr(out);
+    size_t nn = (size_t)R * C;
+    bool vec = R == 1 || C == 1;
+    size_t len = vec ? nn : R;
+    Value    *buf = malloc((len ? len : 1) * sizeof *buf);
+    uint32_t *idx = malloc((len ? len : 1) * sizeof *idx), *tmp = malloc((len ? len : 1) * sizeof *tmp);
+    if (!buf || !idx || !tmp) abort();
+    for (uint32_t c = 0; c < (vec ? 1u : C); c++) {
+        for (size_t r = 0; r < len; r++) buf[r] = arr_get(a, vec ? r : r * C + c);
+        order_sort(buf, idx, tmp, len, true);
+        for (size_t r = 0; r < len; r++) arr_set(o, vec ? r : r * C + c, buf[idx[r]]);
+    }
+    free(buf); free(idx); free(tmp);
+    return out;
+}
+
+/* argmax(x), argmin(x): the position (row-major, as find counts) of the
+ * first largest or smallest element. max and min answer nan when an element
+ * is missing; a position cannot be nan, so here a missing element is an
+ * error that names "omit", and with "omit" the missing are passed over. */
+static Value arg_extreme(Interp *I, Value *args, uint32_t n, bool want_max, const char *who)
+{
+    if (n == 2 && !is_omit(args[1])) runtime_error(I, "%s: the second argument can only be \"omit\"", who);
+    bool omit = n == 2;
+    Value v = args[0];
+    if (v.kind == VAL_STRING || (is_array(v) && as_arr(v)->elt == ELT_STRING))
+        runtime_error(I, "%s: undefined for strings — order(x) puts them in order", who);
+    sortable(I, v, who);
+    size_t nn; Value *e = elems_of(v, &nn);
+    size_t best = 0; bool have = false; double bx = 0; size_t missing = 0; bool saw_missing = false;
+    for (size_t k = 0; k < nn; k++) {
+        double x = as_double(e[k]);
+        if (isnan(x)) { if (!saw_missing) { saw_missing = true; missing = k; } continue; }
+        if (!have || (want_max ? x > bx : x < bx)) { have = true; best = k; bx = x; }
+    }
+    free(e);
+    if (nn == 0) runtime_error(I, "%s: empty array", who);
+    if (saw_missing && !omit)
+        runtime_error(I, "%s: element %zu is missing (nan) — %s(x, \"omit\") passes over the missing", who, missing + 1, who);
+    if (!have) runtime_error(I, "%s: every element is missing (nan)", who);
+    return val_int((int64_t)best + 1);
+}
+static Value bi_argmax(Interp *I, Value *args, uint32_t n) { return arg_extreme(I, args, n, true,  "argmax"); }
+static Value bi_argmin(Interp *I, Value *args, uint32_t n) { return arg_extreme(I, args, n, false, "argmin"); }
+
+/* match(x, table): for each element of x, the position of its first
+ * occurrence in table, or 0. The primitive under set membership and under a
+ * table join: table is ordered once, each x is found by bisection. nan
+ * matches nothing, itself included. Numbers are looked for among numbers
+ * and strings among strings; the other pairing is refused, not answered 0. */
+static Value bi_match(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    sortable(I, args[0], "match"); sortable(I, args[1], "match");
+    bool xs = args[0].kind == VAL_STRING || (is_array(args[0]) && as_arr(args[0])->elt == ELT_STRING);
+    bool ts = args[1].kind == VAL_STRING || (is_array(args[1]) && as_arr(args[1])->elt == ELT_STRING);
+    bool xe = is_array(args[0]) && (size_t)as_arr(args[0])->rows * as_arr(args[0])->cols == 0;
+    bool te = is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0;
+    if (xs != ts && !xe && !te)
+        runtime_error(I, "match: cannot look for %s among %s", xs ? "strings" : "numbers", ts ? "strings" : "numbers");
+    size_t nx, nt;
+    Value *x = elems_of(args[0], &nx), *t = elems_of(args[1], &nt);
+    uint32_t *idx = malloc((nt ? nt : 1) * sizeof *idx), *tmp = malloc((nt ? nt : 1) * sizeof *tmp);
+    if (!idx || !tmp) abort();
+    order_sort(t, idx, tmp, nt, false);
+    size_t live = nt;                                 /* nan is last: leave it out of the search */
+    while (live > 0 && val_is_nan(t[idx[live - 1]])) live--;
+    Value out = is_array(args[0]) ? val_array(ELT_INT, as_arr(args[0])->rows, as_arr(args[0])->cols) : val_null();
+    int64_t one = 0, *o = is_array(args[0]) ? (int64_t *)as_arr(out)->data : &one;
+    for (size_t k = 0; k < nx; k++) {
+        o[k] = 0;
+        if (val_is_nan(x[k]) || te) continue;
+        size_t lo = 0, hi = live;                     /* first position not below x[k] */
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            if (cmp_val_asc(&t[idx[mid]], &x[k]) < 0) lo = mid + 1; else hi = mid;
+        }
+        if (lo < live && cmp_val_asc(&t[idx[lo]], &x[k]) == 0) o[k] = (int64_t)idx[lo] + 1;
+    }
+    free(x); free(t); free(idx); free(tmp);
+    return is_array(args[0]) ? out : val_int(one);
 }
 
 static Value numify(Value e) { return e.kind == VAL_BOOL ? val_int(e.as.b ? 1 : 0) : e; }
@@ -10273,6 +10686,10 @@ EnvObj *globals_new(void)
     def_builtin(e, "schur",   bi_schur,   1, 2);
     def_builtin(e, "ordschur", bi_ordschur, 2, 2);
     def_builtin(e, "svd",     bi_svd,     1, 1);
+    def_builtin(e, "pinv",    bi_pinv,    1, 2);
+    def_builtin(e, "rank",    bi_rank,    1, 2);
+    def_builtin(e, "nullspace", bi_nullspace, 1, 2);
+    def_builtin(e, "expm",    bi_expm,    1, 1);
     def_builtin(e, "exp",     bi_exp,     1, 1);
     def_builtin(e, "log",     bi_log,     1, 1);
     def_builtin(e, "ast",     bi_ast,     1, 1);
@@ -10367,7 +10784,11 @@ EnvObj *globals_new(void)
     def_builtin(e, "numel",   bi_numel,   1, 1);
     def_builtin(e, "find",    bi_find,    1, 1);
     def_builtin(e, "pick",    bi_pick,    3, 3);
-    def_builtin(e, "sort",    bi_sort,    1, 1);
+    def_builtin(e, "sort",    bi_sort,    1, 2);
+    def_builtin(e, "order",   bi_order,   1, 2);
+    def_builtin(e, "argmax",  bi_argmax,  1, 2);
+    def_builtin(e, "argmin",  bi_argmin,  1, 2);
+    def_builtin(e, "match",   bi_match,   2, 2);
     def_builtin(e, "cumsum",  bi_cumsum,  1, 1);
     def_builtin(e, "cumprod", bi_cumprod, 1, 1);
     def_builtin(e, "diff",    bi_diff,    1, 1);
