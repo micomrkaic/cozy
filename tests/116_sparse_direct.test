@@ -110,3 +110,20 @@ load("sparselin"); eigs(sparse([0, 1; 1, 0]), 1, 1)
 => !eigs: A - sigma I cannot be factored (lu: the sparse matrix is singular); if sigma is an eigenvalue, move it a little
 load("sparselin"); eigs(speye(30), 2, inf, {m = 2})
 => !eigs: opts.m, the size of the search space, must be a whole number above k
+# --- an argument that is not a matrix of numbers is refused by name (0.1.88) ---
+load("sparselin"); eigs("a", 1)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got String)
+load("sparselin"); eigs(true, 1, 0)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got Bool)
+load("sparselin"); eigs([true, false; false, true], 1)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got an array of Bool)
+load("sparselin"); eigs({a = 1}, 1, 0)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got Record)
+load("sparselin"); eigs(["a", "b"; "c", "d"], 1, 0)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got an array of String)
+load("sparselin"); eigs(fn x -> x, 1)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got Closure)
+load("sparselin"); eigs(7, 1)
+=> !eigs: A is a square matrix of numbers, dense or sparse (got Int)
+load("sparselin"); format(8); eigs([2, 1; 1, 2] * (1 + 0i), 1).values
+=> [3.0000000]

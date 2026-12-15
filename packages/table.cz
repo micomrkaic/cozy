@@ -20,16 +20,13 @@
 # the builtins order and match (0.1.76). See tests/114_table.test; checked
 # against pandas by tests/ref_table.py.
 
-# internal: is the column made of strings? (There is no kind predicate in
-# the language. Each of these asks whether one more element of that kind
-# can be put under the column: a matrix does not mix kinds, and an EMPTY
-# column still knows what it is made of, where arithmetic on no elements
-# succeeds whatever they would have been.)
-let tb_isstr = fn c -> try(fn -> [c; ""]).ok
+# internal: is the column made of strings? (elt names what a column holds,
+# and an EMPTY column still knows what it is made of.)
+let tb_isstr = fn c -> elt(c) == "String"
 # internal: is the column made of numbers (which have nan for missing)?
-let tb_isnum = fn c -> try(fn -> [c; 1.5]).ok
+let tb_isnum = fn c -> any(elt(c) == ["Int"; "Float"; "Complex"; "Dual"; "HDual"])
 # internal: is the column made of Bools (a mask)?
-let tb_isbool = fn c -> try(fn -> [c; true]).ok
+let tb_isbool = fn c -> elt(c) == "Bool"
 
 # internal: a string or an array of strings as a column of strings.
 let tb_strs = fn v, who -> (
@@ -43,9 +40,8 @@ let tb_strs = fn v, who -> (
 # same words everywhere, and the column copies are made once, not once per
 # group or per key.
 let tb_shape = fn t, who -> (
-  let f = try(fn -> fields(t));
-  assert(f.ok, "{}: expected a table (a record of columns)", who);
-  let names = f.value;
+  assert(kind(t) == "Record", "{}: expected a table (a record of columns)", who);
+  let names = fields(t);
   let k = numel(names);
   let n = if k == 0 then 0 else numel(getfield(t, names[1])) end;
   let cols = {};
@@ -200,9 +196,8 @@ let groupby = fn t, keys, aggs = {n = fn g -> numel(getfield(g, fields(g)[1]))} 
   let ks = tb_strs(keys, "groupby");
   assert(numel(ks) >= 1, "groupby: no key column named");
   tb_need(s.names, ks, "groupby");
-  let fa = try(fn -> fields(aggs));
-  assert(fa.ok, "groupby: the summaries are a record of functions of a group's table, one field per summary");
-  let an = fa.value;
+  assert(kind(aggs) == "Record", "groupby: the summaries are a record of functions of a group's table, one field per summary");
+  let an = fields(aggs);
   for j = 1 : numel(an) do
     assert(!any(ks == an[j]), "groupby: the summary '{}' has the name of a key column", an[j])
   end;
@@ -270,8 +265,7 @@ let join = fn a, b, keys, how = "inner" -> (
   assert(numel(ks) >= 1, "join: no key column named");
   tb_need(sa.names, ks, "join");
   tb_need(sb.names, ks, "join");
-  let hw = try(fn -> any(["inner"; "left"; "outer"] == how));
-  assert(hw.ok && (numel(how) == 1) && hw.value, "join: the fourth argument is \"inner\", \"left\" or \"outer\"");
+  assert((kind(how) == "String") && any(["inner"; "left"; "outer"] == how), "join: the fourth argument is \"inner\", \"left\" or \"outer\"");
   let others = fn names -> names[map(fn nm -> !any(ks == nm), names)];
   let oa = if numel(sa.names) == numel(ks) then zeros(0, 1) else tb_strs(others(sa.names), "join") end;
   let ob = if numel(sb.names) == numel(ks) then zeros(0, 1) else tb_strs(others(sb.names), "join") end;
@@ -423,7 +417,7 @@ let tb_lines = fn t, n -> (
   for j = 1 : numel(s.names) do
     let c = getfield(s.t, s.names[j]);
     let right = !tb_isstr(c);
-    let plain = tb_isnum(c) && try(fn -> c < 1).ok;
+    let plain = any(elt(c) == ["Int"; "Float"; "Dual"; "HDual"]);
     let cells = if m == 0 then zeros(0, 1) else tb_cell(c[1 : m, 1], plain) end;
     let w = length(s.names[j]);
     for r = 1 : m do w = max(w, length(cells[r])) end;

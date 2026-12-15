@@ -161,3 +161,16 @@ load("table"); rows({a = [1; 2]}, "a")
 => !rows: rows are chosen by whole-number positions or by a mask
 load("table"); nrows(rows({a = [1; 2], s = ["x"; "y"]}, zeros(0, 1)))
 => 0
+# --- the kind tests ask kind and elt (0.1.88): the answers of the try-based tests are kept ---
+load("table"); join({k = [1; 2]}, {k = [2; 3]}, "k", ["inner"])
+=> !join: the fourth argument is "inner", "left" or "outer"
+load("table"); join({k = [1; 2]}, {k = [2; 3]}, "k", 1)
+=> !join: the fourth argument is "inner", "left" or "outer"
+load("table"); nrows(1)
+=> !nrows: expected a table (a record of columns)
+load("table"); groupby({a = [1; 1]}, "a", 3)
+=> !groupby: the summaries are a record of functions of a group's table, one field per summary
+load("table"); join({k = [1; 2], a = [true; false]}, {k = [2; 3]}, "k", "outer")
+=> !join: column 'a' is neither numbers nor strings, so it has no missing value for the rows without a match
+load("table"); nrows(join({k = []}, {k = []}, "k", "outer"))
+=> 0

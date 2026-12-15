@@ -1949,6 +1949,8 @@ DECIDED:
   collisions: noted, not solved here.)
   view writes whole numbers in full whatever format() is; otherwise it
   prints as the session prints.
+(BUILT at 0.1.88: kind(x) and elt(x), entry 42. The paragraph below is as
+written at 0.1.80.)
 FOUND ON THE WAY: the language has no kind predicate. The package asks
 "can one more string be put under this column?" (try of a concatenation),
 which also works on an empty column, where arithmetic tests pass vacuously
@@ -2249,3 +2251,84 @@ wsl/install), not from a run: there is no Windows machine in the project.
 The documents say so in those words.
 THE CAMPAIGN, closed: eleven pieces, 0.1.76 to 0.1.86, each its own pull
 request (#37 to #47).
+
+## 42. kind and elt; the kernels at -O3 — SHIPPED 0.1.88
+ASKED (owner): "should we implement kind() operator?" and "why is
+compilation done with O1? Are you afraid of optimizing more aggressively?
+Or is there no benefit to that?"
+RULED (owner): build kind and elt as described, replace all workarounds,
+compile linalg_tier0.c at -O3; one pull request.
+
+KIND AND ELT. Two builtins, not a family of is... predicates:
+  kind(x)  what x is, by the name the error messages already use: "Int",
+           "Float", "Bool", "String", "Complex", "Date", "Dual", "HDual",
+           "Null", "Array", "Sparse", "Tensor", "Record", "Closure",
+           "Builtin".
+  elt(x)   what an array holds, by the same names; "Float" or "Complex"
+           for a sparse matrix, "Float" for a tensor.
+Both return strings, answer for every value, and never raise: the point of
+asking is to branch BEFORE an operator refuses.
+DECIDED HERE, open to a ruling:
+  elt of a value that is not an array, a sparse matrix or a tensor is
+  kind(x). So elt(x) == "String" is true of a string and of an array of
+  strings, the question a function taking either wants answered, and elt
+  is total like kind. The alternative (refuse a non-array) makes a
+  predicate that raises.
+  "Closure" and "Builtin" are two names, as in the error messages. "Is it
+  callable" is therefore two comparisons.
+  elt([]) is "Int": the empty literal is an Int array, which is what the
+  language already made of it.
+  Inside grad, tapegrad or dual arithmetic a number IS a Dual and kind says
+  so. A function that branches on kind(x) == "Float" takes the other branch
+  under differentiation; a test for "a number" names the kinds it accepts.
+THE WORKAROUNDS. Replaced: in table.cz the three column tests (strings,
+numbers, Bools), the two "is it a record" tests, the join's "is how a
+string", and the view's "is it a real number"; in sparselin.cz the test
+for a sparse matrix. NOT replaced, on purpose: table.cz still tries
+int(v) on row positions and [ca; cb] in join and stack, and sparselin.cz
+tries A - A'. Those try the operation whose result they use, and whether
+it fails depends on values and shapes, not on kind.
+FOUND by replacing them:
+  eigs's test for "sparse" was "adding 0 is refused", which is also true of
+  a Bool, a string, a record and a function. Such an argument went down the
+  sparse path and was reported as "A - sigma I cannot be factored ... if
+  sigma is an eigenvalue, move it a little". eigs now refuses, first, an A
+  that is not a matrix of numbers, and names what it got.
+  The column test "can one more number be put under it" is false for a
+  0x0 empty and for a row: it tested shape as well as kind. No call of the
+  table functions was found where this changed an answer.
+VERIFIED: 1754 calls of the nine table functions and eigs, on 46 values of
+every kind, under the packages before and after. The same 385 succeed and
+the same 1369 fail; every answer and every message is identical except 64
+refusals by eigs, which now name the argument. tests/121_kind.test (76
+goldens); the kind sweep in test-asan calls both with every kind.
+
+THE KERNELS AT -O3. The shipped build was -O2 throughout (the -O1 in the
+deploy log is the sanitizer build, where -O1 is what exposes setjmp
+clobbers). Measured, GCC 13.3, x86-64, two cores, built-in backend, best of
+three, three rounds:
+                         -O1     -O2     -O3    -O3 on linalg_tier0.c only
+  scalar loop, 3M      0.257   0.139   0.178   0.140 s
+  fib(25)               24      13      14      13 ms
+  A * B, 300 x 300      9.3     9.3     5.5     5.5 ms
+  S \ B, 300 x 300      18      17      14.5    14.4 ms
+  eig, 120 x 120        22      19      16.5    16.6 ms
+  sort, 1M              23      23      43      (no difference, see below)
+-O3 on every file is a net loss: the interpreter's loop is 28% slower and
+sort nearly twice as slow. -O3 on the kernel file alone takes the kernel
+gains and nothing else. Re-measured on the final build against the same
+objects with the kernel file at -O2: A * B 9.9 -> 5.5 ms, S \ B 17.0 ->
+14.2 ms, eig 18.9 -> 16.5 ms, eig(rand(300)) 0.36 -> 0.33 s; the scalar
+loop, fib, coskew and tapegrad within 3%. sort and the elementwise chain
+each show the same two timings from BOTH binaries (19.7 and 26.7 ms; 9.0
+and 11.3 ms), run to run: the machine, not the build.
+BUILT: one target-specific flag, $(OBJDIR)/linalg_tier0.o: CFLAGS +=
+$(KERNEL_OPT), with KERNEL_OPT in the flags stamp so a tree built before
+the change rebuilds once. `make KERNEL_OPT=` is the old build.
+NOT DONE, and why: -march=native (up to 1.4 times more on the kernels, and
+a binary tied to its CPU family); the WebAssembly build (one emcc command
+for all files at -O2; not measured); other compilers (the file compiles
+clean at -O3 under GCC 13, GCC 14 and Clang 15; only GCC 13 was timed).
+With BACKEND=openblas or accelerate the file is not in the build.
+FOUND ON THE WAY: the README still gave tier0's eig(rand(300)) as 20.6 s,
+a figure from 0.1.6. It is 0.33 s. Replaced by what was measured now.

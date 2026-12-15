@@ -331,6 +331,66 @@ cozy> sort([3, nan, 1])
 [1, 3, nan]
 ```
 
+### What a value is: `kind` and `elt`
+
+Kinds are strict: an operator refuses the kinds it does not take, and says
+which it got. Code written for more than one kind asks first. `kind(x)`
+gives the name of what `x` is, the same name the error messages use:
+
+```
+cozy> kind(2)
+"Int"
+cozy> kind(2.0)
+"Float"
+cozy> kind([2, 3])
+"Array"
+cozy> kind("two")
+"String"
+cozy> kind({a = 2})
+"Record"
+cozy> kind(speye(3))
+"Sparse"
+```
+
+The names are `"Int"`, `"Float"`, `"Bool"`, `"String"`, `"Complex"`,
+`"Date"`, `"Dual"`, `"HDual"`, `"Null"`, `"Array"`, `"Sparse"`, `"Tensor"`,
+`"Record"`, `"Closure"` (a function written in Cozy) and `"Builtin"`.
+An array is an `"Array"` whatever it holds, and a 1x1 array is one too.
+`elt(A)` says what it holds:
+
+```
+cozy> elt([2, 3])
+"Int"
+cozy> elt([2, 3.5])
+"Float"
+cozy> elt(["a"; "b"])
+"String"
+cozy> elt([2, 3] > 2)
+"Bool"
+cozy> elt(zeros(0, 1))
+"Float"
+cozy> elt("a")
+"String"
+```
+
+An empty array still knows what it is made of. A sparse matrix holds
+`"Float"` or `"Complex"`, a tensor `"Float"`. Of a value that is none of
+the three, `elt(x)` is `kind(x)`: so `elt(x) == "String"` is true of a
+string and of an array of strings, which is the question a function that
+takes either wants answered. Both functions answer for every value and
+neither raises. The answers are strings, to compare and to branch on:
+
+```
+cozy> let isnum = fn x -> any(elt(x) == ["Int"; "Float"; "Complex"]);
+cozy> [isnum(3), isnum([1.5, 2]), isnum("3"), isnum([true])]
+[true, true, false, false]
+cozy> let what = fn x -> if kind(x) == "Array" then elt(x) + "s" else kind(x) end;
+cozy> what(["a"; "b"])
+"Strings"
+cozy> what(7)
+"Int"
+```
+
 ## 4. Operators and expressions
 
 From loosest to tightest binding:
@@ -2178,6 +2238,8 @@ cozy> clear("scatter"); who
 | `scalar(x)` | the element of a 1x1 array as a true scalar (a matrix product is always a matrix: u' * u is 1x1); a scalar passes through |
 | `int(x)` | a whole Float as an Int, a Bool as 1 or 0 (elementwise; an Int passes through). Never rounds: floor, ceil, round or trunc first — they give Floats, and dimensions and indices must be Int |
 | `float(x)` | an Int as a Float, a Bool as 1.0 or 0.0 (elementwise; Float, complex and dual pass through): float(x > 0) is the dummy variable |
+| `kind(x)` | what x is, by the name the error messages use: "Int", "Float", "Bool", "String", "Complex", "Date", "Dual", "HDual", "Null", "Array", "Sparse", "Tensor", "Record", "Closure" (a function written in Cozy) or "Builtin". Answers for every value and never raises. An array is an "Array" whatever it holds, a 1x1 array included: elt says what it holds |
+| `elt(x)` | what an array holds, by the same names as kind: "Int", "Float", "Bool", "String", "Complex", "Date", "Dual" or "HDual". An empty array still knows. A sparse matrix holds "Float" or "Complex" and a tensor "Float". Of anything that is not one of the three, elt(x) is kind(x), so elt(x) == "String" asks "a string or strings?" of any value |
 | `length(x)` | longest dimension of x (0 if empty) |
 | `numel(x)` | number of elements (rows*cols; for a tensor, the product of its extents) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
