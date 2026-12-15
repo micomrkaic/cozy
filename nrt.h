@@ -107,7 +107,11 @@ typedef struct Collect {
     Value   out;                   /* the array they are written into (unless small_fn) */
     Value  *tmp;                   /* else: the boxed results */
     size_t  done;                  /* how many results there are */
-    bool    saw_str, saw_bool, saw_other;
+    bool    saw_str, saw_bool, saw_other;   /* (other: a number or a null) */
+    bool    saw_date, saw_cplx, saw_dual, saw_hd, saw_num;
+    bool    rows_ok, saw_arr;      /* a plain map: a row or column returned is a row of the answer */
+    size_t  row_len;               /* how long those rows are */
+    const char *who;               /* whose results these are, for its refusals: "map", "pmap" */
     int64_t *small;                /* room for COLLECT_SMALL numbers, or null */
 } Collect;
 
@@ -124,6 +128,8 @@ void collect_begin_range(Interp *I, Collect *c, Value red, int64_t *small,
 void collect_begin_array(Interp *I, Collect *c, Value red, int64_t *small, Value src);
 /* a result that is not a plain number, or arrives after one that was not */
 void collect_take_slow(Interp *I, Collect *c, Value v);
+/* refuse a result of a kind no array holds (a Record, a function, ...), in the words collect_take_slow uses */
+[[noreturn]] void collect_refuse(Interp *I, const Collect *c, ValueKind kind);
 /* End. True: *result is the reduction itself (a short sum or prod). False:
  * *result is the array of results (+1), for the caller to return or to hand
  * to the reducer. Either way the Collect holds nothing afterwards. */

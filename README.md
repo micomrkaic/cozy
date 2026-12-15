@@ -70,7 +70,7 @@ release; its case law lives in LESSONS.md.
 
 ## Packages
 
-Eighteen standard packages, all written in Cozy itself (see PACKAGES.md;
+Nineteen standard packages, all written in Cozy itself (see PACKAGES.md;
 worked problems in BOOK.md): **autodiff** (exact derivatives: `d(f)` and
 `grad(f)` on dual numbers), **optim** (BFGS minimize/maximize, box bounds,
 constrained via augmented Lagrangian; `fsolve` for systems of equations),
@@ -80,6 +80,7 @@ power iteration on sparse `S * v`), **dist** (probability distributions, continu
 cash flows, dates), **astro** (sun, moon, and places), **rmt** (structured
 random matrices), **phys** (CODATA constants), **scatter** (scatter plots),
 **set** (membership, union, intersection and difference of arrays),
+**table** (records of columns as tables: sort, group, join),
 **symb** (symbolic differentiation — expression trees as records), **ts**
 (time series: lags, growth, HP filter, acf/pacf, AR fits), **dsge** (a mini
 Dynare: models in Dynare's notation, solved to first order with exact
@@ -179,7 +180,7 @@ cozy --ast file.cz   # dump the AST; --tokens for the token stream
 In the REPL: **Ctrl-D** exits, **Ctrl-C** cancels the current entry, **Tab**
 completes keywords and defined names; unbalanced brackets continue on a
 `...>` prompt; history persists in `~/.cozy_history`. `help` prints the
-grouped catalogue of all 171 builtins, `help(f)` describes one, `who` lists
+grouped catalogue of the builtins, `help(f)` describes one, `who` lists
 your variables. A line beginning with `!` runs a shell command with session
 state intact.
 

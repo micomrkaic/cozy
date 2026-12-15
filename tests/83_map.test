@@ -102,11 +102,11 @@ let g = 0; map(fn x -> (g = g + 1; if x == 3 then error("stop") else x end), 1:5
 let g = 0; let f = fn x -> (g = g + 1; if x == 3 then [x] else x end); let a = sum(map(f, 1:2)); [a, g]
 => [3, 2]
 .. map(f, 1:5)
-=> !map: the function must return a number or a string for each element, g
+=> !map: the function returned an array for some elements and a single value for others
 map(fn x -> (if x == 2 then undefined_name else x + 0.5 end), 1:3)
 => !undefined name 'undefined_name'
 map(fn x -> if x == 3 then {a = 1} else str(x) end, 1:4)
-=> !map: the function must return a number or a string for each element, g
+=> !map: the function must return a number, a string, or a row or column of them for each element, got Record
 map(fn x -> x[2], 1:3)
 => !value of type Int is not indexable
 
@@ -168,3 +168,73 @@ map(fn k -> k > 2, 1:4)
 => [false, false, true, true]
 map(fn k -> if k > 2 then 1 else 0 end, 1:4)
 => [0, 0, 1, 1]
+
+# --- a row or a column from f is a row of the answer (0.1.83) ---
+# n elements, m values each: an n x m matrix, one row per element in the order of the elements
+map(fn x -> [x, x^2], [1, 2, 3])
+=> [1, 1; 2, 4; 3, 9]
+map(fn x -> [x; x^2], [1, 2, 3])
+=> [1, 1; 2, 4; 3, 9]
+map(fn x -> [x, x / 2], [1, 2; 3, 4])
+=> [1, 0.5; 2, 1; 3, 1.5; 4, 2]
+size(map(fn x -> [x, x, x], [1, 2; 3, 4]))
+=> [4, 3]
+map(fn x -> [x], [1, 2])
+=> [1; 2]
+size(map(fn x -> [], [1, 2, 3]))
+=> [3, 0]
+[1, 2, 3] ~> (fn x -> [x, -x])
+=> [1, -1; 2, -2; 3, -3]
+map(fn s -> [s, s + s], ["a", "b"])
+=> ["a", "aa"; "b", "bb"]
+map(fn x -> [x > 1, x > 2], [1, 2, 3])
+=> [false, false; true, false; true, true]
+map(fn x -> [date("2024-01-01") + x, date("2025-01-01")], [1, 2])
+=> [2024-01-02, 2025-01-01; 2024-01-03, 2025-01-01]
+map(fn x -> [dual(x, 1), dual(x, 1)^2], [1, 2])
+=> [1+1eps, 1+2eps; 2+1eps, 4+4eps]
+map(fn x -> if x == 1 then [1, 2] else [0.5, 1i] end, [1, 2])
+=> [1+0i, 2+0i; 0.5+0i, 1i]
+let v = [10; 20; 30]; let r = map(fn x -> v, [1, 2]); [size(r), size(v)]
+=> [2, 3, 3, 1]
+let b = [2; 1]; map(fn x -> ([x, 1; 1, x] \ b)', [3, 4, 5])
+=> [0.625, 0.125; 0.466667, 0.133333; 0.375, 0.125]
+# what cannot be a row, in map's words
+map(fn x -> eye(2), [1, 2])
+=> !map: the function returned a 2x2 matrix — what it returns for an element becomes one row of the answer, so it must be a row or a column
+map(fn x -> if x == 1 then [1, 2] else [1, 2, 3] end, [1, 2])
+=> !map: the function returned 2 values for one element and 3 for another — the rows of the answer must be as long as each other
+map(fn x -> if x == 1 then [1, 2] else 3 end, [1, 2])
+=> !map: the function returned an array for some elements and a single value for others
+map(fn x -> if x == 1 then 3 else [1, 2] end, [1, 2])
+=> !map: the function returned an array for some elements and a single value for others
+map(fn x -> if x == 1 then [1, 2] else ["a", "b"] end, [1, 2])
+=> !map: the function returned strings for some elements and numbers for others
+map(fn x -> if x == 1 then [1, 2] else [true, false] end, [1, 2])
+=> !map: the function returned Bool for some elements and numbers for others
+map(fn x -> sparse([x]), [1, 2])
+=> !map: the function must return a number, a string, or a row or column of them for each element, got Sparse
+# a reduction is of numbers: the sum of that matrix would be one number, which is not what the line says
+sum[k = 1:3] [k, 2]
+=> !map: the function must return a number or a string for each element, got Array
+[1, 2, 3] ~> (fn x -> [x, -x]) |> sum
+=> !map: the function must return a number or a string for each element, got Array
+sum(map(fn x -> [x, -x], [1, 2, 3]))
+=> 0
+# the rest of the matrix literal's rules: until 0.1.83 a complex among duals was stored as a dual (2i became 2eps),
+# and a date among numbers made dates of the numbers
+map(fn x -> if x == 1 then dual(1, 1) else 2i end, [1, 2])
+=> !map: the function returned complex numbers for some elements and duals for others — dual and complex do not mix
+map(fn x -> if x == 1 then hdual(1, 1, 0) else dual(1, 1) end, [1, 2])
+=> !map: the function returned hyper-duals for some elements and complex or dual numbers for others
+map(fn x -> if x == 1 then date("2024-01-01") else 2 end, [1, 2])
+=> !map: the function returned dates for some elements and numbers for others
+map(fn x -> if x == 1 then date("2024-01-01") else "a" end, [1, 2])
+=> !map: the function returned dates for some elements and strings for others
+map(fn x -> if x == 1 then 1 else 2i end, [1, 2])
+=> [1+0i, 2i]
+map(fn x -> if x == 1 then 1 else dual(2, 1) end, [1, 2])
+=> [1+0eps, 2+1eps]
+# a Record is refused as a Record, among rows too (found 0.1.83 by tests/ref_pmap.py: it was called "a single value")
+map(fn x -> if x == 3 then {a = 1} else [x, x] end, [1, 2, 3])
+=> !map: the function must return a number, a string, or a row or column of them for each element, got Record

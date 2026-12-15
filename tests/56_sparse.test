@@ -49,7 +49,7 @@ sparse([0, 5; 3, 0]) + 1
 sparse([0, 5; 3, 0]) * sparse([0, 5; 3, 0])
 => !not in the founding kernel set
 sparse([0, 5; 3, 0]) \ [1; 2]
-=> !sparse \ is not in the founding kernel set
+=> [0.666667; 0.2]
 sparse([0, 5; 3, 0]) / 0
 => !would densify
 sparse([0, 5; 3, 0]) == sparse([0, 5; 3, 0])

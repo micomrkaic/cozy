@@ -56,6 +56,9 @@ int main(void)
     CHECK(cozy_ok() && Q && r == 5 && c == 2 && fabs(Q[1 * 2 + 1] + 0.1275 * lam) < 1e-12, "a model solved in Cozy reads back as Gali's closed form");
     CHECK(!strcmp(cozy_eval("% a package as text\nlet twice = fn x -> 2 * x;\n% its second function\nlet thrice = fn x -> 3 * x;\ntwice(thrice(1))"), "6\n"),
           "a file's text, comments and all, evaluates in one call");
+    /* pmap's workers are other processes: what their calls print is carried back and lands in this buffer, in order */
+    CHECK(!strcmp(cozy_eval("pmap(fn x -> ( print(\"at\", x); x * 2 ), [1, 2, 3], 3)"), "at 1\nat 2\nat 3\n[2, 4, 6]\n") && cozy_ok(),
+          "what pmap's workers print arrives in the embedder's buffer, in order");
     for (int i = 0; i < 2000; i++) cozy_eval("let big = zeros(40, 40) + 1;");
     const double *big = cozy_matrix("big", &r, &c);
     CHECK(big && r == 40 && big[1599] == 1, "two thousand evaluations later the session is intact");

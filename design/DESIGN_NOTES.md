@@ -1913,3 +1913,191 @@ ones; a parameter derivative against a central difference of DOP853).
 ALSO FOUND: as_dual and as_hdual were not total (as_hdual of a Dual read its
 bits as an integer); map_binary refused strings as "min/max" on behalf of
 fifteen builtins. Both fixed.
+
+### 41.5 — table.cz — SHIPPED 0.1.80
+(the hole: "No join, no group-by, no sort-by on tables.")
+DECIDED:
+  No table kind. Entry 6 rejected lists and arrays of records, and
+  readtable has returned a record of columns since it was written; that IS
+  the table. table.cz is nine functions on such records: nrows, rows,
+  select, rename, sortby, groupby, join, stack, view. In Cozy, on order and
+  match (0.1.76), which were built for this.
+  Plain names, as set.cz has, not a `table.` record: these are verbs the
+  user types all day.
+  groupby's summaries are a RECORD OF FUNCTIONS of the group's sub-table:
+  {mean_gdp = fn g -> mean(g.gdp)}. One concept instead of a vocabulary of
+  aggregation names, and a summary can use several columns (a weighted
+  mean, first-to-last growth), which a (column, function) pair cannot.
+  Without summaries: the count, n.
+  join: inner by default, "left", "outer". Many-to-many gives every pair.
+  Row order is a's order, each row with its matches in b's order (what
+  pandas does for inner and left; for outer pandas sorts by key and Cozy
+  appends b's unmatched rows, so an outer join begins with the left join).
+  A non-key column present in both tables is REFUSED, not suffixed _x/_y:
+  the user names things, with rename.
+  Missing keys: in groupby they form one group (SQL, dplyr). In join they
+  match nothing, not each other (SQL; pandas matches nan to nan, which is
+  how a merge on a dirty key silently multiplies rows).
+  Missing values made by a left or outer join: nan (an Int column becomes
+  Float only when it must) and "". A date or Bool column that would need
+  one is refused; there is no missing date.
+  A field holding one plain value is a column of one row, so the literal
+  {c = "SI", gdp = 70} is a table.
+  The printer is view, not show: symb.cz exports show, and a second load
+  would have replaced it silently. (Packages do not detect export
+  collisions: noted, not solved here.)
+  view writes whole numbers in full whatever format() is; otherwise it
+  prints as the session prints.
+FOUND ON THE WAY: the language has no kind predicate. The package asks
+"can one more string be put under this column?" (try of a concatenation),
+which also works on an empty column, where arithmetic tests pass vacuously
+for every kind. A kind(x) builtin is the honest fix; it needs a ruling on
+names and is not in this piece.
+VERIFIED: tests/ref_table.py against pandas (199 comparisons, cell for
+cell; inner and left joins row for row), tests/114_table.test.
+MEASURED (200000 rows): sortby on two keys 0.12 s; groupby into 5000 groups
+0.11 s; join against 5000 keys 0.17 s; outer 0.19 s.
+
+### 41.6 — distributions over arrays — SHIPPED 0.1.81
+(the hole: "norm.pdf(x, 0, 1) wants a scalar.")
+DECIDED:
+  Every pdf, pmf, cdf, inv, logpdf, logpmf of the sixteen distributions
+  takes arrays, for x AND for each parameter: arrays of one shape, a number
+  going with every element (the language's own rule for elementwise
+  operators, so nothing new to learn). The result has that shape; numbers
+  in, a number out. rand is unchanged (it already returns a column).
+  Parameter arrays are not a luxury: a regression's likelihood is
+  sum(norm.logpdf(y, X * b, s)), a mean for every observation.
+  ONE code path for numbers and arrays. The densities and their logs are
+  array formulas with masks (pick) where the scalar code had `if`: a point
+  outside the support is 0 (or -inf) in its own element. The formula is
+  evaluated at a harmless stand-in there (ln(1), not ln(-1), which would
+  turn the whole array complex) and the mask chooses afterwards. Cost: a
+  call with one x is about twice as slow as it was (0.4 against 0.2
+  microseconds), accepted for not having two implementations to keep
+  equal.
+  Where there is no array formula, an element at a time (dist_over): the
+  quantiles found by fzero or integer bisection, and the distribution
+  functions that need betainc with varying parameters (the builtin takes an
+  array only for x) or a sum (hyper). The scalar kernels of those are the
+  0.1.71 code, untouched.
+  Parameter checks: a pdf or cdf refuses if ANY element of a parameter is
+  out of range (naming the array); a log density returns -inf in the
+  elements that are, as before for scalars, because in a posterior the
+  parameters are what is sampled.
+VERIFIED: tests/ref_dist.py gained a group: 836 array calls (columns, rows,
+matrices, parameter arrays, one x with parameter arrays; arguments outside
+the support, non-integers, inf, nan), each required to equal one call per
+element EXACTLY. One call per element is what the older groups compare
+with scipy, so their agreement carries over. The group was shown to fail
+(a factor 1 + 1e-15 gives 671 mismatches).
+MEASURED: norm.logpdf on a million points 0.06 s (0.19 s as a map over the
+old scalar function); poisson.logpmf 0.2 microseconds an element; binom.cdf
+0.65; student.inv 5.6.
+NOT DONE: betainc and gammainc with dual numbers (derivatives of the
+gamma- and beta-family distribution functions by their parameters).
+
+### 41.7 — the sparse direct solve; eigs — SHIPPED 0.1.82
+OVERRIDE of entry 1 and of the decline recorded at 0.1.5x ("sparse \ is not
+in the founding kernel set": solvers are packages on S * v). The decline was
+right about cost and wrong about need: cg solves symmetric positive
+definite systems only, and a user with a banded unsymmetric system had
+dense(S) \ b or nothing.
+DECIDED, the solve:
+  S \ B for a real square sparse S: splu.c, the left-looking LU of Gilbert
+  and Peierls (CSparse's algorithm) with threshold partial pivoting (the
+  diagonal is kept if within a tenth of the largest candidate), on a
+  reverse Cuthill-McKee ordering of A + A'. Own code, no library, as every
+  kernel here. RCM and not minimum degree: seventy lines against four
+  hundred, never bad, and the honest limit is written down with numbers.
+  lu(S) returns the factors as VALUES, {L, U, p, q} with sparse L and U,
+  and lusolve(F, B) solves from them: "factor once, solve many" without an
+  opaque handle kind. lusolve checks the record (triangular with a full
+  diagonal, p and q permutations) before it substitutes, because a record
+  is something a user can build.
+  Refused: complex sparse, rectangular, a sparse right-hand side.
+DECIDED, eigenvalues:
+  eigs(A, k[, sigma[, opts]]) in sparselin.cz, IN COZY: Krylov-Schur on
+  S * v (or on lusolve for a shift), the dense work by eig, schur and
+  ordschur. sigma = inf, the default, reads "nearest infinity": largest.
+  A symmetric matrix stays real (eigenvectors of the projection); any
+  other goes through the complex Schur form.
+  A restart keeps the wanted k and half of the rest (Stewart); the search
+  space is 20 or 2k + 2 for a symmetric matrix, 40 or 4k otherwise
+  (measured: on a hard unsymmetric case 20 took 627 restarts and 18 s, 40
+  took 54 and 7 s).
+  The start vector is deterministic noise, not ones or a sine (which are
+  orthogonal to many eigenvectors of structured matrices), and not rand
+  (the session's stream is the user's).
+  A SETTLED ANSWER IS CONFIRMED before it is returned: see the trap almanac
+  (0.1.82). Cost: an easy problem takes two passes instead of one.
+VERIFIED by tests/ref_sparse.py: the solve against SuperLU on eight
+structures (to 0.015 of 100 cond eps), backward error 7e-16, L U = A[p, q]
+to 1.5e-15, singular matrices refused; eigs against dense eig on eight
+jobs (largest, smallest, shifted, complex shift; sparse and dense), the
+wanted SET to 1.3e-11.
+MEASURED and written into KNOWN_LIMITATIONS: grids, a long tridiagonal
+system, and a random matrix that no ordering saves (SuperLU's times beside
+ours).
+
+### 41.8 — pmap: map in forked processes — SHIPPED 0.1.83
+RULED (owner): pmap by forked processes, not threads in the interpreter
+(its values are reference-counted without locks, its state is in statics).
+DECIDED:
+  pmap(f, xs[, workers]) IS map(f, xs). One sentence carries the design:
+  what it accepts, what it returns, what it refuses and in which words,
+  and the order in which a user sees printing, refusals and raises are
+  map's, because the results are put together by map's own Collect, in the
+  order of the elements, as they become complete in that order.
+  A worker is fork(): it has the session for nothing (the function, what it
+  captured, globals, packages), so nothing is serialized TO a worker and no
+  function ever has to be. Only results cross, and a result is what an
+  array holds, so the wire format is a tagged copy of memory between two
+  images of one program. No shared memory, no thread, no lock.
+  Elements are dealt round (k mod W). No queue, no stealing: a worker
+  needs no word from the parent after it starts, which is what makes the
+  parent a plain reader of pipes.
+  Random numbers: one draw from the session's generator, and each call
+  seeded from that draw and the element's POSITION (splitmix64 of base +
+  k * golden ratio). Not per worker: an answer that changed with the number
+  of cores would make every simulation unrepeatable on another machine.
+  What a call prints is captured in the worker and written by the parent in
+  element order: it then reaches the pager and an embedder's buffer, which
+  a worker's own stdout would not, and reads as map's output does.
+  A raise is reported as "pmap: element k: message", k the FIRST in element
+  order; workers past k are killed, workers before it are waited for (an
+  earlier raise would be the one to report).
+  Ctrl-C: SIGINT is blocked in the parent for the length of the job and
+  looked for ten times a second; the workers are killed and reaped, memory
+  freed, and only then is the signal let through.
+OVERRIDE of the plan's own line ("refuse politely in the browser"). Where
+there is nothing to fork (emscripten), and inside a worker, pmap makes the
+calls in sequence, each seeded as it would have been. Reason: a script
+with pmap in it then runs everywhere and gives the same numbers, the
+manual's transcripts and the goldens run in the wasm suite (which is how
+the forked and sequential paths are held to each other: 62 goldens, one
+answer), and a function that uses pmap inside can be handed to pmap. A
+refusal would have bought none of that. Owner's to overrule.
+EXTENSION of map, made because pmap is map: a row or a column returned for
+an element is one row of the answer (n x m). Without it a replication
+could return one number. A reduction (sum[k = ...], (x ~> f) |> r) still
+refuses arrays: sum of that matrix is one number, which is not what the
+line says. Records do not come back (no array of records: entry 41's
+NOT BUILT).
+FIXED IN PASSING, in map (found by reading Collect for the above): a
+complex among duals was stored as a dual (2i became 2eps); a date among
+numbers made dates of the numbers. Both are now refused, as the matrix
+literal refuses them.
+REJECTED:
+  threads                       ruled out above.
+  a worker pool kept between calls   state to go stale; fork is 0.3 ms.
+  dynamic scheduling            needs a channel to each worker; measure a
+                                job that suffers first.
+  sending closures to workers   fork already did.
+  streams per worker            answers would depend on the core count.
+CHECKED: tests/ref_pmap.py, pmap against map on generated cases (950
+comparisons: every kind, shape, raise and refusal; random jobs equal for
+1, 2, 3, 5 and all workers); it found one disagreement, in map (a Record
+among rows was called "a single value"). tests/run_pmap.py: output order,
+Ctrl-C at a terminal, an interrupt to the session alone, a killed worker,
+no worker left. Both validated by breaking the thing they check.

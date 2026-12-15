@@ -1,0 +1,139 @@
+# pmap(f, xs[, workers]) (0.1.83): map, with the calls shared among worker processes. In the browser, and inside a
+# worker, the calls are made in sequence, each on the stream it would have had: every line here gives the same answer there.
+# --- it is map: the same answers, shapes and kinds ---
+pmap(fn x -> x^2, [1, 2, 3, 4, 5])
+=> [1, 4, 9, 16, 25]
+pmap(fn x -> x / 2, [1, 2; 3, 4])
+=> [0.5, 1; 1.5, 2]
+pmap(fn x -> x^2, [1; 2; 3], 2)
+=> [1; 4; 9]
+pmap(sqrt, [4, 9, 16])
+=> [2, 3, 4]
+pmap(fn s -> s + "!", ["a"; "b"; "c"])
+=> ["a!"; "b!"; "c!"]
+pmap(fn x -> x > 2, [1, 2, 3, 4])
+=> [false, false, true, true]
+pmap(fn x -> date("2024-01-01") + x, [1, 2])
+=> [2024-01-02, 2024-01-03]
+pmap(fn x -> dual(x, 1)^2, [1, 2, 3])
+=> [1+2eps, 4+4eps, 9+6eps]
+pmap(fn x -> sqrt(-x + 0i), [1, 4])
+=> [1i, 2i]
+pmap(fn x -> if x == 1 then 1 else 2.5 end, [1, 2])
+=> [1, 2.5]
+pmap(fn x, y = 10 -> x + y, [1, 2])
+=> [11, 12]
+pmap(fn x -> x, [])
+=> []
+let x = rand(7, 3); let f = fn v -> exp(v) / (1 + v^2); all(all(pmap(f, x) == map(f, x)))
+=> true
+let n = 20000; let a = pmap(fn i -> i * 2, 1 : n); [numel(a), sum(a) - n * (n + 1)]
+=> [20000, 0]
+# a row or a column from f is a row of the answer, as in map: a replication returns its estimates
+pmap(fn x -> [x, x^2, x^3], [1, 2, 3, 4])
+=> [1, 1, 1; 2, 4, 8; 3, 9, 27; 4, 16, 64]
+pmap(fn x -> [x; -x], [1, 2; 3, 4], 3)
+=> [1, -1; 2, -2; 3, -3; 4, -4]
+pmap(fn s -> [s, s + s], ["a", "b"])
+=> ["a", "aa"; "b", "bb"]
+let big = pmap(fn i -> i * ones(1, 100000), [1, 2, 3]); [size(big), sum(big[2, :]), big[3, 100000]]
+=> [3, 100000, 200000, 3]
+let t = pmap(fn i -> ( let s = ""; for k = 1 : i do s = s + "ab" end; s ), [1, 2, 40000]); [length(t[1]), length(t[3])]
+=> [2, 80000]
+# --- a worker has the session as it stood: what f captured, the globals, the loaded packages ---
+let g = 5; let h = fn x -> x + g; pmap(fn x -> h(x) * 2, [1, 2])
+=> [12, 14]
+load("dist"); pmap(fn x -> round(1e4 * norm.cdf(x, 0, 1)), [-1.96, 0, 1.96])
+=> [250, 5000, 9750]
+let A = [4, 1; 1, 3]; pmap(fn s -> det(A + s * eye(2)), [0, 1, 2])
+=> [11, 19, 29]
+let A = rand(60, 60) + 60 * eye(60); let e = pmap(fn i -> max(abs((A + i * eye(60)) * inv(A + i * eye(60)) - eye(60))), [1, 2, 3, 4]); all(e < 1e-12)
+=> true
+# at a size where a threaded BLAS uses its threads in the session, before the workers start and in them
+let A = rand(200, 200) + 200 * eye(200); let P = inv(A); let e = pmap(fn i -> max(abs((A + i * eye(200)) * inv(A + i * eye(200)) - eye(200))), 1 : 4); [all(e < 1e-12), max(abs(inv(A) - P)) == 0]
+=> [true, true]
+# --- random numbers: each call has a stream of its own, by the element's position ---
+# so the answer is the same whatever the number of workers, and no two calls draw the same numbers
+rng(1); let a = pmap(fn i -> rand(), 1 : 6, 1); rng(1); let b = pmap(fn i -> rand(), 1 : 6, 2); rng(1); let c = pmap(fn i -> rand(), 1 : 6, 5); [all(a == b), all(a == c)]
+=> [true, true]
+rng(1); let a = pmap(fn i -> rand(), 1 : 50); numel(unique(a))
+=> 50
+rng(1); let a = pmap(fn i -> randn(), 1 : 4); rng(1); let b = pmap(fn i -> randn(), 1 : 4); all(a == b)
+=> true
+# pmap takes one draw from the session's stream, whatever the size of the job: two in a row differ, and what follows is the same
+rng(1); let a = pmap(fn i -> rand(), 1 : 4); let b = pmap(fn i -> rand(), 1 : 4); any(a == b)
+=> false
+rng(3); let u = rand(); let p = pmap(fn i -> rand(), 1 : 2); let v = rand(); rng(3); let u2 = rand(); let q = pmap(fn i -> rand(), 1 : 900); let v2 = rand(); [u == u2, v == v2]
+=> [true, true]
+rng(1); pmap(fn i -> round(1e6 * rand()), 1 : 3)
+=> [677980, 225476, 7483]
+rng(1); let m = pmap(fn i -> mean(randn(2000, 1)), 1 : 40); [abs(mean(m)) < 0.02, abs(std(m) - 1 / sqrt(2000)) < 0.01]
+=> [true, true]
+# --- a pmap inside a pmap: the inner one runs in its worker, in sequence, with the same streams ---
+pmap(fn x -> pmap(fn y -> y + x, [1, 2]), [10, 20])
+=> [11, 12; 21, 22]
+rng(1); let a = pmap(fn i -> pmap(fn j -> randn(), [1, 2, 3]), [1, 2]); rng(1); let b = pmap(fn i -> pmap(fn j -> randn(), [1, 2, 3]), [1, 2], 1); all(all(a == b))
+=> true
+# --- a call that raises: the first in the order of the elements, named; the rest are not waited for ---
+pmap(fn x -> if x == 3 then error("no threes") else x end, [1, 2, 3, 4])
+=> !pmap: element 3: no threes
+pmap(fn x -> if x >= 3 then error("no " + str(x)) else x end, [1, 2, 3, 4, 5, 6], 3)
+=> !pmap: element 3: no 3
+pmap(fn x -> chol([1, 2; 2, x])[2, 2], [5, 1])
+=> !pmap: element 2: chol: matrix is not positive definite
+# whichever comes first in the order of the elements is the one reported, a raise or a result that cannot share the array:
+# what map says, since map meets them in that order
+pmap(fn x -> if x == 1 then eye(2) else error("second") end, [1, 2])
+=> !pmap: the function returned a 2x2 matrix — what it returns for an element becomes one row of the answer, so it must be a row or a column
+map(fn x -> if x == 1 then eye(2) else error("second") end, [1, 2])
+=> !map: the function returned a 2x2 matrix — what it returns for an element becomes one row of the answer, so it must be a row or a column
+pmap(fn x -> if x == 1 then error("first") else eye(2) end, [1, 2])
+=> !pmap: element 1: first
+map(fn x -> if x == 1 then error("first") else eye(2) end, [1, 2])
+=> !first
+pmap(fn x -> if x == 3 then "s" else if x == 5 then error("fifth") else x end end, 1 : 6, 3)
+=> !pmap: the function returned strings for some elements and numbers for others
+pmap(fn x -> undefined_name + x, [1, 2])
+=> !pmap: element 1: undefined name 'undefined_name'
+pmap(fn x, y -> x + y, [1, 2])
+=> !pmap: element 1: function expects 2 argument(s), got 1
+try(fn -> pmap(fn x -> error("boom"), [1, 2])).error
+=> "pmap: element 1: boom"
+try(fn -> pmap(fn x -> x, [1, 2])).value
+=> [1, 2]
+rng(5); let r = try(fn -> pmap(fn x -> error("boom"), [1, 2])); let v = rand(); rng(5); let w = rand(); let v2 = rand(); v == v2
+=> true
+# --- what cannot share an array: map's refusals, word for word ---
+pmap(fn x -> {a = x}, [1, 2])
+=> !pmap: the function must return a number, a string, or a row or column of them for each element, got Record
+pmap(fn x -> fn y -> y, [1, 2])
+=> !pmap: the function must return a number, a string, or a row or column of them for each element, got Closure
+pmap(fn x -> sparse([x]), [1, 2])
+=> !pmap: the function must return a number, a string, or a row or column of them for each element, got Sparse
+pmap(fn x -> eye(2), [1, 2])
+=> !pmap: the function returned a 2x2 matrix — what it returns for an element becomes one row of the answer, so it must be a row or a column
+pmap(fn x -> if x == 1 then 1 else "a" end, [1, 2])
+=> !pmap: the function returned strings for some elements and numbers for others
+pmap(fn x -> if x == 1 then true else 2 end, [1, 2])
+=> !pmap: the function returned Bool for some elements and numbers for others
+pmap(fn x -> if x == 1 then [1, 2] else [1, 2, 3] end, [1, 2])
+=> !pmap: the function returned 2 values for one element and 3 for another — the rows of the answer must be as long as each other
+pmap(fn x -> if x == 1 then [1, 2] else 3 end, [1, 2])
+=> !pmap: the function returned an array for some elements and a single value for others
+pmap(fn x -> if x == 1 then dual(1, 1) else 2i end, [1, 2])
+=> !pmap: the function returned complex numbers for some elements and duals for others — dual and complex do not mix
+# --- the arguments ---
+pmap(3, [1, 2])
+=> !pmap: the first argument is a function of one element, got Int
+pmap(fn x -> x, 3)
+=> !pmap: the second argument must be an Array, got Int
+pmap(fn x -> x, [1, 2], 0)
+=> !pmap: the number of workers must be from 1 to 256, got 0
+pmap(fn x -> x, [1, 2], 257)
+=> !pmap: the number of workers must be from 1 to 256, got 257
+pmap(fn x -> x, [1, 2], 2.0)
+=> !pmap: the number of workers must be an Int — int(x) makes an Int of a whole Float
+pmap(fn x -> x, [1, 2], "all")
+=> !pmap: the number of workers must be an Int
+pmap(fn x -> x, [1, 2, 3], 256)
+=> [1, 2, 3]

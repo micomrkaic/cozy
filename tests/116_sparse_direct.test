@@ -1,0 +1,112 @@
+# The sparse direct solve and eigs (0.1.82). Checked against SuperLU and ARPACK (scipy) by tests/ref_sparse.py.
+# S \ b: sparse LU with pivoting; a column or several; the answer is dense and equals the dense solve
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); S \ [1; 2; 3]
+=> [0.222222; 0.111111; 1.44444]
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); max(abs(S \ [1; 2; 3] - dense(S) \ [1; 2; 3])) < 1e-15
+=> true
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); S \ [1, 0; 2, 1; 3, 0]
+=> [0.222222, -0.111111; 0.111111, 0.444444; 1.44444, -0.222222]
+sparse([0, 5; 3, 0]) \ [1; 2]
+=> [0.666667; 0.2]
+# a zero diagonal forces row exchanges; a permutation matrix is solved exactly
+sparse([0, 2, 0; 0, 0, 3; 4, 0, 0]) \ [2; 3; 4]
+=> [1; 1; 1]
+sparse([0, 1; 1, 0]) \ [3; 5]
+=> [5; 3]
+# whole numbers in, a 1x1 system, the identity
+sparse([2]) \ [6]
+=> [3]
+speye(3) \ [1; 2; 3]
+=> [1; 2; 3]
+# a larger one: 400 unknowns, residual at rounding
+rng(3); let n = 400; let A = sprand(n, n, 0.01) + 4 * speye(n); let b = randn(n, 1); max(abs(A * (A \ b) - b)) < 1e-12
+=> true
+# lu(S) of a sparse matrix: {L, U, p, q} with S[p, q] = L U, L and U sparse and triangular; lusolve reuses it
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); fields(lu(S))'
+=> ["L", "U", "p", "q"]
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); let F = lu(S); max(max(abs(dense(F.L) * dense(F.U) - dense(S)[F.p, F.q]))) < 1e-15
+=> true
+let S = sparse([0, 2, 0; 0, 0, 3; 4, 0, 0]); let F = lu(S); [sort(F.p)', sort(F.q)']
+=> [1, 2, 3, 1, 2, 3]
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); let F = lu(S); max(abs(lusolve(F, [1; 2; 3]) - S \ [1; 2; 3])) < 1e-15
+=> true
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); let F = lu(S); size(lusolve(F, eye(3)))
+=> [3, 3]
+let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]); max(max(abs(dense(S) * lusolve(lu(S), eye(3)) - eye(3)))) < 1e-15
+=> true
+fields(lu([4, 3; 6, 3]))'
+=> ["L", "U", "p"]
+# singular: structurally (a zero row) and numerically (two equal rows)
+sparse([1, 2; 0, 0]) \ [1; 2]
+=> !left division: matrix is singular
+sparse([1, 2; 1, 2]) \ [1; 2]
+=> !left division: matrix is singular
+lu(sparse([1, 2; 2, 4]))
+=> !lu: the sparse matrix is singular
+# refusals: what is on the right, shapes, complex, and a record that is not a factorization
+sparse([1, 2; 3, 4]) \ [1; 2; 3]
+=> !left division: dimensions disagree: the matrix is 2x2 and the right-hand side has 3 rows
+sparse([1, 2; 3, 4]) \ 3
+=> !sparse \ solves S x = b for a dense b (a column, or a matrix of right-hand sides)
+sparse([1, 2; 3, 4]) \ sparse([1, 2; 3, 4])
+=> !sparse \ solves S x = b for a dense b (a column, or a matrix of right-hand sides)
+[1, 2; 3, 4] \ sparse([1, 2; 3, 4])
+=> !sparse \ solves S x = b for a dense b (a column, or a matrix of right-hand sides) — the sparse matrix goes on the left
+sparse([1, 2i; 3, 4]) \ [1; 2]
+=> !left division: a complex sparse matrix is not supported — dense(S) if it fits in memory
+sparse([1, 2; 3, 4]) \ ["a"; "b"]
+=> !left division: the right-hand side must be real numbers, got String elements
+sparse([1, 2, 3; 4, 5, 6]) \ [1; 2]
+=> !left division: the sparse matrix must be square (got 2x3)
+sparse([1, nan; 3, 4]) \ [1; 2]
+=> !left division: the sparse matrix has a nan or inf entry
+lusolve(3, [1; 2])
+=> !lusolve: the first argument is the record lu(S) returns for a sparse S: {L, U, p, q}
+lusolve(lu([1, 2; 3, 4]), [1; 2])
+=> !lusolve: this is the factorization of a dense matrix — solve with A \ b
+let F = lu(sparse([4, 1; 1, 3])); lusolve({L = F.U, U = F.L, p = F.p, q = F.q}, [1; 2])
+=> !lusolve: L is not lower triangular with a nonzero diagonal (row 1)
+let F = lu(sparse([4, 1; 1, 3])); lusolve({L = F.L, U = F.U, p = [1; 1], q = F.q}, [1; 2])
+=> !lusolve: p and q must each be a permutation of 1..2
+let F = lu(sparse([4, 1; 1, 3])); lusolve({L = F.L, U = F.U, p = [1.0; 2.0], q = F.q}, [1; 2])
+=> !lusolve: p and q must each be a permutation of 1..2
+let F = lu(sparse([4, 1; 1, 3])); lusolve(F, [1; 2; 3])
+=> !lusolve: dimensions disagree: the matrix is 2x2 and the right-hand side has 3 rows
+# eigs: a few eigenvalues by Krylov-Schur. Largest by default, real for a symmetric matrix
+load("sparselin"); format(8); eigs(sparse([2, 1, 0; 1, 3, 1; 0, 1, 4]), 1).values
+=> [4.7320508]
+load("sparselin"); format(8); eigs([2, 1, 0; 1, 3, 1; 0, 1, 4], 2).values'
+=> [4.7320508, 3.0000000]
+load("sparselin"); fields(eigs(sparse([2, 1, 0; 1, 3, 1; 0, 1, 4]), 1))'
+=> ["values", "vectors", "iters", "converged"]
+# nearest a shift (0 for the smallest): shift and invert on the sparse factorization
+load("sparselin"); format(8); eigs(sparse([2, 1, 0; 1, 3, 1; 0, 1, 4]), 2, 0).values'
+=> [1.2679492, 3.0000000]
+load("sparselin"); format(8); eigs(sparse([2, 1, 0; 1, 3, 1; 0, 1, 4]), 1, 2.9).values
+=> [3.0000000]
+# the 1-D Laplacian of size 400 against its closed form, largest and smallest; the vectors are eigenvectors of unit length
+load("sparselin"); let n = 400; let T = sparse([(1 : n)'; (1 : n - 1)'; (2 : n)'], [(1 : n)'; (2 : n)'; (1 : n - 1)'], [2 * ones(n, 1); -ones(n - 1, 1); -ones(n - 1, 1)], n, n); let r = eigs(T, 3); [r.converged, max(abs(r.values - (2 - 2 * cos((n : -1 : n - 2)' * pi / (n + 1))))) < 1e-9]
+=> [true, true]
+load("sparselin"); let n = 400; let T = sparse([(1 : n)'; (1 : n - 1)'; (2 : n)'], [(1 : n)'; (2 : n)'; (1 : n - 1)'], [2 * ones(n, 1); -ones(n - 1, 1); -ones(n - 1, 1)], n, n); let r = eigs(T, 3, 0); let x = r.vectors[:, 1]; [max(abs(r.values - (2 - 2 * cos((1 : 3)' * pi / (n + 1)))) ./ r.values) < 1e-9, max(abs(T * x - r.values[1] * x)) < 1e-10, abs(sum(x .* x) - 1) < 1e-12]
+=> [true, true, true]
+# an eigenvalue that occurs twice is found twice: a Krylov space from one vector holds one copy, and the answer is not accepted until a fresh direction has failed to change it (diag(5, 5, 4, 3, 2, 1, ...))
+load("sparselin"); let d = [5; 5; 4; (30 : -1 : 1)' / 10]; let D = sparse((1 : 33)', (1 : 33)', d, 33, 33); eigs(D, 3).values'
+=> [5, 5, 4]
+load("sparselin"); eigs(speye(30), 3).values'
+=> [1, 1, 1]
+# a matrix that is not symmetric: complex eigenvalues come in pairs, and the residual is small
+load("sparselin"); let A = [0, -2, 0; 2, 0, 0; 0, 0, 1]; let r = eigs(sparse(A), 2); [sort(imag(r.values))', max(max(abs(A * r.vectors - r.vectors * diag(r.values))))] - [-2, 2, 0] < 1e-9
+=> [true, true, true]
+load("sparselin"); rng(2); let A = randn(60, 60); let r = eigs(A, 5); let e = eig(A).values; let o = order(abs(e), "desc"); [r.converged, max(abs(sort(abs(r.values)) - sort(abs(e[o[1 : 5, 1]])))) < 1e-8]
+=> [true, true]
+# refusals
+load("sparselin"); eigs(sparse([1, 2, 3; 4, 5, 6]), 1)
+=> !eigs: the matrix must be square (got 2x3)
+load("sparselin"); eigs(speye(3), 4)
+=> !eigs: the number of eigenvalues must be a whole number from 1 to 3
+load("sparselin"); eigs(speye(3), 0)
+=> !eigs: the number of eigenvalues must be a whole number from 1 to 3
+load("sparselin"); eigs(sparse([0, 1; 1, 0]), 1, 1)
+=> !eigs: A - sigma I cannot be factored (lu: the sparse matrix is singular); if sigma is an eigenvalue, move it a little
+load("sparselin"); eigs(speye(30), 2, inf, {m = 2})
+=> !eigs: opts.m, the size of the search space, must be a whole number above k

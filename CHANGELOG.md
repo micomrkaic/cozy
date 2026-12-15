@@ -1,5 +1,121 @@
 # Cozy changelog
 
+## 0.1.83 — pmap: map on all the cores
+
+Piece 8 of design entry 41.
+
+### Added
+- **`pmap(f, A)`**: `map(f, A)` with the calls shared among worker
+  processes, one per core (`pmap(f, A, workers)` to say how many). Each
+  worker starts as a copy of the session, so `f` sees every global,
+  captured value and loaded package it would see in `map`; only results
+  come back. Eight calls of a 3-million-step loop: 1.10 s in `map`,
+  0.56 s on two cores.
+- **Random numbers by position.** Each call draws from a stream fixed by
+  `rng` and the element's place in `A`: the answer is the same on one
+  worker or sixteen, and on another machine.
+- **A row or a column from `f` is a row of the answer**, in `map` and in
+  `pmap`: `map(fn x -> [x, x^2], [1, 2, 3])` is a 3 x 2 matrix. A
+  replication returns its estimates and the simulation comes back as a
+  matrix. (A reduction, `sum[k = 1:n] ...`, still wants numbers.)
+- A call that raises is reported with its element (`pmap: element 4:
+  ...`), the first in the order of the elements, and the other workers
+  are stopped. What the calls print appears in the order of the elements.
+  Ctrl-C stops the job and leaves no worker behind.
+- In the browser, and inside a worker, `pmap` makes the calls in
+  sequence on the same streams: the same numbers, no faster.
+
+### Fixed
+- `map` stored a complex result among duals as a dual (`2i` became
+  `2eps`), and made dates of numbers returned among dates. Both are
+  refused now, as a matrix literal refuses them.
+
+### Limits worth knowing
+- What a call changes (a global it assigns) stays in its worker. Results
+  are numbers, strings, or rows of them; not Records.
+- Starting costs 0.3 ms and each element half a microsecond: `pmap` is
+  for calls that do real work.
+- No Windows build (WSL is Linux).
+
+Checked against `map` itself on 950 generated cases
+(`tests/ref_pmap.py`), and from outside the session for interrupts and
+killed workers (`tests/run_pmap.py`). 3329 goldens (3224); 215 builtins
+(214).
+
+## 0.1.82 — the sparse direct solve; a few eigenvalues
+
+Piece 7 of design entry 41.
+
+### Added
+- **`S \ b` for a sparse `S`**: a direct solve by sparse LU with pivoting
+  (it used to be refused). `b` is a dense column or a matrix of right-hand
+  sides. A tridiagonal system of 200000 unknowns takes 0.02 s; a 200 x 200
+  grid, 40000 unknowns, one second.
+- **`lu(S)`** of a sparse matrix returns `{L, U, p, q}` with sparse factors,
+  and **`lusolve(F, B)`** solves from them, so one factorization serves
+  many right-hand sides.
+- **`eigs(A, k)`** in sparselin.cz: the `k` eigenvalues of largest
+  magnitude, and their eigenvectors, of a sparse or dense matrix;
+  **`eigs(A, k, sigma)`** the `k` nearest `sigma` (0 for the smallest).
+  An eigenvalue that occurs twice is returned twice.
+
+### Limits worth knowing
+- Real square sparse matrices. The ordering keeps fill inside a band, so
+  banded and grid problems are fast and a matrix with nonzeros scattered at
+  random is not (nor is it in SuperLU): use `cg` there.
+- `eigs` on a matrix that is not symmetric, with eigenvalues close
+  together, can take seconds where ARPACK takes tenths.
+
+Checked against SuperLU and ARPACK (SciPy) by `tests/ref_sparse.py`.
+3224 goldens (3175); 214 builtins (213).
+
+## 0.1.81 — the distributions take arrays
+
+Piece 6 of design entry 41.
+
+### Changed
+- **Every `pdf`, `pmf`, `cdf`, `inv`, `logpdf` and `logpmf` in dist.cz takes
+  arrays**, for `x` and for each parameter (arrays of one shape; a number
+  goes with every element). `norm.pdf([-1, 0, 1], 0, 1)` is three
+  densities; `sum(norm.logpdf(y, X * b, s))` is a regression's log
+  likelihood, and dual numbers pass through it. A million normal log
+  densities take 0.06 s, where mapping the old function over them took
+  0.19 s.
+- A point outside the support is 0 (or `-inf` for a log density) in its
+  own element. `pdf`, `pmf` and `cdf` refuse a parameter that is out of
+  range anywhere in an array; the log densities return `-inf` there, as
+  they did for a single value.
+- A call with one `x` costs about twice what it did (0.4 microseconds for
+  `norm.logpdf`): numbers and arrays share one implementation.
+
+Values are unchanged: `tests/ref_dist.py` agrees with SciPy as before, and
+836 array calls equal one call per element exactly. 3175 goldens (3136).
+
+## 0.1.80 — table.cz: sort, group, join
+
+Piece 5 of design entry 41.
+
+### Added
+- **table.cz**, a new package for tables, which in Cozy are what
+  `readtable` returns: records of columns. Nine functions:
+  `sortby(t, keys[, dir])` (several keys, each ascending or descending,
+  stable), `groupby(t, keys[, aggs])` (summaries are a record of functions
+  of each group's rows), `join(a, b, keys[, how])` (inner, `"left"`,
+  `"outer"`; several keys; many-to-many), `rows(t, i)`, `select`,
+  `rename`, `stack`, `nrows`, and `view(t[, n])`, which prints a table in
+  aligned columns.
+
+### Fixed
+- The manual said `readtable` rejects a column of text. It has returned
+  one as strings for some time; the paragraph now says so.
+- `reshape` of an empty array passed a null pointer to memcpy (harmless in
+  practice, undefined in C; found by the sanitizer on a table with no
+  rows).
+
+Checked against pandas by `tests/ref_table.py` (199 comparisons). At
+200000 rows: a two-key sort 0.12 s, 5000 groups 0.11 s, a join 0.17 s.
+3136 goldens (3061); 18 packages (17).
+
 ## 0.1.79 — interpolation, systems of equations, differential equations
 
 Piece 4 of design entry 41.

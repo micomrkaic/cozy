@@ -159,6 +159,16 @@ SPECS = {
     ("ode23s(f, tspan, y0)",      "format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0).y'"),
     ("ode23s(f, tspan, y0, opts)", "format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0, {jac = fn t, y -> -1000}).y'"),
   ]),
+  "table": ("load(\"packages/table.cz\"); let t = {c = [\"b\"; \"a\"; \"b\"], v = [1; 2; 3]}; let u = {c = [\"a\"; \"z\"], w = [10; 30]}", [
+    ("nrows(t)",                 "nrows(t)"),
+    ("rows(t, i)",               "rows(t, t.v > 1)"),
+    ("select(t, names)",         "select(t, \"v\")"),
+    ("rename(t, old, new)",      "rename(t, \"v\", \"value\")"),
+    ("sortby(t, keys[, dir])",   "sortby(t, [\"c\", \"v\"], [\"asc\", \"desc\"])"),
+    ("groupby(t, keys[, aggs])", "groupby(t, \"c\", {total = fn g -> sum(g.v)})"),
+    ("join(a, b, keys[, how])",  "join(t, u, \"c\", \"left\")"),
+    ("stack(a, b)",              "stack(t, {c = \"x\", v = 9})"),
+  ]),
   "fred": ("load(\"packages/fred.cz\"); let o = {dir = \"tests/data/fred\"}", [
     ("fred.download(id, opts)", "fred.download(\"gdpc1\", o)"),
     ("fred.series(id, opts)",   "fred.series(\"ICSA\", o).freq"),

@@ -715,3 +715,98 @@ Law. The house law says verify before asserting; the place it gets broken
 is the explanatory sentence, the "because" added to a limitation to make it
 sound understood. An explanation is a claim. If it has not been measured,
 it is marked as a guess or it is cut.
+
+### Trap: the tidy-up that cost a factor of 400 (0.1.80)
+
+groupby on 200000 rows in 5000 groups took 0.09 s. Then a field holding a
+plain value had to count as a one-row column, so every column read became
+tb_get(t, name) = [getfield(t, name)]: correct, three lines, goldens
+unchanged, pandas reference unchanged. The same groupby took 43 s. The
+bracket copies the column, and the read sat inside the per-group loop:
+5000 groups x 3 columns x 200000 rows. It was seen only because the timing
+script was run again for the design note's numbers.
+
+Laws. (1) Goldens and references prove a refactor kept the ANSWERS. They
+say nothing about time. If a release note quotes a timing, the timing
+script is part of the rite: run it after the last change, not after the
+first working version. (2) In Cozy an expression that looks like a
+reference can be a copy ([v], 1.0 * v, v'). Inside a loop over groups,
+rows or steps, anything that touches a whole column is hoisted or it is a
+bug. Normalize once at the door (tb_shape returns the checked table), then
+only index.
+
+### Trap: every test passes on no elements (0.1.80)
+
+"Is this column made of strings?" was try(c + ""), numbers try(1.0 * c),
+Bools try(c & true). On an empty column all three succeed: an operation
+over no elements has nothing to refuse. An empty table (a filter that
+matched nothing) was therefore a table of Bool-string-number columns, and
+groupby called int() on strings. The fix asks a question an empty array
+still answers: can one more element of that kind be concatenated under it
+([c; ""])? A matrix does not mix kinds, and an empty one keeps its kind.
+
+Law. A property test built from "this operation does not fail" is
+vacuously true on empty input. Every such predicate gets a zero-length case
+in its goldens, of each kind, before it is used for a decision.
+
+### Trap: converged, on the wrong set (0.1.82)
+
+eigs of a 22 x 22 grid Laplacian returned five eigenvalues with residuals
+of 1e-11 and converged = true, and one of the five largest was missing: a
+smaller one stood in its place. Every pair returned was an eigenpair. The
+grid's eigenvalues come in equal pairs, a Krylov space grown from one
+vector contains one vector of each eigenspace, and the iteration had
+converged, honestly, on what that space could see.
+
+The first reference check did not catch it: it compared each returned
+value with the nearest true eigenvalue. The second did: it compared the
+SETS, each way. 0.1.79's trap was "converged, at a point that was not a
+root". This is its sibling: every element of the answer is right and the
+answer is wrong.
+
+Laws. (1) Check what was asked for, not what was returned. "Are these
+eigenvalues?" passes; "are these the five largest?" fails. A reference
+comparison of a selection problem is two-sided: nothing returned that
+should not be, and nothing missing that should be. (2) An iteration's
+convergence test sees only the subspace the iteration has explored. Before
+"converged" is reported for a problem whose answer is a SELECTION (the
+largest, the nearest, the first), give the method a direction it has not
+seen and require that the selection does not change. It costs a second
+pass. Charge it. (3) Test matrices with structure the method is blind to:
+repeated eigenvalues, a start vector orthogonal to an eigenvector, a
+spectrum symmetric about zero. Random matrices have none of these, which
+is why the random ones all passed.
+
+### Trap: the pipe somebody else was holding (0.1.83)
+
+pmap stops the workers that are past a raise. It killed them, and then
+waited three seconds: the worker had been inside system("sleep 3"), the
+shell had inherited the worker's end of the result pipe, and the parent
+was reading that pipe to its end. The worker was dead; its end of the pipe
+was not closed until the shell was.
+
+Laws. (1) End-of-file on a pipe means every holder has closed it, not that
+the process you were talking to has gone. Do not wait for end-of-file from
+a process you have killed: close your end. (2) A descriptor a child should
+not hand on is close-on-exec from the moment it exists. (3) "Stopped" is
+tested with a clock: the golden that caught this asked not only for the
+error but that it came in under two seconds.
+
+### Trap: two paths to one answer, and the order they find trouble in (0.1.83)
+
+pmap has a forked path and a sequential one (the browser). On [5, 1] with
+a function whose first result is refused (a matrix) and whose second call
+raises, the forked path reported the raise and the sequential path the
+refusal: the forked parent had every call's outcome before it looked at
+any result. Each message was true. They were different programs.
+
+The native goldens could not see it, there being one path natively; the
+wasm suite ran the same file down the other and did. Then a generated
+comparison against map found a third ordering, in map itself.
+
+Laws. (1) Where one function has two implementations, the same goldens
+run through both, and neither path gets a file of its own except for what
+only it can do. (2) "The same answer" includes which error, when there are
+two to choose from. Take results in the order the simple implementation
+would have met them. (3) The reference for a parallel map is the map:
+generate the cases, compare the transcripts.

@@ -6,7 +6,7 @@
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,
 symbolic differentiation, time series, DSGE models, nowcasting, FRED data, systems of equations,
-differential equations, and a guided tour — all written in Cozy itself.*
+differential equations, tables, and a guided tour — all written in Cozy itself.*
 
 A package is a file of `let` definitions; `load("packages/name.cz")` runs it
 in the current session and its bindings persist. Records of closures act as
@@ -32,9 +32,31 @@ Sixteen distributions and a sampler for the ones you write yourself.
   write down, with `mcmc.ess`, `mcmc.rhat` and `mcmc.summary` to say whether
   the draws can be trusted.
 
-Parameters are explicit: `norm.cdf(x, mu, sigma)`. The functions take one `x`
-at a time; over an array use `~>`. Quantiles with no closed form use bracket
-expansion plus `fzero` on the CDF; the quantile domain is `0 < p < 1`.
+Parameters are explicit: `norm.cdf(x, mu, sigma)`. `x` may be an array, and
+so may each parameter (arrays of one shape; a number goes with every
+element), so a log likelihood is one line: `sum(norm.logpdf(y, X * b, s))`.
+Quantiles with no closed form use bracket expansion plus `fzero` on the CDF;
+the quantile domain is `0 < p < 1`.
+
+```
+cozy> load("packages/dist.cz")
+cozy> norm.pdf([-1, 0, 1], 0, 1)
+[0.241971, 0.398942, 0.241971]
+cozy> binom.cdf(0 : 4, 4, 0.5)
+[0.0625, 0.3125, 0.6875, 0.9375, 1]
+cozy> student.inv([0.9, 0.95, 0.975], 10)
+[1.37218, 1.81246, 2.22814]
+cozy> let y = [1.2; 0.7; 2.9]; let x = [0; 1; 2];
+cozy> sum(norm.logpdf(y, 1 + x, 0.5))
+-4.15737
+cozy> load("packages/autodiff.cz")
+cozy> grad(fn b -> sum(norm.logpdf(y, b[1] + b[2] * x, 0.5)))([1.0; 1.0])'
+[-4.8, -6]
+```
+
+The last line is the gradient of a regression's log likelihood in its
+intercept and slope: dual numbers pass through the log densities, arrays
+and all, which is what `minimize` and `mcmc.metropolis` run on.
 Cross-checked against SciPy and ArviZ (`tests/ref_dist.py`,
 `tests/34_dist.test`, `tests/101_dist_discrete.test`, `tests/102_mcmc.test`).
 
@@ -752,6 +774,8 @@ Rayleigh-quotient estimate (deterministic start; `powerit_from(A, x0)`
 to choose your own). Both also accept dense matrices — anything with `*`
 and a column vector works. The dense-only kernels gate with pointers
 here: `eig(S)` and friends name `sparselin.cz` in their error messages.
+(Since 0.1.82 `S \ b` is also a builtin, a direct sparse solve; `cg` is
+for the systems too large to factor.)
 
 ```
 cozy> load("packages/sparselin.cz")
@@ -768,6 +792,37 @@ true
 CG's finite-termination property is visible above: a 3x3 system converges
 in exactly 3 iterations. The 200x200 line is the trigger workload the
 sparse design waited for, solved without ever forming a dense matrix.
+
+**A few eigenvalues: `eigs`.** `eigs(A, k)` returns the `k` eigenvalues of
+largest magnitude and their eigenvectors, `{values, vectors, iters,
+converged}`, by the Krylov-Schur method (the restarted Arnoldi iteration of
+ARPACK in its modern form), for a sparse or a dense matrix, symmetric or
+not. `eigs(A, k, sigma)` returns the `k` eigenvalues nearest the number
+`sigma` instead (0 for the smallest), by factoring `A - sigma I` once with
+the sparse `lu` and solving at each step.
+
+```
+cozy> load("packages/sparselin.cz")
+cozy> let n = 400; let i = (1 : n)'; let j = (1 : n - 1)';
+cozy> let T = sparse([i; j; j + 1], [i; j + 1; j], [2 * ones(n, 1); -ones(n - 1, 1); -ones(n - 1, 1)], n, n);
+cozy> format(8); eigs(T, 3).values'
+[3.9999386, 3.9997545, 3.9994476]
+cozy> eigs(T, 3, 0).values'
+[6.1377441e-05, 0.00024550600, 0.00055237437]
+cozy> let r = eigs(sparse([0, -2, 0; 2, 0, 0; 0, 0, 1]), 2); abs(r.values)'
+[2.0000000, 2.0000000]
+```
+
+The first two lines are the ends of the spectrum of the second-difference
+matrix, `2 - 2 cos(j pi / 401)`; the third is the pair `2i`, `-2i` of a
+rotation. An eigenvalue that occurs twice is returned twice: a Krylov
+space grown from one vector holds one vector of each eigenspace, so the
+iteration is not believed when it first settles, only once a fresh
+direction mixed in beside the answer has failed to change it. When the
+wanted eigenvalues lie close together (the outer rim of a random matrix)
+thousands of products are needed, here as in ARPACK; a larger search space
+(`opts.m`) needs far fewer restarts. Checked against SuperLU, ARPACK and
+dense `eig` by `tests/ref_sparse.py`.
 
 ## 11. autodiff.cz — forward-mode automatic differentiation
 
@@ -1511,7 +1566,150 @@ a fast linear decay to within the tolerance asked, and on van der Pol at
 | `ode23s(f, tspan, y0)` | `format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0).y'` | `[0.000, 0.5411, -0.4152]` |
 | `ode23s(f, tspan, y0, opts)` | `format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0, {jac = fn t, y -> -1000}).y'` | `[0.000, 0.5411, -0.4152]` |
 
-## 18. fred.cz — economic data from FRED, into a nowcasting panel
+## 18. table.cz — tables: sort, group, join
+
+A table in Cozy is not a new kind of thing. It is what `readtable` has
+always returned: a **record of columns**, each a column vector of the same
+length, of numbers, strings or dates. `t.gdp` is a column, `t.gdp[mask]` a
+selection, `setfield(t, "name", col)` adds one. This package adds the
+operations that act on all the columns at once.
+
+```
+cozy> load("packages/table.cz")
+cozy> let t = readtable("tests/data/countries.csv");
+cozy> view(t)
+country  year    gdp    pop
+SI       2022   60.1   2.11
+SI       2023   68.2   2.12
+DE       2022   4082   83.8
+DE       2023   4456   84.5
+US       2022  25744  333.3
+US       2023  27361  334.9
+FR       2023   3031   68.2
+cozy> nrows(t)
+7
+cozy> t.gdp[t.country == "SI"]'
+[60.1, 68.2]
+```
+
+(The figures are illustrative: GDP in billions of dollars, population in
+millions.) `view` prints the first ten rows in aligned columns, or as many
+as its second argument says.
+
+**Rows and order.** `rows(t, i)` is the table made of the rows at
+positions `i`, or of those where a mask is true. `sortby(t, keys)` orders
+by one or more columns, each ascending or descending; the sort is stable
+and missing values go last.
+
+```
+cozy> load("packages/table.cz")
+cozy> let t = readtable("tests/data/countries.csv");
+cozy> view(rows(t, t.gdp > 4000))
+country  year    gdp    pop
+DE       2022   4082   83.8
+DE       2023   4456   84.5
+US       2022  25744  333.3
+US       2023  27361  334.9
+cozy> view(sortby(t, ["year", "gdp"], ["asc", "desc"]), 4)
+country  year    gdp    pop
+US       2022  25744  333.3
+DE       2022   4082   83.8
+SI       2022   60.1   2.11
+US       2023  27361  334.9
+... 3 more rows
+```
+
+**Groups.** `groupby(t, keys)` gives one row for each distinct value of
+the key, with a count. The third argument asks for more: a record of
+functions, one per summary column. Each function receives the table of one
+group's rows and returns one value. Since it gets the whole sub-table it
+can use several columns at once (a weighted mean, a growth rate from first
+to last), which a fixed list of "sum, mean, max" could not.
+
+```
+cozy> load("packages/table.cz")
+cozy> let t = readtable("tests/data/countries.csv");
+cozy> view(groupby(t, "year"))
+year  n
+2022  3
+2023  4
+cozy> let growth = fn g -> 100 * (g.gdp[nrows(g)] / g.gdp[1] - 1);
+cozy> view(groupby(t, "country", {years = fn g -> nrows(g), growth = growth}))
+country  years   growth
+DE           2  9.16218
+FR           1        0
+SI           2  13.4775
+US           2  6.28108
+```
+
+**Joins.** `join(a, b, keys)` puts the rows of `a` beside the rows of `b`
+that have the same key. By default only rows with a match are kept; with
+`"left"` every row of `a` is kept, and `b`'s columns are missing (`nan`,
+or `""` in a column of strings) where there was nothing to match; with
+`"outer"` the rows of `b` that matched nothing are added at the end.
+
+```
+cozy> load("packages/table.cz")
+cozy> let t = readtable("tests/data/countries.csv");
+cozy> let r = readtable("tests/data/regions.csv");
+cozy> view(r)
+country  region   currency
+SI       Europe   EUR
+DE       Europe   EUR
+US       America  USD
+JP       Asia     JPY
+cozy> view(join(t, r, "country"), 3)
+country  year   gdp   pop  region  currency
+SI       2022  60.1  2.11  Europe  EUR
+SI       2023  68.2  2.12  Europe  EUR
+DE       2022  4082  83.8  Europe  EUR
+... 3 more rows
+cozy> let avg = groupby(t, "country", {gdp = fn g -> mean(g.gdp)});
+cozy> view(join(r, avg, "country", "left"))
+country  region   currency      gdp
+SI       Europe   EUR         64.15
+DE       Europe   EUR          4269
+US       America  USD       26552.5
+JP       Asia     JPY           nan
+```
+
+Japan is in the table of regions and has no GDP figures, so the left join
+leaves its `gdp` missing. A row that matches several rows of the other table appears once for
+each. A missing key matches nothing, not even another missing key (as in
+SQL; in `groupby`, missing keys do form one group). Keys may be several
+columns, and the pieces chain:
+
+```
+cozy> load("packages/table.cz")
+cozy> let t = readtable("tests/data/countries.csv");
+cozy> let r = readtable("tests/data/regions.csv");
+cozy> let per_head = fn g -> 1000 * sum(g.gdp) / sum(g.pop);
+cozy> view(groupby(join(t, r, "country"), ["region", "year"], {gdp = fn g -> sum(g.gdp), per_head = per_head}))
+region   year     gdp  per_head
+America  2022   25744   77239.7
+America  2023   27361     81699
+Europe   2022  4142.1   48214.4
+Europe   2023  4524.2   52230.4
+```
+
+Checked against pandas (`tests/ref_table.py`): sorts on one key and several
+in every direction, grouped counts, sums, means, maxima and a string
+summary with missing keys, and inner, left and outer joins on one key and
+two, many-to-many, on random tables of up to 400 rows; inner and left
+joins return the same rows in the same order.
+
+| Function | Worked example | Result |
+|---|---|---|
+| `nrows(t)` | `nrows(t)` | `3` |
+| `rows(t, i)` | `rows(t, t.v > 1)` | `{c = ["a"; "b"], v = [2; 3]}` |
+| `select(t, names)` | `select(t, "v")` | `{v = [1; 2; 3]}` |
+| `rename(t, old, new)` | `rename(t, "v", "value")` | `{c = ["b"; "a"; "b"], value = [1; 2; 3]}` |
+| `sortby(t, keys[, dir])` | `sortby(t, ["c", "v"], ["asc", "desc"])` | `{c = ["a"; "b"; "b"], v = [2; 3; 1]}` |
+| `groupby(t, keys[, aggs])` | `groupby(t, "c", {total = fn g -> sum(g.v)})` | `{c = ["a"; "b"], total = [2; 4]}` |
+| `join(a, b, keys[, how])` | `join(t, u, "c", "left")` | `{c = ["b"; "a"; "b"], v = [1; 2; 3], w = [nan; 10; nan]}` |
+| `stack(a, b)` | `stack(t, {c = "x", v = 9})` | `{c = ["b"; "a"; "b"; "x"], v = [1; 2; 3; 9]}` |
+
+## 19. fred.cz — economic data from FRED, into a nowcasting panel
 
 FRED, the St. Louis Fed's database, holds most of the series a nowcast
 reads. `fred.series(id)` fetches one by its FRED id from the public CSV

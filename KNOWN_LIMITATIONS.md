@@ -141,6 +141,42 @@ compiled.
   a system whose variables differ by many orders of magnitude should be
   rescaled by hand. `converged` is a statement about `|f|`: a function
   that only approaches zero (`1 / x`) satisfies it far out.
+- **The sparse direct solve is real, square and banded in spirit.** `S \ b`
+  and `lu(S)` take a real square sparse matrix (a complex one is refused;
+  a rectangular one has no sparse least squares). The columns are ordered
+  by reverse Cuthill-McKee, which keeps fill inside a band: a tridiagonal
+  system of 200000 unknowns takes 0.02 s and a 200 x 200 grid (40000
+  unknowns) one second, but a 300 x 300 grid takes five, with 36 million
+  entries in the factors; SuperLU with a minimum-degree ordering needs 5
+  million and 0.2 s (measured). A matrix whose
+  nonzeros are scattered at random fills in under ANY ordering: 20000
+  unknowns with three entries a row took 145 s here and 37 to 104 s in
+  SuperLU; that is `cg` territory. `lu(S)` costs about twice `S \ b`
+  (it builds the factors as values). There is no sparse Cholesky, no
+  condition estimate, and the right-hand side is dense.
+- **`eigs` finds a few eigenvalues at the edge of the spectrum, or near a
+  shift.** Interior eigenvalues need the shift (which factors `A - sigma
+  I`; a complex shift needs a dense matrix). A matrix that is not symmetric
+  is handled in complex arithmetic, about four times the work. When the
+  wanted eigenvalues are close together convergence takes thousands of
+  products (a random 3000 x 3000 matrix: 7 s for six eigenvalues, where
+  ARPACK takes 0.2 s for as many products): raise `opts.m`. Every answer
+  is confirmed by a second pass from a fresh direction, which doubles the
+  cost of an easy problem; an eigenvalue of multiplicity above two costs
+  another pass for each further copy.
+- **table.cz is nine functions on records of columns, not a data-frame
+  library.** No reshaping between long and wide (pivot), no rolling or
+  lagged operations within groups (group, then use ts.cz on each), no
+  joins on inequalities or nearest keys, no writing a table with text
+  columns back to a file (`writecsv` is numeric). `groupby` calls each
+  summary once per group on a copy of the group's rows: 5000 groups of
+  200000 rows take a tenth of a second, a million groups would not. A
+  left or outer join needs a missing value for the rows without a match,
+  and only numbers (`nan`) and strings (`""`) have one: a date or Bool
+  column on the side that can be missing is refused when a row lacks a
+  match. `view` pads by characters, so non-ASCII text misaligns. Two
+  packages may export the same name and the later load wins silently
+  (`show` is symb.cz's, which is why the table printer is `view`).
 - **`ode45` and `ode23s` are the whole of ode.cz.** No event detection (stop
   when a function of the solution crosses zero: integrate in pieces and
   use `fzero` on an interpolant), no boundary value problems, no delay
@@ -160,8 +196,19 @@ compiled.
   limit included (9066 steps in both), with step sizes equal to 10 digits
   at the default tolerance and to between 5 and 10 at `rtol = 1e-10`. The
   solution at a requested time agreed to 1e-11 throughout.
-- **The distributions take one `x` at a time.** `norm.pdf(x, 0, 1)` wants a
-  scalar; over an array, `xs ~> (fn x -> norm.pdf(x, 0, 1))`. Quantiles
+- **Some distribution functions are computed an element at a time.** All
+  of them take arrays (0.1.81), and the densities, masses and their logs
+  are array formulas (about 0.06 microseconds an element). But a quantile
+  with no closed form is a root search for each element, and the
+  distribution functions of `student`, `fdist`, `betadist`, `binom`,
+  `nbinom` and `hyper` call the incomplete beta function (or a sum) once
+  for each: about a microsecond an element, more for the quantiles. A
+  call with a single `x` costs about twice what it did before 0.1.81
+  (0.4 microseconds for `norm.logpdf`), the price of one code path for
+  numbers and arrays. Dual numbers pass through the log densities, and
+  through the distribution functions and quantiles that are closed
+  formulas (`norm`, `lognorm`, `expo`, `unif`); not through those built
+  on the incomplete gamma or beta function, or on a search. Quantiles
   with no closed form are roots of the CDF by `fzero` and are right to about
   1e-12 in probability, which in a flat tail is not many digits of the
   quantile (F(1, 1) at p = 1 - 1e-6 is 4e11, correct to five digits).
@@ -222,6 +269,46 @@ compiled.
   stream has moved on, a file it wrote is written. An interrupt is not
   caught at all. The trace keeps the first eight frames, as an error report
   does.
+
+- **`pmap` is `map` in copies of the session, and the copies do not talk.**
+  A worker returns its results and nothing else: an assignment to a
+  global made inside the function is made to the worker's copy and is
+  lost with it (under `map`, and in the browser, the same assignment
+  stays). A result is what `map` accepts: a number, a string, or a row or
+  column of them. A Record, a table or a function does not come back; a
+  worker that has more to say writes a file. What follows is measured on
+  a two-core Linux machine, 0.1.83.
+  - *It costs something to start.* 0.3 ms for two workers in a fresh
+    session, 2 to 4 ms in one holding 72 MB, and half a microsecond for each
+    element beyond what `map` takes (100000 trivial calls: 3 ms in `map`,
+    48 ms in `pmap`). Results come back at about half a gigabyte a
+    second. Eight calls of a 3-million-step loop: 1.10 s in `map`, 0.56 s
+    on two workers.
+  - *The elements are dealt round, not balanced.* Worker `w` of `W` takes
+    elements `w`, `w + W`, `w + 2W`, ...; a worker that finishes early
+    does not take over another's. Costs that rise steadily along the array
+    are shared fairly; one that repeats with period `W` falls on one
+    worker.
+  - *One raise ends the job*, and what the other workers had finished is
+    discarded. Wrap the call in `try` to keep it.
+  - *A worker's linear algebra runs on one thread* with the OpenBLAS
+    backend (six inversions of a 500 x 500 matrix: 0.13 s in `map` on two
+    BLAS threads, 0.07 s on two workers). With Accelerate nothing is
+    set, and what it does in a worker has not been measured: the project
+    has no Apple hardware, and CI runs the goldens there, not timings.
+  - *A `pmap` inside a worker runs in sequence there*, on the same random
+    streams: the answer is unchanged, and nothing more is started.
+  - *A command a worker started with `system()` outlives it* if the job is
+    stopped by a raise or an interrupt; the worker itself does not.
+    `input()` and `pause()` in a worker read the session's terminal, all
+    of them at once: do not.
+  - *Random numbers are by position, so they are not `map`'s.* `pmap(f,
+    xs)` and `map(f, xs)` agree for a function that draws nothing; for one
+    that draws, `pmap` agrees with itself for every number of workers,
+    and in the browser.
+  - *In the browser the calls run in sequence*: there are no processes to
+    start. The answer is the same and nothing is faster.
+  - *No Windows build*; under WSL it is Linux.
 
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
