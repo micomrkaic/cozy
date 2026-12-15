@@ -84,14 +84,12 @@ compiled.
   precision weights `wy`, `wx` are the time-varying part), and the kernel is
   real-valued, so dual numbers do not flow through it (design entry 31).
 
-- **A gradient by dual numbers costs one pass per parameter.** `grad(f)` is
-  exact, and each pass costs about two evaluations of `f` (0.1.69), but k
-  parameters are k passes: about 0.5 s for a Poisson likelihood with
-  N = 20000 and k = 100, where the gradient written by hand takes 0.03 s.
-  `hess` makes k(k+1)/2 hyper-dual passes, and `jacobian` k passes whatever
-  the number of outputs. Reverse mode (a tape), which
-  gives a gradient for a few evaluations whatever k is, is not built
-  (design entry 37).
+- **`hess` and `jacobian` cost one pass for each variable or pair.** `hess`
+  makes k(k+1)/2 hyper-dual passes and `jacobian` k dual passes whatever
+  the number of outputs; each pass costs about two evaluations of `f`.
+  `grad` no longer does (0.1.85): from 8 variables it is reverse mode, a
+  few evaluations of `f` whatever k is. See "Reverse mode answers or
+  declines" below for what that does not cover.
 
 - **`expm` works in complex arithmetic for every matrix.** A real matrix gets
   a real answer but pays for the complex products: two to four times what a

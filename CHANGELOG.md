@@ -1,5 +1,15 @@
 # Cozy changelog
 
+## 0.1.87 — a limitation that was no longer one
+
+### Documentation
+- KNOWN_LIMITATIONS still said that `grad` costs one pass per parameter and
+  that reverse mode "is not built". It was built at 0.1.85. The paragraph
+  now says what remains true (`hess` and `jacobian` are forward mode).
+  Design entry 37's parked note points to the entry that built it.
+
+No change to the language or the library. 3535 goldens; 223 builtins.
+
 ## 0.1.86 — Windows, by WSL
 
 Piece 11 of design entry 41, and the last.
