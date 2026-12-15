@@ -14,10 +14,13 @@ Skips (exit 0) where there is no pty. The verdict is the exit code.
     python3 tests/run_pmap.py
 """
 import os
+import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 try:
@@ -145,27 +148,75 @@ slow = "let slow = fn x -> ( let s = 0; for j = 1 : 40 do for i = 1 : 90000000 d
 
 # --- Ctrl-C at a terminal ---------------------------------------------------------------
 stage = "Ctrl-C at a terminal"
-pid, fd = pty.fork()
-if pid == 0:
-    os.execv("./cozy", ["./cozy"])
-started.append(pid)
-read_until(fd, b"> ", 10)
-os.write(fd, slow.encode()); read_until(fd, b"> ", 10)
-os.write(fd, b"pmap(slow, [1, 2, 3, 4, 5, 6, 7, 8], 2)\n")
-kids = wait_for(lambda: children(pid) if len(children(pid)) == 2 else None, 10) or []
-check(len(kids) == 2, f"two workers were started (found {len(kids)})")
-os.write(fd, b"\x03")
-out = read_until(fd, b"> ", 10)
-check(b"> " in out, "Ctrl-C gives the prompt back")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[=>]|\r")
+
+class Session:
+    """./cozy at a pseudo-terminal, typed at as a person types (tests/run_lineedit.py's way: a key at a
+    time; the line editor is asking the terminal questions and a burst of input lands among the answers)."""
+    def __init__(self, home):
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.environ.update(HOME=home, TERM="xterm-256color", NO_COLOR="1")
+            os.environ.pop("LINES", None); os.environ.pop("COLUMNS", None)
+            os.execv("./cozy", ["./cozy"])
+        started.append(self.pid)
+        self.buf = ""
+        self.wait("cozy> ", 10)
+    def pump(self, timeout):
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return False
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError:
+            return False
+        self.buf += data.decode(errors="replace")
+        return bool(data)
+    def text(self):
+        return ANSI.sub("", self.buf)
+    def mark(self):
+        return len(self.text())
+    def wait(self, want, timeout, since=0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if want in self.text()[since:]:
+                return True
+            self.pump(0.05)
+        return want in self.text()[since:]
+    def settle(self, quiet=0.2, timeout=3.0):
+        end = time.time() + timeout
+        while time.time() < end and self.pump(quiet):
+            pass
+    def type(self, keys):
+        for ch in keys:
+            os.write(self.fd, ch.encode()); time.sleep(0.02)
+    def enter(self, line, want, timeout=10):
+        m = self.mark()
+        self.type(line + "\n")
+        ok = self.wait(want, timeout, m)
+        self.settle()
+        return ok, self.text()[m:]
+
+home = tempfile.mkdtemp(prefix="cozy-pmap-")
+s = Session(home)
+ok, got = s.enter("let w = fn x -> ( let s = 0; for j = 1 : 40 do for i = 1 : 90000000 do s = s + i end end; s );", "cozy> ")
+check(ok, "the session takes a definition: " + repr(got[-200:]))
+m = s.mark()
+s.type("pmap(w, 1 : 8, 2)\n")
+kids = wait_for(lambda: children(s.pid) if len(children(s.pid)) == 2 else None, 10) or []
+check(len(kids) == 2, f"two workers were started (found {len(kids)}); the terminal shows {s.text()[m:][-200:]!r}")
+s.type("\x03")
+check(s.wait("cozy> ", 10, m + len("pmap(w, 1 : 8, 2)")), "Ctrl-C gives the prompt back: " + repr(s.text()[m:][-200:]))
 check(wait_for(lambda: not alive(kids), 5), "Ctrl-C leaves no worker running")
-os.write(fd, b"100 + 11\n")
-check(b"111" in read_until(fd, b"111", 10), "the session goes on after the interrupt")
-os.write(fd, b"pmap(fn x -> x * 2, [1, 2, 3])\n")
-check(b"[2, 4, 6]" in read_until(fd, b"[2, 4, 6]", 10), "and pmap works again")
-check(end_pty(pid, fd), "Ctrl-D ends the session")
+s.settle()
+ok, got = s.enter("100 + 11", "111")
+check(ok, "the session goes on after the interrupt: " + repr(got[-200:]))
+ok, got = s.enter("pmap(fn x -> x * 2, [1, 2, 3])", "[2, 4, 6]")
+check(ok, "and pmap works again: " + repr(got[-200:]))
+check(end_pty(s.pid, s.fd), "Ctrl-D ends the session")
+shutil.rmtree(home, ignore_errors=True)
 
 # --- an interrupt sent to the session alone (the workers do not get it) ----------------------
-import tempfile
 with tempfile.NamedTemporaryFile("w", suffix=".cz", delete=False) as f:
     f.write(slow + 'pmap(slow, [1, 2, 3, 4, 5, 6, 7, 8], 2)\nprint("not reached")\n')
     script = f.name
