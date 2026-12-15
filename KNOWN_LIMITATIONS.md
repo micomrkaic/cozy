@@ -141,6 +141,19 @@ compiled.
   a system whose variables differ by many orders of magnitude should be
   rescaled by hand. `converged` is a statement about `|f|`: a function
   that only approaches zero (`1 / x`) satisfies it far out.
+- **table.cz is nine functions on records of columns, not a data-frame
+  library.** No reshaping between long and wide (pivot), no rolling or
+  lagged operations within groups (group, then use ts.cz on each), no
+  joins on inequalities or nearest keys, no writing a table with text
+  columns back to a file (`writecsv` is numeric). `groupby` calls each
+  summary once per group on a copy of the group's rows: 5000 groups of
+  200000 rows take a tenth of a second, a million groups would not. A
+  left or outer join needs a missing value for the rows without a match,
+  and only numbers (`nan`) and strings (`""`) have one: a date or Bool
+  column on the side that can be missing is refused when a row lacks a
+  match. `view` pads by characters, so non-ASCII text misaligns. Two
+  packages may export the same name and the later load wins silently
+  (`show` is symb.cz's, which is why the table printer is `view`).
 - **`ode45` and `ode23s` are the whole of ode.cz.** No event detection (stop
   when a function of the solution crosses zero: integrate in pieces and
   use `fzero` on an interpolant), no boundary value problems, no delay

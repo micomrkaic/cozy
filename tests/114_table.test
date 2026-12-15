@@ -1,0 +1,163 @@
+# table.cz (0.1.80): a table is a record of columns; sort, group, join. Checked against pandas by tests/ref_table.py.
+# nrows, rows (positions in the order given, or a mask), select, rename
+load("table"); nrows({a = [1; 2; 3], b = ["x"; "y"; "z"]})
+=> 3
+load("table"); rows({a = [10; 20; 30], b = ["x"; "y"; "z"]}, [3; 1])
+=> {a = [30; 10], b = ["z"; "x"]}
+load("table"); let t = {a = [10; 20; 30], b = ["x"; "y"; "z"]}; rows(t, t.a > 15)
+=> {a = [20; 30], b = ["y"; "z"]}
+load("table"); rows({a = [10; 20; 30], b = ["x"; "y"; "z"]}, [2, 2, 2]).a'
+=> [20, 20, 20]
+load("table"); rows({a = [10; 20; 30], b = ["x"; "y"; "z"]}, 2)
+=> {a = [20], b = ["y"]}
+load("table"); let t = {a = [10; 20; 30]}; nrows(rows(t, t.a > 99))
+=> 0
+load("table"); select({a = [1; 2], b = [3; 4], c = [5; 6]}, ["c", "a"])
+=> {c = [5; 6], a = [1; 2]}
+load("table"); rename({a = [1; 2], b = [3; 4]}, "a", "x")
+=> {x = [1; 2], b = [3; 4]}
+load("table"); fields(rename({a = [1], b = [2], c = [3]}, ["c", "a"], ["z", "x"]))'
+=> ["x", "b", "z"]
+# sortby: stable; several keys; a direction for all keys or one per key; nan last in either direction; dates sort
+load("table"); sortby({c = ["b"; "a"; "c"], v = [2; 1; 3]}, "c")
+=> {c = ["a"; "b"; "c"], v = [1; 2; 3]}
+load("table"); sortby({c = ["b"; "a"; "b"; "a"], v = [1; 2; 3; 4]}, "c").v'
+=> [2, 4, 1, 3]
+load("table"); sortby({c = ["b"; "a"; "b"; "a"], v = [1; 2; 3; 4]}, ["c", "v"], ["asc", "desc"]).v'
+=> [4, 2, 3, 1]
+load("table"); sortby({c = ["b"; "a"; "b"; "a"], v = [1; 2; 3; 4]}, ["c", "v"], "desc").v'
+=> [3, 1, 4, 2]
+load("table"); sortby({v = [2; nan; 1]}, "v").v'
+=> [1, 2, nan]
+load("table"); sortby({v = [2; nan; 1]}, "v", "desc").v'
+=> [2, 1, nan]
+load("table"); sortby({d = [date(2021, 3, 1); date(2019, 6, 30); date(2020, 1, 15)], v = [1; 2; 3]}, "d").v'
+=> [2, 3, 1]
+# groupby: one row per distinct key, sorted; summaries are functions of each group's table; without them, the count
+load("table"); groupby({c = ["b"; "a"; "b"], v = [1; 2; 3]}, "c")
+=> {c = ["a"; "b"], n = [1; 2]}
+load("table"); groupby({c = ["b"; "a"; "b"], v = [1; 2; 3]}, "c", {total = fn g -> sum(g.v), n = fn g -> nrows(g), last = fn g -> g.v[nrows(g)]})
+=> {c = ["a"; "b"], total = [2; 4], n = [1; 2], last = [2; 3]}
+load("table"); groupby({c = ["b"; "a"; "b"], y = [1; 1; 2], v = [1; 2; 3]}, ["y", "c"], {v = fn g -> sum(g.v)})
+=> {y = [1; 1; 2], c = ["a"; "b"; "b"], v = [2; 1; 3]}
+load("table"); groupby({c = ["b"; "a"; "b"], w = [1; 1; 3], v = [10; 20; 30]}, "c", {wmean = fn g -> sum(g.w .* g.v) / sum(g.w), who = fn g -> g.c[1] + "!"})
+=> {c = ["a"; "b"], wmean = [20; 25], who = ["a!"; "b!"]}
+# missing keys (nan, "") make one group, last for nan; Bool and date keys group too
+load("table"); groupby({k = [1; nan; 1; nan], v = [1; 2; 3; 4]}, "k", {s = fn g -> sum(g.v)})
+=> {k = [1; nan], s = [4; 6]}
+load("table"); groupby({k = ["a"; ""; "a"; ""], v = [1; 2; 3; 4]}, "k")
+=> {k = [""; "a"], n = [2; 2]}
+load("table"); groupby({b = [true; false; true], v = [1; 2; 3]}, "b")
+=> {b = [false; true], n = [1; 2]}
+load("table"); groupby({d = [date(2020, 1, 15); date(2019, 6, 30); date(2020, 1, 15)], v = [1; 2; 3]}, "d", {v = fn g -> sum(g.v)})
+=> {d = [2019-06-30; 2020-01-15], v = [2; 4]}
+# join: inner by default; rows in a's order, each with its matches in b's order; many-to-many gives every pair
+load("table"); join({c = ["SI"; "US"; "SI"], v = [1; 2; 3]}, {c = ["US"; "SI"], pop = [331; 2]}, "c")
+=> {c = ["SI"; "US"; "SI"], v = [1; 2; 3], pop = [2; 331; 2]}
+load("table"); join({c = ["SI"; "FR"; "US"], v = [1; 2; 3]}, {c = ["US"; "SI"], pop = [331; 2]}, "c")
+=> {c = ["SI"; "US"], v = [1; 3], pop = [2; 331]}
+load("table"); join({k = [1; 2; 2], a = [10; 20; 30]}, {k = [2; 2; 3], b = ["x"; "y"; "z"]}, "k")
+=> {k = [2; 2; 2; 2], a = [20; 20; 30; 30], b = ["x"; "y"; "x"; "y"]}
+# left keeps every row of a (missing: nan, and "" for strings; an Int column becomes Float only if it must); outer adds b's unmatched rows at the end
+load("table"); join({c = ["SI"; "FR"; "US"], v = [1; 2; 3]}, {c = ["US"; "SI"], pop = [331; 2], name = ["United States"; "Slovenia"]}, "c", "left")
+=> {c = ["SI"; "FR"; "US"], v = [1; 2; 3], pop = [2; nan; 331], name = ["Slovenia"; ""; "United States"]}
+load("table"); join({c = ["SI"; "US"], v = [1; 2]}, {c = ["US"; "SI"], pop = [331; 2]}, "c", "left").pop'
+=> [2, 331]
+load("table"); join({k = [1; 2; 2], a = [10; 20; 30]}, {k = [2; 2; 3], b = ["x"; "y"; "z"]}, "k", "outer")
+=> {k = [1; 2; 2; 2; 2; 3], a = [10; 20; 20; 30; 30; nan], b = [""; "x"; "y"; "x"; "y"; "z"]}
+load("table"); join({k = [1; 2]}, {k = [2; 3]}, "k", "outer")
+=> {k = [1; 2; 3]}
+# two keys; a whole-number key matches the same number as a Float; a missing key matches nothing, not even another missing key
+load("table"); join({c = ["SI"; "SI"; "US"], y = [2020; 2021; 2020], v = [1; 2; 3]}, {y = [2021; 2020; 2020], c = ["SI"; "US"; "DE"], w = [7; 8; 9]}, ["c", "y"])
+=> {c = ["SI"; "US"], y = [2021; 2020], v = [2; 3], w = [7; 8]}
+load("table"); join({k = [1; 2], a = [5; 6]}, {k = [1.0; 3.5], b = [7; 8]}, "k", "outer")
+=> {k = [1; 2; 3.5], a = [5; 6; nan], b = [7; nan; 8]}
+load("table"); join({k = [1; nan], a = [10; 20]}, {k = [nan; 1], b = [5; 6]}, "k", "outer")
+=> {k = [1; nan; nan], a = [10; 20; nan], b = [6; nan; 5]}
+load("table"); join({k = ["a"; ""; "b"], a = [5; 6; 7]}, {k = [""; "b"], b = [1; 2]}, "k")
+=> {k = ["b"], a = [7], b = [2]}
+# stack; tables of one row written as plain values; tables of no rows
+load("table"); stack({c = ["a"], v = [1]}, {v = [2; 3], c = ["b"; "c"]})
+=> {c = ["a"; "b"; "c"], v = [1; 2; 3]}
+load("table"); stack({c = "SI", gdp = 70}, {c = ["US"; "DE"], gdp = [28000.5; 4500]})
+=> {c = ["SI"; "US"; "DE"], gdp = [70; 28000.5; 4500]}
+load("table"); let one = {c = "SI", gdp = 70}; [nrows(one), nrows(sortby(one, "c")), nrows(groupby(one, "c")), nrows(join(one, {c = "SI", pop = 2}, "c"))]
+=> [1, 1, 1, 1]
+load("table"); let e = rows({a = [1; 2], s = ["x"; "y"]}, [false; false]); [nrows(e), nrows(sortby(e, "a")), nrows(groupby(e, "s")), nrows(join(e, {a = [1; 2], z = [5; 6]}, "a")), nrows(stack(e, e)), nrows({})]
+=> [0, 0, 0, 0, 0, 0]
+load("table"); let e = rows({a = [1; 2], s = ["x"; "y"]}, [false; false]); join(e, {a = [1; 2], z = [5; 6]}, "a", "outer")
+=> {a = [1; 2], s = [""; ""], z = [5; 6]}
+load("table"); let e = rows({a = [1; 2], s = ["x"; "y"]}, [false; false]); join({a = [1; 2], z = [5; 6]}, e, "a", "left")
+=> {a = [1; 2], z = [5; 6], s = [""; ""]}
+# view prints aligned columns: numbers to the right, strings to the left; the lines it prints, joined here with |
+load("table"); strjoin(eval("tb_lines({c = [\"SI\"; \"US\"], gdp = [70.5; 28000], year = [2024; 2024]}, 10)", "table"), "|")
+=> "c     gdp  year|SI   70.5  2024|US  28000  2024"
+load("table"); strjoin(eval("tb_lines({c = [\"SI\"; \"US\"; \"DE\"], gdp = [70.5; 28000; nan]}, 2)", "table"), "|")
+=> "c     gdp|SI   70.5|US  28000|... 1 more row"
+load("table"); strjoin(eval("tb_lines({c = [\"SI\"; \"US\"; \"DE\"], gdp = [70.5; 28000; nan]}, 0)", "table"), "|")
+=> "c  gdp|... 3 more rows"
+# whole numbers are written in full whatever format() is set; other numbers as the session prints them; dates, Bools and complex as str gives them
+load("table"); format(6); strjoin(eval("tb_lines({y = [2022.0; 2023], g = [60.1; 4082]}, 5)", "table"), "|")
+=> "   y        g|2022  60.1000|2023     4082"
+load("table"); strjoin(eval("tb_lines({d = [date(2020, 1, 1); date(2021, 6, 30)], b = [true; false], z = [1+2i; 3], x = [1e20; nan]}, 5)", "table"), "|")
+=> "         d      b     z      x|2020-01-01   true  1+2i  1e+20|2021-06-30  false  3+0i    nan"
+load("table"); strjoin(eval("tb_lines({v = [1; 2], s = [\"long text\"; \"\"]}, 5)", "table"), "|") + "<"
+=> "v  s|1  long text|2  <"
+# the columns keep their kinds: complex and dual columns ride along (and cannot be keys)
+load("table"); sortby({z = [1+2i; 3], k = [2; 1]}, "k")
+=> {z = [3+0i; 1+2i], k = [1; 2]}
+load("table"); sortby({z = [1+2i; 3], k = [2; 1]}, "z")
+=> !order: Complex data has no ordering
+# refusals
+load("table"); nrows(3)
+=> !nrows: expected a table (a record of columns)
+load("table"); sortby({a = [1, 2, 3]}, "a")
+=> !sortby: column 'a' is 1 x 3: a table's columns are columns (transpose a row)
+load("table"); sortby({a = [1; 2], b = [1; 2; 3]}, "a")
+=> !sortby: column 'b' has 3 rows and column 'a' has 2
+load("table"); sortby({a = [1; 2]}, "b")
+=> !sortby: no column 'b' (the columns are a)
+load("table"); sortby({a = [1; 2]}, "a", "up")
+=> !sortby: a direction is "asc" or "desc"
+load("table"); sortby({a = [1; 2]}, "a", ["asc", "desc"])
+=> !sortby: 1 keys and 2 directions (give one, or one per key)
+load("table"); sortby({a = [1; 2]}, 1)
+=> !sortby: columns are named by a string or an array of strings
+load("table"); rows({a = [1; 2]}, 3)
+=> !rows: a position is outside 1..2
+load("table"); rows({a = [1; 2]}, 1.5)
+=> !rows: rows are chosen by whole-number positions or by a mask
+load("table"); rows({a = [1; 2]}, [true; false; true])
+=> !rows: the mask has 3 entries and the table 2 rows
+load("table"); select({a = [1], b = [2]}, ["a", "a"])
+=> !select: column 'a' is named twice
+load("table"); rename({a = [1], b = [2]}, "a", "b")
+=> !rename: two columns would be called 'b'
+load("table"); rename({a = [1], b = [2]}, ["a", "b"], "c")
+=> !rename: 2 old names and 1 new ones
+load("table"); groupby({k = [1; 1], v = [1; 2]}, "k", {s = fn g -> g.v})
+=> !groupby: the summary 's' returned 2 values for a group; a summary is one value
+load("table"); groupby({k = [1; 1], v = [1; 2]}, "k", {k = fn g -> 1})
+=> !groupby: the summary 'k' has the name of a key column
+load("table"); groupby({k = [1; 1], v = [1; 2]}, "k", 3)
+=> !groupby: the summaries are a record of functions of a group's table, one field per summary
+load("table"); join({k = [1; 2], a = [5; 6]}, {k = ["1"; "2"], b = [7; 8]}, "k")
+=> !join: the key 'k' is not of the same kind in the two tables
+load("table"); join({k = [1; 2], a = [5; 6]}, {k = [1; 2], a = [7; 8]}, "k")
+=> !join: both tables have a column 'a' that is not a key: rename one, or join on it
+load("table"); join({k = [1; 2], a = [5; 6]}, {k = [1; 2], b = [7; 8]}, "k", "right")
+=> !join: the fourth argument is "inner", "left" or "outer"
+load("table"); join({k = [1; 2], a = [5; 6]}, {k = [1], d = [date(2020, 1, 1)]}, "k", "left")
+=> !join: column 'd' is neither numbers nor strings, so it has no missing value for the rows without a match
+load("table"); join({k = [1; 2], a = [5; 6]}, {j = [1], b = [7]}, "k")
+=> !join: no column 'k' (the columns are j, b)
+load("table"); stack({a = [1]}, {b = [2]})
+=> !stack: no column 'a' (the columns are b)
+load("table"); stack({a = [1]}, {a = ["x"]})
+=> !stack: column 'a' is not of the same kind in the two tables
+load("table"); view({a = [1; 2; 3]}, -1)
+=> !view: the number of rows to print must be a whole number >= 0
+load("table"); rows({a = [1; 2]}, "a")
+=> !rows: rows are chosen by whole-number positions or by a mask
+load("table"); nrows(rows({a = [1; 2], s = ["x"; "y"]}, zeros(0, 1)))
+=> 0

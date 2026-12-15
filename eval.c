@@ -7420,7 +7420,11 @@ static Value bi_reshape(Interp *I, Value *args, uint32_t n)
     if ((size_t)r * (size_t)c != total)
         runtime_error(I, "reshape: cannot fit %zu elements into %lldx%lld", total, (long long)r, (long long)c);
     Value out = val_array(a->elt, (uint32_t)r, (uint32_t)c);
-    memcpy(as_arr(out)->data, a->data, total * elt_size(a->elt));   /* row-major reinterpretation */
+    /* row-major reinterpretation. An empty array has no data, and memcpy
+     * must not be handed null even for no bytes (the sanitizer, 0.1.80:
+     * reshape of an empty column, which table.cz does for a filter that
+     * matched nothing). */
+    if (total) memcpy(as_arr(out)->data, a->data, total * elt_size(a->elt));
     if (a->elt == ELT_STRING) {                        /* cells are refcounted pointers */
         StrObj **cells = (StrObj **)as_arr(out)->data;
         for (size_t k = 0; k < total; k++)

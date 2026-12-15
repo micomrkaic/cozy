@@ -1,5 +1,30 @@
 # Cozy changelog
 
+## 0.1.80 — table.cz: sort, group, join
+
+Piece 5 of design entry 41.
+
+### Added
+- **table.cz**, a new package for tables, which in Cozy are what
+  `readtable` returns: records of columns. Nine functions:
+  `sortby(t, keys[, dir])` (several keys, each ascending or descending,
+  stable), `groupby(t, keys[, aggs])` (summaries are a record of functions
+  of each group's rows), `join(a, b, keys[, how])` (inner, `"left"`,
+  `"outer"`; several keys; many-to-many), `rows(t, i)`, `select`,
+  `rename`, `stack`, `nrows`, and `view(t[, n])`, which prints a table in
+  aligned columns.
+
+### Fixed
+- The manual said `readtable` rejects a column of text. It has returned
+  one as strings for some time; the paragraph now says so.
+- `reshape` of an empty array passed a null pointer to memcpy (harmless in
+  practice, undefined in C; found by the sanitizer on a table with no
+  rows).
+
+Checked against pandas by `tests/ref_table.py` (199 comparisons). At
+200000 rows: a two-key sort 0.12 s, 5000 groups 0.11 s, a join 0.17 s.
+3136 goldens (3061); 18 packages (17).
+
 ## 0.1.79 — interpolation, systems of equations, differential equations
 
 Piece 4 of design entry 41.

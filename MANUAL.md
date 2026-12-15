@@ -173,7 +173,7 @@ shell escape: `!ls -la`.
 
 ```
 cozy> ls("packages")
-["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "ts.cz"; "tutor.cz"]
+["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "table.cz"; "ts.cz"; "tutor.cz"]
 cozy> cd("packages");
 cozy> load("dist.cz"); norm.cdf(0, 0, 1)
 0.5
@@ -1481,8 +1481,11 @@ cozy> d.cpi[d.year >= 2021]
 
 For a headerless file use `readcsv` — `readtable` will take the first line as
 a header regardless of its content. A column containing text (country names,
-tickers) is rejected with an error naming the column: representing it needs
-first-class strings, which the language does not yet have.
+tickers) comes back as a column of strings, and one of ISO dates as dates.
+
+To sort such a table, group it or join it with another, load the table
+package: `sortby`, `groupby`, `join`, `rows`, `view` and a few more, all on
+records of columns (packages guide, table.cz).
 
 ### Where load looks
 

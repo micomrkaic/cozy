@@ -79,7 +79,10 @@ has "lookfor: case does not matter, and a package function is tagged" "[poly]" "
 has "lookfor: says how to get it"   'load("name") first'      "$out"
 out="$(vm 'lookfor("omit")')"
 for f in sum mean var std median min max sumsq demean; do has "lookfor omit lists $f" "    $f " "$out"; done
-has   "lookfor: one word finds movavg (a trailing mean)" "movavg" "$(vm 'lookfor("mean")')"
+# (the word was "mean" until 0.1.80: by then thirty package functions said
+# "mean" somewhere, the listing is capped, and each new docstring that used
+# the word pushed movavg off the end and failed this line)
+has   "lookfor: one word finds movavg (a trailing mean)" "movavg" "$(vm 'lookfor("trailing")')"
 out="$(vm 'lookfor("mean dimension")')"
 has   "lookfor: several words must all appear"   "    mean " "$out"
 hasnt "lookfor: ... so one word's hits drop out" "movavg"   "$out"

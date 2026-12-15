@@ -1,0 +1,453 @@
+# table.cz — tables for Cozy (design entry 41.5): sort, group, join.
+#
+# A table is what readtable returns and what the language already had: a
+# RECORD OF COLUMNS, each a column vector of the same length — numbers,
+# strings or dates. There is no table kind. t.gdp is a column, t.gdp[mask]
+# is a selection, setfield(t, "name", col) adds one. This package adds the
+# operations that work on all the columns at once:
+#
+#   nrows(t)                   how many rows
+#   rows(t, i)                 the rows at positions i, or where a mask is true
+#   select(t, names)           these columns, in this order
+#   rename(t, old, new)        the same table with columns renamed
+#   sortby(t, keys[, dir])     rows in the order of one or more key columns
+#   groupby(t, keys[, aggs])   one row per distinct key, with summaries
+#   join(a, b, keys[, how])    rows of a beside the rows of b with equal keys
+#   stack(a, b)                the rows of b under the rows of a
+#   view(t[, n])               print the first n rows in aligned columns
+#
+# keys and names are a string or an array of strings. All of it rests on
+# the builtins order and match (0.1.76). See tests/114_table.test; checked
+# against pandas by tests/ref_table.py.
+
+# internal: is the column made of strings? (There is no kind predicate in
+# the language. Each of these asks whether one more element of that kind
+# can be put under the column: a matrix does not mix kinds, and an EMPTY
+# column still knows what it is made of, where arithmetic on no elements
+# succeeds whatever they would have been.)
+let tb_isstr = fn c -> try(fn -> [c; ""]).ok
+# internal: is the column made of numbers (which have nan for missing)?
+let tb_isnum = fn c -> try(fn -> [c; 1.5]).ok
+# internal: is the column made of Bools (a mask)?
+let tb_isbool = fn c -> try(fn -> [c; true]).ok
+
+# internal: a string or an array of strings as a column of strings.
+let tb_strs = fn v, who -> (
+  let c = reshape([v], numel(v), 1);
+  assert(tb_isstr(c), "{}: columns are named by a string or an array of strings", who);
+  c
+)
+# internal: the checked form of a table: its names, its row count, and the
+# table itself with every column an array (t). Every function begins here,
+# so a thing that is not a table is refused in the caller's name and in the
+# same words everywhere, and the column copies are made once, not once per
+# group or per key.
+let tb_shape = fn t, who -> (
+  let f = try(fn -> fields(t));
+  assert(f.ok, "{}: expected a table (a record of columns)", who);
+  let names = f.value;
+  let k = numel(names);
+  let n = if k == 0 then 0 else numel(getfield(t, names[1])) end;
+  let cols = {};
+  for j = 1 : k do
+    # a field holding one plain value (the literal {c = "SI", gdp = 70}) is
+    # a column of one row: [v] makes it an array and leaves an array alone
+    cols = setfield(cols, names[j], [getfield(t, names[j])]);
+    let s = size(getfield(cols, names[j]));
+    assert((s[2] == 1) || (s[1] * s[2] == 0), "{}: column '{}' is {} x {}: a table's columns are columns (transpose a row)", who, names[j], s[1], s[2]);
+    assert(s[1] * s[2] == n, "{}: column '{}' has {} rows and column '{}' has {}", who, names[j], s[1] * s[2], names[1], n)
+  end;
+  {names = names, n = n, t = cols}
+)
+# internal: the names in want that the table lacks stop the call.
+let tb_need = fn names, want, who -> (
+  for j = 1 : numel(want) do
+    assert(any(names == want[j]), "{}: no column '{}' (the columns are {})", who, want[j], strjoin(names, ", "))
+  end;
+  true
+)
+# internal: positions (a column of Int) from positions or a mask.
+let tb_idx = fn i, n, who -> (
+  let v = reshape([i], numel(i), 1);
+  if numel(v) == 0 then return int(zeros(0, 1)) end;
+  if tb_isbool(v) then (
+    assert(numel(v) == n, "{}: the mask has {} entries and the table {} rows", who, numel(v), n);
+    return reshape(find(v), sum(v), 1)
+  ) end;
+  let ok = try(fn -> int(v)).ok;
+  assert(ok && all(v == floor(v)), "{}: rows are chosen by whole-number positions or by a mask", who);
+  let p = int(v);
+  assert(all((p >= 1) & (p <= n)), "{}: a position is outside 1..{}", who, n);
+  p
+)
+# internal: the rows at positions p (a column of Int), unchecked.
+let tb_take = fn t, names, p -> (
+  let out = {};
+  for j = 1 : numel(names) do
+    let c = getfield(t, names[j]);
+    out = setfield(out, names[j], c[p])
+  end;
+  out
+)
+# internal: the permutation that sorts the table by its key columns, the
+# first key first. Stable sorts compose: sort by the last key, then by the
+# one before it, and so on.
+let tb_perm = fn t, keys, n, dirs -> (
+  let p = (1 : n)';
+  let k = numel(keys);
+  while k >= 1 do
+    let c = getfield(t, keys[k]);
+    let o = order(c[p], dirs[k]);
+    p = p[o];
+    k = k - 1
+  end;
+  p
+)
+# internal: in a table sorted by its keys (permutation p), true at each row
+# where a new combination of keys begins. Missing keys (nan, "") count as
+# equal to each other, so they make one group, as in SQL.
+let tb_breaks = fn t, keys, p, n -> (
+  let b = (1 : n)' == 1;
+  for k = 1 : numel(keys) do
+    let c = getfield(t, keys[k]);
+    let s = if tb_isbool(c) then int(c[p]) else c[p] end;
+    if n > 1 then (
+      let x = s[2 : n, 1];
+      let y = s[1 : n - 1, 1];
+      let d = (x != y) & !(ismissing(x) & ismissing(y));
+      b[2 : n, 1] = b[2 : n, 1] | d
+    ) end
+  end;
+  b
+)
+
+# nrows(t): the number of rows of a table.
+# e.g. nrows({a = [1; 2; 3], b = ["x"; "y"; "z"]}) %= 3
+let nrows = fn t -> tb_shape(t, "nrows").n
+
+# rows(t, i): the table made of the rows at positions i, in that order (a
+# position may repeat), or of the rows where a mask is true.
+# e.g. rows({a = [10; 20; 30], b = ["x"; "y"; "z"]}, [3; 1]) %= {a = [30; 10], b = ["z"; "x"]}
+# e.g. let t = {a = [10; 20; 30], b = ["x"; "y"; "z"]}; rows(t, t.a > 15).b' %= ["y", "z"]
+let rows = fn t, i -> (
+  let s = tb_shape(t, "rows");
+  tb_take(s.t, s.names, tb_idx(i, s.n, "rows"))
+)
+
+# select(t, names): the table with only these columns, in this order.
+# e.g. select({a = [1; 2], b = [3; 4], c = [5; 6]}, ["c", "a"]) %= {c = [5; 6], a = [1; 2]}
+let select = fn t, names -> (
+  let s = tb_shape(t, "select");
+  let want = tb_strs(names, "select");
+  tb_need(s.names, want, "select");
+  let out = {};
+  for j = 1 : numel(want) do
+    assert(!any(fields(out) == want[j]), "select: column '{}' is named twice", want[j]);
+    out = setfield(out, want[j], getfield(s.t, want[j]))
+  end;
+  out
+)
+
+# rename(t, old, new): the table with column old called new; arrays of
+# names rename several at once. The order of columns does not change.
+# e.g. rename({a = [1; 2], b = [3; 4]}, "a", "x") %= {x = [1; 2], b = [3; 4]}
+let rename = fn t, old, new -> (
+  let s = tb_shape(t, "rename");
+  let from = tb_strs(old, "rename");
+  let to = tb_strs(new, "rename");
+  assert(numel(from) == numel(to), "rename: {} old names and {} new ones", numel(from), numel(to));
+  tb_need(s.names, from, "rename");
+  let out = {};
+  for j = 1 : numel(s.names) do
+    let h = match(s.names[j], from);
+    let name = if h > 0 then to[h] else s.names[j] end;
+    assert(!any(fields(out) == name), "rename: two columns would be called '{}'", name);
+    out = setfield(out, name, getfield(s.t, s.names[j]))
+  end;
+  out
+)
+
+# sortby(t, keys): the rows in increasing order of the key column; with
+# several keys, of the first, ties broken by the second, and so on. The
+# third argument is "asc" or "desc", one for all keys or one per key. The
+# sort is stable (rows with equal keys keep their order) and missing values
+# (nan) go last in either direction, as in order.
+# e.g. sortby({c = ["b"; "a"; "c"], v = [2; 1; 3]}, "c") %= {c = ["a"; "b"; "c"], v = [1; 2; 3]}
+# e.g. sortby({c = ["b"; "a"; "b"], v = [1; 2; 3]}, ["c", "v"], ["asc", "desc"]).v' %= [2, 3, 1]
+let sortby = fn t, keys, dir = "asc" -> (
+  let s = tb_shape(t, "sortby");
+  let ks = tb_strs(keys, "sortby");
+  assert(numel(ks) >= 1, "sortby: no key column named");
+  tb_need(s.names, ks, "sortby");
+  let ds = reshape([dir], numel(dir), 1);
+  assert((numel(ds) == 1) || (numel(ds) == numel(ks)), "sortby: {} keys and {} directions (give one, or one per key)", numel(ks), numel(ds));
+  assert(tb_isstr(ds) && all((ds == "asc") | (ds == "desc")), "sortby: a direction is \"asc\" or \"desc\"");
+  let dirs = if numel(ds) == 1 then repmat(ds, numel(ks), 1) else ds end;
+  tb_take(s.t, s.names, tb_perm(s.t, ks, s.n, dirs))
+)
+
+# groupby(t, keys, aggs): one row for each distinct combination of the key
+# columns, in sorted order. aggs is a record of functions: each takes the
+# table of one group's rows and returns one value, and becomes a column of
+# that name, so {mean_gdp = fn g -> mean(g.gdp), n = fn g -> nrows(g)}
+# gives the columns mean_gdp and n beside the keys. Without aggs the result
+# has the keys and n, the number of rows in each group. Rows whose key is
+# missing (nan, "") form one group.
+# e.g. groupby({c = ["b"; "a"; "b"], v = [1; 2; 3]}, "c") %= {c = ["a"; "b"], n = [1; 2]}
+# e.g. groupby({c = ["b"; "a"; "b"], v = [1; 2; 3]}, "c", {total = fn g -> sum(g.v)}) %= {c = ["a"; "b"], total = [2; 4]}
+let groupby = fn t, keys, aggs = {n = fn g -> numel(getfield(g, fields(g)[1]))} -> (
+  let s = tb_shape(t, "groupby");
+  let ks = tb_strs(keys, "groupby");
+  assert(numel(ks) >= 1, "groupby: no key column named");
+  tb_need(s.names, ks, "groupby");
+  let fa = try(fn -> fields(aggs));
+  assert(fa.ok, "groupby: the summaries are a record of functions of a group's table, one field per summary");
+  let an = fa.value;
+  for j = 1 : numel(an) do
+    assert(!any(ks == an[j]), "groupby: the summary '{}' has the name of a key column", an[j])
+  end;
+  let n = s.n;
+  let t = s.t;
+  let p = tb_perm(t, ks, n, repmat(["asc"], numel(ks), 1));
+  let b = tb_breaks(t, ks, p, n);
+  let G = sum(b);
+  let starts = reshape(find(b), G, 1);
+  let ends = if G == 0 then starts else [starts[2 : G, 1] - 1; n] end;
+  let out = {};
+  for k = 1 : numel(ks) do
+    let c = getfield(t, ks[k]);
+    out = setfield(out, ks[k], c[p[starts]])
+  end;
+  for j = 1 : numel(an) do
+    let f = getfield(aggs, an[j]);
+    let name = an[j];
+    let one = fn g -> (
+      let v = f(tb_take(t, s.names, p[starts[g] : ends[g], 1]));
+      assert(numel(v) == 1, "groupby: the summary '{}' returned {} values for a group; a summary is one value", name, numel(v));
+      scalar(v)
+    );
+    out = setfield(out, name, if G == 0 then zeros(0, 1) else map(one, (1 : G)') end)
+  end;
+  out
+)
+
+# internal: a column of b at positions ib, where ib = 0 means "no row":
+# those entries are missing, nan for numbers (an Int column becomes Float)
+# and "" for strings. Dates and Bools have no missing value and are refused.
+let tb_lookup = fn c, ib, name, who -> (
+  let none = ib == 0;
+  if !any(none) then return c[ib] end;
+  let str = tb_isstr(c);
+  assert(str || tb_isnum(c), "{}: column '{}' is neither numbers nor strings, so it has no missing value for the rows without a match", who, name);
+  if numel(c) == 0 then return (if str then repmat([""], numel(ib), 1) else nan * ones(numel(ib), 1) end) end;
+  let v = c[pick(none, 1, ib)];
+  if str then (
+    v[none] = "";
+    return v
+  ) end;
+  let w = 1.0 * v;
+  w[none] = nan;
+  w
+)
+
+# join(a, b, keys): the rows of a beside the rows of b that have the same
+# values in the key columns: the result has a's columns, then b's other
+# columns. A row of a that matches several rows of b appears once for each
+# (and the other way round). how is
+#   "inner" (the default)  only rows with a match
+#   "left"                 every row of a; where b has no match its columns
+#                          are missing (nan, or "" for strings)
+#   "outer"                also the rows of b that matched nothing, at the end
+# Rows come in a's order, each with its matches in b's order. A missing key
+# (nan, "") matches nothing. A column of the same name in both tables that
+# is not a key is refused: rename one.
+# e.g. join({c = ["SI"; "US"; "SI"], v = [1; 2; 3]}, {c = ["US"; "SI"], pop = [331; 2]}, "c") %= {c = ["SI"; "US"; "SI"], v = [1; 2; 3], pop = [2; 331; 2]}
+# e.g. join({c = ["SI"; "FR"], v = [1; 2]}, {c = ["SI"], pop = [2]}, "c", "left").pop' %= [2, nan]
+let join = fn a, b, keys, how = "inner" -> (
+  let sa = tb_shape(a, "join");
+  let sb = tb_shape(b, "join");
+  let ks = tb_strs(keys, "join");
+  assert(numel(ks) >= 1, "join: no key column named");
+  tb_need(sa.names, ks, "join");
+  tb_need(sb.names, ks, "join");
+  let hw = try(fn -> any(["inner"; "left"; "outer"] == how));
+  assert(hw.ok && (numel(how) == 1) && hw.value, "join: the fourth argument is \"inner\", \"left\" or \"outer\"");
+  let others = fn names -> names[map(fn nm -> !any(ks == nm), names)];
+  let oa = if numel(sa.names) == numel(ks) then zeros(0, 1) else tb_strs(others(sa.names), "join") end;
+  let ob = if numel(sb.names) == numel(ks) then zeros(0, 1) else tb_strs(others(sb.names), "join") end;
+  for j = 1 : numel(ob) do
+    assert(!any(sa.names == ob[j]), "join: both tables have a column '{}' that is not a key: rename one, or join on it", ob[j])
+  end;
+  let na = sa.n;
+  let nb = sb.n;
+  let a = sa.t;
+  let b = sb.t;
+  # one numbering of the key combinations of both tables: stack the keys,
+  # sort, and count the breaks
+  let K = {};
+  let miss = (1 : na + nb)' == 0;
+  for k = 1 : numel(ks) do
+    let ca = getfield(a, ks[k]);
+    let cb = getfield(b, ks[k]);
+    let both = try(fn -> [ca; cb]);
+    assert(both.ok, "join: the key '{}' is not of the same kind in the two tables", ks[k]);
+    K = setfield(K, ks[k], both.value);
+    if na + nb > 0 then (miss = miss | ismissing(both.value)) end
+  end;
+  let N = na + nb;
+  let p = tb_perm(K, ks, N, repmat(["asc"], numel(ks), 1));
+  let id = zeros(N, 1);
+  let G = 0;
+  if N > 0 then (
+    let run = cumsum(tb_breaks(K, ks, p, N));
+    id[p] = run;
+    G = run[N]
+  ) end;
+  let ida = if na == 0 then zeros(0, 1) else int(id[1 : na, 1]) end;
+  let idb = if nb == 0 then zeros(0, 1) else int(id[na + 1 : N, 1]) end;
+  let missa = if na == 0 then ida == 1 else miss[1 : na, 1] end;
+  let missb = if nb == 0 then idb == 1 else miss[na + 1 : N, 1] end;
+  # the rows of b, gathered by key: where each key's run starts, and how long
+  let cntb = zeros(G, 1);
+  let startb = zeros(G, 1);
+  let pb = zeros(0, 1);
+  if nb > 0 then (
+    pb = order(idb);
+    let sid = idb[pb];
+    let first = (1 : nb)' == 1;
+    if nb > 1 then (first[2 : nb, 1] = sid[2 : nb, 1] != sid[1 : nb - 1, 1]) end;
+    let at = reshape(find(first), sum(first), 1);
+    let len = [at[2 : numel(at), 1]; nb + 1] - at;
+    cntb[sid[at]] = len;
+    startb[sid[at]] = at
+  ) end;
+  # how many rows each row of a becomes
+  let c = if na == 0 then zeros(0, 1) else pick(missa, 0, cntb[ida]) end;
+  let keepall = how != "inner";
+  let ce = if keepall then max(c, 1) else c end;
+  let total = int(sum(ce));
+  let ia = int(zeros(0, 1));
+  let ib = int(zeros(0, 1));
+  if total > 0 then (
+    let live = reshape(find(ce > 0), sum(ce > 0), 1);
+    let off = cumsum(ce) - ce;
+    let mark = zeros(total, 1);
+    mark[int(off[live]) + 1] = 1;
+    ia = live[int(cumsum(mark))];
+    let within = (1 : total)' - off[ia];
+    let has = c[ia] > 0;
+    ib = if nb == 0 then int(zeros(total, 1)) else int(pick(has, pb[int(pick(has, startb[ida[ia]] + within - 1, 1))], 0)) end
+  ) end;
+  let out = {};
+  for j = 1 : numel(sa.names) do
+    let col = getfield(a, sa.names[j]);
+    out = setfield(out, sa.names[j], col[int(ia)])
+  end;
+  for j = 1 : numel(ob) do
+    out = setfield(out, ob[j], tb_lookup(getfield(b, ob[j]), ib, ob[j], "join"))
+  end;
+  if how != "outer" then return out end;
+  # the rows of b that no row of a matched
+  if nb == 0 then return out end;
+  let cnta = zeros(G, 1);
+  if any(!missa) then (
+    let seen = ida[reshape(find(!missa), sum(!missa), 1)];
+    cnta[seen] = 1
+  ) end;
+  let alone = missb | (cnta[idb] == 0);
+  if !any(alone) then return out end;
+  let lone = reshape(find(alone), sum(alone), 1);
+  let extra = {};
+  let zero = int(zeros(numel(lone), 1));
+  for j = 1 : numel(sa.names) do
+    let name = sa.names[j];
+    if any(ks == name) then (
+      let col = getfield(b, name);
+      extra = setfield(extra, name, col[lone])
+    ) else (
+      extra = setfield(extra, name, tb_lookup(getfield(a, name), zero, name, "join"))
+    ) end
+  end;
+  for j = 1 : numel(ob) do
+    let col = getfield(b, ob[j]);
+    extra = setfield(extra, ob[j], col[lone])
+  end;
+  let all2 = {};
+  let on = fields(out);
+  for j = 1 : numel(on) do
+    all2 = setfield(all2, on[j], [getfield(out, on[j]); getfield(extra, on[j])])
+  end;
+  all2
+)
+
+# stack(a, b): the rows of b under the rows of a. Both must have the same
+# columns (b's may be in another order); the result has a's order.
+# e.g. stack({c = ["a"], v = [1]}, {v = [2; 3], c = ["b"; "c"]}) %= {c = ["a"; "b"; "c"], v = [1; 2; 3]}
+let stack = fn a, b -> (
+  let sa = tb_shape(a, "stack");
+  let sb = tb_shape(b, "stack");
+  assert(numel(sa.names) == numel(sb.names), "stack: the tables have {} and {} columns", numel(sa.names), numel(sb.names));
+  tb_need(sb.names, sa.names, "stack");
+  let out = {};
+  for j = 1 : numel(sa.names) do
+    let name = sa.names[j];
+    let both = try(fn -> [getfield(sa.t, name); getfield(sb.t, name)]);
+    assert(both.ok, "stack: column '{}' is not of the same kind in the two tables", name);
+    out = setfield(out, name, both.value)
+  end;
+  out
+)
+
+# internal: s padded with spaces to width w, on the left (numbers) or on
+# the right (strings).
+let tb_pad = fn s, w, left -> (
+  let k = w - length(s);
+  if k <= 0 then return s end;
+  let sp = strjoin(repmat([" "], 1, k), "");
+  if left then sp + s else s + sp end
+)
+# internal: the cells of a column as text: what str gives, except that a
+# whole number is written in full whatever format() is set (a table of
+# years printed as 2022.00 because the session is in format(6) is no
+# table).
+let tb_cell = fn c, isn -> (
+  if !isn then return map(str, c) end;
+  map(fn v -> if (v == floor(v)) && (abs(v) < 1e15) then fmt("{:.0f}", 1.0 * v) else str(v) end, c)
+)
+# internal: the lines view prints, as a column of strings: a header, then
+# the first n rows, then a count of the rest.
+let tb_lines = fn t, n -> (
+  let s = tb_shape(t, "view");
+  let m = min(n, s.n);
+  let lines = repmat([""], m + 1, 1);
+  for j = 1 : numel(s.names) do
+    let c = getfield(s.t, s.names[j]);
+    let right = !tb_isstr(c);
+    let plain = tb_isnum(c) && try(fn -> c < 1).ok;
+    let cells = if m == 0 then zeros(0, 1) else tb_cell(c[1 : m, 1], plain) end;
+    let w = length(s.names[j]);
+    for r = 1 : m do w = max(w, length(cells[r])) end;
+    # the last column, if it is text, is not padded: no spaces at line ends
+    if (j == numel(s.names)) && !right then (w = 0) end;
+    let gap = if j == 1 then "" else "  " end;
+    lines[1] = lines[1] + gap + tb_pad(s.names[j], w, right);
+    for r = 1 : m do lines[r + 1] = lines[r + 1] + gap + tb_pad(cells[r], w, right) end
+  end;
+  if s.n > m then [lines; fmt("... {} more {}", s.n - m, if s.n - m == 1 then "row" else "rows" end)] else lines end
+)
+
+# view(t, n): print the first n rows (10 if not given) in aligned columns,
+# numbers to the right and strings to the left, with the column names on
+# top and a count of the rows not shown. Numbers are printed as the
+# session prints them (see format), except that whole numbers are written
+# in full. Returns nothing. (Not "show": symb.cz has a show.)
+# e.g. view({c = ["SI"; "US"], gdp = [70.5; 28000]})   % prints 3 lines
+let view = fn t, n = 10 -> (
+  assert((numel(n) == 1) && (n >= 0) && (n == floor(n)), "view: the number of rows to print must be a whole number >= 0");
+  let lines = tb_lines(t, n);
+  for r = 1 : numel(lines) do print(lines[r]) end;
+  null
+)
+
+# What the workspace gets; the tb_ helpers stay in the package.
+export("nrows", "rows", "select", "rename", "sortby", "groupby", "join", "stack", "view")

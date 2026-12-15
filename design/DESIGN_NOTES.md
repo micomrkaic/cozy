@@ -1913,3 +1913,47 @@ ones; a parameter derivative against a central difference of DOP853).
 ALSO FOUND: as_dual and as_hdual were not total (as_hdual of a Dual read its
 bits as an integer); map_binary refused strings as "min/max" on behalf of
 fifteen builtins. Both fixed.
+
+### 41.5 — table.cz — SHIPPED 0.1.80
+(the hole: "No join, no group-by, no sort-by on tables.")
+DECIDED:
+  No table kind. Entry 6 rejected lists and arrays of records, and
+  readtable has returned a record of columns since it was written; that IS
+  the table. table.cz is nine functions on such records: nrows, rows,
+  select, rename, sortby, groupby, join, stack, view. In Cozy, on order and
+  match (0.1.76), which were built for this.
+  Plain names, as set.cz has, not a `table.` record: these are verbs the
+  user types all day.
+  groupby's summaries are a RECORD OF FUNCTIONS of the group's sub-table:
+  {mean_gdp = fn g -> mean(g.gdp)}. One concept instead of a vocabulary of
+  aggregation names, and a summary can use several columns (a weighted
+  mean, first-to-last growth), which a (column, function) pair cannot.
+  Without summaries: the count, n.
+  join: inner by default, "left", "outer". Many-to-many gives every pair.
+  Row order is a's order, each row with its matches in b's order (what
+  pandas does for inner and left; for outer pandas sorts by key and Cozy
+  appends b's unmatched rows, so an outer join begins with the left join).
+  A non-key column present in both tables is REFUSED, not suffixed _x/_y:
+  the user names things, with rename.
+  Missing keys: in groupby they form one group (SQL, dplyr). In join they
+  match nothing, not each other (SQL; pandas matches nan to nan, which is
+  how a merge on a dirty key silently multiplies rows).
+  Missing values made by a left or outer join: nan (an Int column becomes
+  Float only when it must) and "". A date or Bool column that would need
+  one is refused; there is no missing date.
+  A field holding one plain value is a column of one row, so the literal
+  {c = "SI", gdp = 70} is a table.
+  The printer is view, not show: symb.cz exports show, and a second load
+  would have replaced it silently. (Packages do not detect export
+  collisions: noted, not solved here.)
+  view writes whole numbers in full whatever format() is; otherwise it
+  prints as the session prints.
+FOUND ON THE WAY: the language has no kind predicate. The package asks
+"can one more string be put under this column?" (try of a concatenation),
+which also works on an empty column, where arithmetic tests pass vacuously
+for every kind. A kind(x) builtin is the honest fix; it needs a ruling on
+names and is not in this piece.
+VERIFIED: tests/ref_table.py against pandas (199 comparisons, cell for
+cell; inner and left joins row for row), tests/114_table.test.
+MEASURED (200000 rows): sortby on two keys 0.12 s; groupby into 5000 groups
+0.11 s; join against 5000 keys 0.17 s; outer 0.19 s.

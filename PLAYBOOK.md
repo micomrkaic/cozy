@@ -715,3 +715,36 @@ Law. The house law says verify before asserting; the place it gets broken
 is the explanatory sentence, the "because" added to a limitation to make it
 sound understood. An explanation is a claim. If it has not been measured,
 it is marked as a guess or it is cut.
+
+### Trap: the tidy-up that cost a factor of 400 (0.1.80)
+
+groupby on 200000 rows in 5000 groups took 0.09 s. Then a field holding a
+plain value had to count as a one-row column, so every column read became
+tb_get(t, name) = [getfield(t, name)]: correct, three lines, goldens
+unchanged, pandas reference unchanged. The same groupby took 43 s. The
+bracket copies the column, and the read sat inside the per-group loop:
+5000 groups x 3 columns x 200000 rows. It was seen only because the timing
+script was run again for the design note's numbers.
+
+Laws. (1) Goldens and references prove a refactor kept the ANSWERS. They
+say nothing about time. If a release note quotes a timing, the timing
+script is part of the rite: run it after the last change, not after the
+first working version. (2) In Cozy an expression that looks like a
+reference can be a copy ([v], 1.0 * v, v'). Inside a loop over groups,
+rows or steps, anything that touches a whole column is hoisted or it is a
+bug. Normalize once at the door (tb_shape returns the checked table), then
+only index.
+
+### Trap: every test passes on no elements (0.1.80)
+
+"Is this column made of strings?" was try(c + ""), numbers try(1.0 * c),
+Bools try(c & true). On an empty column all three succeed: an operation
+over no elements has nothing to refuse. An empty table (a filter that
+matched nothing) was therefore a table of Bool-string-number columns, and
+groupby called int() on strings. The fix asks a question an empty array
+still answers: can one more element of that kind be concatenated under it
+([c; ""])? A matrix does not mix kinds, and an empty one keeps its kind.
+
+Law. A property test built from "this operation does not fail" is
+vacuously true on empty input. Every such predicate gets a zero-length case
+in its goldens, of each kind, before it is used for a decision.
