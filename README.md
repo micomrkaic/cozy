@@ -126,6 +126,33 @@ features used here. The default `STD=c2x` is what to use. No readline or
 libedit is needed: the line editor is compiled in. If Apple Clang's warning
 set flags something gcc didn't, build with `make WERROR=` for that build.
 
+**Windows.** There is no Windows build. Cozy runs on Windows under WSL,
+where it is the Linux program, unchanged. In an administrator PowerShell
+(Windows 11, or Windows 10 version 2004 and later):
+
+```
+wsl --install
+```
+
+That installs WSL 2 and Ubuntu (Microsoft's default); restart, open
+"Ubuntu" from the Start menu, and inside it:
+
+```sh
+sudo apt update
+sudo apt install build-essential git               # the compiler, make, git: all Cozy needs
+sudo apt install libopenblas-dev libnlopt-dev      # optional: fast linear algebra, more optimizers
+sudo apt install gnuplot-nox python3               # optional: plots to files; the test suite
+git clone https://github.com/micomrkaic/cozy.git
+cd cozy
+make install                                       # builds with what it finds; installs to ~/.local
+```
+
+Keep the checkout in the Linux home directory (`~`), not under `/mnt/c`.
+What has been verified is the Linux half: those commands on Ubuntu 24.04,
+which is what `wsl --install` gives and what CI runs. The project has no
+Windows machine, so nothing here has been run on one. The browser
+playground (`docs/`) needs no installation at all.
+
 **WebAssembly.** `make wasm` with a modern emsdk builds the single-file
 browser bundle (`docs/cozy.js`, books and packages embedded);
 `make wasm-ubuntu` carries the shims for stock Ubuntu's emscripten (the full

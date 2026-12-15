@@ -224,6 +224,20 @@ compiled.
   divisions. `float(mask)` and `int(mask)` say which is meant and work
   everywhere; one rule for the rest waits for a ruling (design entry 39).
 
+## Windows
+
+- **There is no native Windows build, and none is planned** (the
+  owner's ruling in design entry 41: "document WSL; no port"). Under WSL the system
+  is Ubuntu and Cozy is the Linux program: the README has the commands.
+  What a port would have to replace is all POSIX: `fork`, pipes and
+  `poll` (pmap), `sigaction` and `sigprocmask` (Ctrl-C), `termios` (the
+  key-by-key reader), `popen` and `system` (gnuplot, the pager, `!cmd`),
+  `open_memstream` (captured output), `readlink` (finding the packages),
+  and the workbench's sockets. The Linux half of the WSL instructions is
+  verified (Ubuntu 24.04, the CI system); the Windows half is Microsoft's
+  documented `wsl --install` and has not been run by the project, which
+  has no Windows machine.
+
 ## The browser REPL
 
 - **Ctrl-C reaches loops and calls, not one long builtin.** The browser has

@@ -1,5 +1,19 @@
 # Cozy changelog
 
+## 0.1.86 — Windows, by WSL
+
+Piece 11 of design entry 41, and the last.
+
+### Documentation
+- **Windows.** There is no Windows build; Cozy runs under WSL as the
+  Linux program. The README has the commands, from `wsl --install` to
+  `make install`. The Linux half was run on Ubuntu 24.04 (what WSL
+  installs, and what CI runs); the Windows half is Microsoft's documented
+  command and has not been run by the project.
+- KNOWN_LIMITATIONS lists what a native port would have to replace.
+
+No change to the language or the library. 3535 goldens; 223 builtins.
+
 ## 0.1.85 — reverse mode: a gradient from one evaluation
 
 Piece 10 of design entry 41.
