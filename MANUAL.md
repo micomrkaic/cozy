@@ -1009,6 +1009,29 @@ cozy> (1i)^(1i)
 0.20788+0i
 ```
 
+**The Fourier transform.** `fft(x)` is the discrete Fourier transform of a
+vector and `ifft` its inverse, in the convention of numpy and Octave:
+entry `k` is the sum of `x[j] * exp(-2 pi i (j-1)(k-1) / n)`, and the
+inverse has the other sign and divides by `n`. Any length works, in time
+`n log n` (a power of two is fastest; a prime costs about six times as
+much). A matrix is transformed column by column; `fft(x, n)` pads with
+zeros or cuts to `n` entries first. The answer is always complex: take
+`real` of an inverse you know to be real.
+
+```
+cozy> fft([1, 2, 3, 4])
+[10+0i, -2+2i, -2+0i, -2-2i]
+cozy> real(ifft(fft([1, 2, 3, 4])))
+[1, 2, 3, 4]
+cozy> let t = (0 : 63) / 64; let X = fft(sin(2 * pi * 5 * t));
+cozy> find(abs(X) > 1)
+[6, 60]
+```
+
+A sine of 5 cycles in 64 samples is two spikes: at entry 6 (frequency 5,
+since entry 1 is frequency 0) and at its mirror image, as the transform of
+anything real is conjugate-symmetric.
+
 ## 10b. Dual numbers and exact derivatives
 
 A dual number is `a + b*eps` with `eps^2 = 0` — the derivative-carrying
@@ -2100,6 +2123,8 @@ cozy> clear("scatter"); who
 | `conj(z)` | complex conjugate (elementwise) |
 | `angle(z)` | argument atan2(im, re) (elementwise) |
 | `arg(z)` | argument atan2(im, re) (alias for angle) |
+| `fft(x) \| fft(x, n)` | discrete Fourier transform of a vector, entry k = sum of x[j] exp(-2 pi i (j-1)(k-1)/n) (numpy and Octave convention); any length, n log n time. A matrix is transformed column by column; fft(x, n) pads with zeros or cuts to n entries first. The answer is complex |
+| `ifft(X) \| ifft(X, n)` | inverse discrete Fourier transform: the other sign, divided by n, so ifft(fft(x)) is x. Complex; real(ifft(X)) when the answer is known to be real |
 
 ### Random numbers
 

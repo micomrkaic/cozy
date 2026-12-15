@@ -155,10 +155,12 @@ lgamma(hdual([2.0; 3.0], [1; 1], [1; 1]))
 => !lgamma: second derivative needs trigamma
 # and the loops are taken. A dual operation on 400000 elements costs about twice the Float
 # one (it moves twice the memory); through the general path it cost twenty to thirty times.
-# Each time is the best of five runs, so a busy machine does not decide it.
-let v = rand(400000, 1); let d = dual(v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); r(8, fn -> v - v, fn -> d - d) & r(8, fn -> v .* v, fn -> d .* d) & r(8, fn -> sum(v), fn -> sum(d)) & r(5, fn -> exp(v), fn -> exp(d))
+# Each time is the best of five runs, and the comparison is tried up to four times: the bounds
+# are loose (the ratios measure 2 to 5), but one shared CI runner stalled inside a 0.2 ms
+# operation and failed the suite (macOS, 0.1.77). The general path fails every attempt.
+let v = rand(400000, 1); let d = dual(v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); let once = fn -> r(8, fn -> v - v, fn -> d - d) & r(8, fn -> v .* v, fn -> d .* d) & r(8, fn -> sum(v), fn -> sum(d)) & r(5, fn -> exp(v), fn -> exp(d)); let ok = false; let k = 0; while !ok & k < 4 do ok = once(); k = k + 1 end; ok
 => true
-let v = rand(400000, 1); let d = hdual(v, v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); r(15, fn -> v - v, fn -> d - d) & r(10, fn -> sum(v), fn -> sum(d))
+let v = rand(400000, 1); let d = hdual(v, v, v); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let r = fn k, f, g -> best(g) < k * best(f); let once = fn -> r(15, fn -> v - v, fn -> d - d) & r(10, fn -> sum(v), fn -> sum(d)); let ok = false; let k = 0; while !ok & k < 4 do ok = once(); k = k + 1 end; ok
 => true
-let X = rand(2000, 40); let t = rand(40, 1); let d = dual(t, t); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); best(fn -> X * d) < 5 * best(fn -> X * t)
+let X = rand(2000, 40); let t = rand(40, 1); let d = dual(t, t); let best = fn f -> min(map(fn i -> ( tic(); f(); toc() ), (1:5)')); let once = fn -> best(fn -> X * d) < 5 * best(fn -> X * t); let ok = false; let k = 0; while !ok & k < 4 do ok = once(); k = k + 1 end; ok
 => true

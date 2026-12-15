@@ -1,0 +1,66 @@
+# fft, ifft (0.1.78): the discrete Fourier transform, any length. Checked against numpy by tests/ref_fft.py.
+# exact where the mathematics is: integers at lengths 2 and 4, and the first entry (the sum) at any short length
+fft([1, 2, 3, 4])
+=> [10+0i, -2+2i, -2+0i, -2-2i]
+ifft([10, -2+2i, -2, -2-2i])
+=> [1+0i, 2+0i, 3+0i, 4+0i]
+fft([1, 1, 1, 1])
+=> [4+0i, 0+0i, 0+0i, 0+0i]
+fft([1, -1])
+=> [0+0i, 2+0i]
+fft([1, 2, 3])[1]
+=> 6+0i
+fft([0, 1, 0, 0])
+=> [1+0i, -1i, -1+0i, 1i]
+fft(5)
+=> 5+0i
+fft([1, 2], 4)
+=> [3+0i, 1-2i, -1+0i, 1+2i]
+fft([1, 2, 3, 4], 2)
+=> [3+0i, -1+0i]
+# shapes: a row stays a row, a column a column, a matrix goes column by column; fft(x, n) pads or cuts
+size(fft(ones(3, 1), 8))
+=> [8, 1]
+size(fft(zeros(5, 3)))
+=> [5, 3]
+fft([])
+=> []
+# the round trip, at a short odd length (summed directly), a power of two, a prime (Bluestein) and a composite
+let x = [1, 5, 2, 8, 3, 9, 4]; max(abs(ifft(fft(x)) - x)) < 1e-14
+=> true
+let X = fft([1, 2, 3, 4, 5]); max(abs(X - [15, -2.5+3.4409548i, -2.5+0.81229924i, -2.5-0.81229924i, -2.5-3.4409548i])) < 1e-7
+=> true
+rng(1); let x = randn(1, 1000); max(abs(ifft(fft(x)) - x)) < 1e-13
+=> true
+rng(1); let x = randn(1, 1009); max(abs(ifft(fft(x)) - x)) < 1e-13
+=> true
+rng(1); let x = randn(1, 131); max(abs(ifft(fft(x)) - x)) < 1e-13
+=> true
+# Parseval; the transform of real data is conjugate-symmetric; a sine is two spikes; the convolution theorem
+rng(2); let x = randn(64, 1); abs(sum(abs(fft(x)) .^ 2) / 64 - sum(x .^ 2)) < 1e-10
+=> true
+rng(2); let x = randn(1, 100); let X = fft(x); max(abs(X[2 : 100] - conj(X[100 : -1 : 2]))) < 1e-12
+=> true
+let n = 64; let t = (0 : n - 1) / n; let X = fft(sin(2 * pi * 5 * t)); find(abs(X) > 1)
+=> [6, 60]
+let n = 64; let t = (0 : n - 1) / n; abs(fft(cos(2 * pi * 3 * t))[4] - 32) < 1e-12
+=> true
+let A = [1, 2; 3, 4; 5, 6]; max(abs(fft(A)[:, 2] - fft(A[:, 2]))) < 1e-14
+=> true
+rng(3); let a = randn(1, 8); let b = randn(1, 8); let c = real(ifft(fft(a) .* fft(b))); abs(c[1] - (a[1] * b[1] + sum(a[2 : 8] .* b[8 : -1 : 2]))) < 1e-12
+=> true
+# refusals; nan goes through as nan
+fft(["a"])
+=> !fft: expected a numeric matrix, got String elements
+fft([1, 2], 0)
+=> !fft: the length must be at least 1
+fft([1, 2], 2.5)
+=> !fft: the length must be an Int — int(x) makes an Int of a whole Float
+fft(sparse(eye(2)))
+=> !fft: expected a dense array — fft(dense(S)) if it fits in memory
+fft([1, nan])
+=> [nan+nani, nan+nani]
+fft({a = 1})
+=> !fft: expected a matrix, got Record
+ifft("x")
+=> !ifft: expected a matrix, got String

@@ -119,9 +119,12 @@ compiled.
 - **`mcmc.ess` and `mcmc.rhat` are the classic estimators.** Split R-hat and
   the Geyer-truncated effective size of BDA3 (ArviZ's `method = "split"` and
   `method = "mean"`), not the rank-normalized versions: on a heavy-tailed
-  posterior they can look better than they should. For a chain that has not
-  converged the effective size needs every autocovariance, and without an
-  FFT that is about a second per parameter at 80000 draws.
+  posterior they can look better than they should.
+- **`fft` is one-dimensional.** A matrix is transformed column by column;
+  there is no two-dimensional transform, no real-input variant that returns
+  half the spectrum, and no `fftshift`. A length that is not a power of two
+  costs about six times as much (Bluestein's algorithm; under 128 the sum is
+  taken directly), and needs about eight times the data in working memory.
 - **The distributions take one `x` at a time.** `norm.pdf(x, 0, 1)` wants a
   scalar; over an array, `xs ~> (fn x -> norm.pdf(x, 0, 1))`. Quantiles
   with no closed form are roots of the CDF by `fzero` and are right to about

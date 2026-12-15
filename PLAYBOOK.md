@@ -648,3 +648,22 @@ sent. nullspace pads a matrix with zero rows, and the SVD kernel under it
 had returned nan for such matrices since its convergence test went in;
 svd's own goldens never had one. Run the reference for the new function
 before believing the old one under it.
+
+### Trap: the fast algorithm that could not add (0.1.78)
+
+fft([1, 2, 3])[1] printed 6+1.11022e-16i. Nothing was wrong: Bluestein's
+algorithm computes every entry, the first included, as a convolution of
+rounded chirps, and 1e-16 is its accuracy. But the first entry of a
+transform is the sum of the data, the user knows what 1 + 2 + 3 is, and the
+reference script, which compares to 1e-13, said "ok" throughout. A second
+one sat beside it: cos(pi/2) is 6e-17, so fft([0, 1, 0, 0]) had dust where
+the answer is -1i, and how much dust depends on the libm.
+
+Laws. (1) A tolerance check passes answers that a person reading the screen
+will call wrong. For anything whose small cases have exact answers, write
+the small cases as goldens and look at them printed, before the reference
+script and whatever it says. (2) Where the mathematics gives an exact value
+(a root of unity on an axis, a sum of integers), write the exact value in
+the code instead of computing it; the fast path earns its keep at sizes
+where nobody can check by eye (here: the direct sum under 128 points, and
+exact roots at 0, n/4, n/2, 3n/4).
