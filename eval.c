@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include "nrt.h"
 #include "chunk.h"
+#include "fft.h"
 #include "linalg.h"
 #include "sparse.h"
 #include "kalman.h"
@@ -8195,6 +8196,63 @@ static Value bi_svd(Interp *I, Value *args, uint32_t n)
     return record3("U", Uval, "S", Sval, "V", Vval);
 }
 
+/* ---- fft, ifft (0.1.78, design entry 41.3) ------------------------------
+ * fft(x) is the discrete Fourier transform of a vector, X[k] = sum over j
+ * of x[j] exp(-2 pi i (j-1)(k-1) / n), and ifft its inverse (the other
+ * sign, divided by n): numpy's and Octave's convention. A matrix is
+ * transformed column by column, as sort and the cumulative sums treat one.
+ * fft(x, n) first cuts each sequence to n entries or pads it with zeros.
+ * The answer is complex and has the shape of the input (n long, if n was
+ * given). Any length: see fft.c. */
+static Value fft_builtin(Interp *I, Value *args, uint32_t nargs, bool inverse, const char *who)
+{
+    Value v = args[0];
+    int64_t want = -1;
+    if (is_sparse(v)) runtime_error(I, "%s: expected a dense array — %s(dense(S)) if it fits in memory", who, who);
+    if (nargs == 2) {
+        if (args[1].kind != VAL_INT) runtime_error(I, "%s: the length must be an Int%s", who, int_hint(args[1].kind));
+        want = args[1].as.i;
+        if (want < 1 || want > DIM_MAX) runtime_error(I, "%s: the length must be at least 1", who);
+    }
+    if (is_num(v) && v.kind != VAL_DUAL && v.kind != VAL_HDUAL && v.kind != VAL_DATE && want <= 1)
+        return val_complex(as_cplx(v).re, as_cplx(v).im);  /* one point is its own transform */
+    uint32_t R = 1, C = 1;
+    Cplx *src;
+    if (is_num(v) && v.kind != VAL_DUAL && v.kind != VAL_HDUAL && v.kind != VAL_DATE) {
+        src = malloc(sizeof *src);
+        if (!src) abort();
+        src[0] = as_cplx(v);
+    } else {
+        src = to_cplx(I, v, &R, &C, who);                 /* refuses sparse, dual, String, Date, a non-array */
+    }
+    bool vec = R == 1 || C == 1;
+    size_t len = vec ? (size_t)R * C : R;                 /* the length of one sequence */
+    size_t nseq = vec ? 1 : C;
+    size_t out_len = want > 0 ? (size_t)want : len;
+    if (len == 0) { free(src); if (want > 0) runtime_error(I, "%s: nothing to transform (an empty array)", who);
+                    return val_array(ELT_COMPLEX, R, C); }
+    bool column = C == 1 && R > 1;                        /* a column stays a column; a row, a 1x1 or a number is a row */
+    uint32_t oR = vec ? (column ? (uint32_t)out_len : 1) : (uint32_t)out_len;
+    uint32_t oC = vec ? (column ? 1 : (uint32_t)out_len) : C;
+    Value out = val_array(ELT_COMPLEX, oR, oC);
+    Cplx *dst = (Cplx *)as_arr(out)->data;
+    Cplx *buf = calloc(out_len, sizeof *buf);
+    if (!buf) abort();
+    bool ok = true;
+    for (size_t q = 0; q < nseq && ok; q++) {
+        size_t take = len < out_len ? len : out_len;
+        memset(buf, 0, out_len * sizeof *buf);
+        for (size_t k = 0; k < take; k++) buf[k] = vec ? src[k] : src[k * C + q];
+        ok = cozy_fft(buf, out_len, inverse);
+        for (size_t k = 0; k < out_len; k++) { if (vec) dst[k] = buf[k]; else dst[k * oC + q] = buf[k]; }
+    }
+    free(buf); free(src);
+    if (!ok) { value_release(out); runtime_error(I, "%s: out of memory", who); }
+    return out;
+}
+static Value bi_fft(Interp *I, Value *args, uint32_t n)  { return fft_builtin(I, args, n, false, "fft"); }
+static Value bi_ifft(Interp *I, Value *args, uint32_t n) { return fft_builtin(I, args, n, true,  "ifft"); }
+
 /* ---- pinv, rank, nullspace, expm (0.1.76) ------------------------------
  * The first three are three readings of one SVD, so they share svd_thin and
  * its snap rule and cannot disagree about which singular values are zero.
@@ -10745,6 +10803,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "rank",    bi_rank,    1, 2);
     def_builtin(e, "nullspace", bi_nullspace, 1, 2);
     def_builtin(e, "expm",    bi_expm,    1, 1);
+    def_builtin(e, "fft",     bi_fft,     1, 2);
+    def_builtin(e, "ifft",    bi_ifft,    1, 2);
     def_builtin(e, "exp",     bi_exp,     1, 1);
     def_builtin(e, "log",     bi_log,     1, 1);
     def_builtin(e, "ast",     bi_ast,     1, 1);

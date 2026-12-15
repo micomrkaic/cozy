@@ -517,31 +517,6 @@ let dunif = {pmf = dist_dunif_pmf, cdf = dist_dunif_cdf, inv = dist_dunif_inv, r
 # internal: an option from a record of options, or its default.
 let dist_opt = fn r, k, dflt -> if any(fields(r) == k) then getfield(r, k) else dflt end
 
-# internal: the sums of the superdiagonals of the T x T matrix H, as a row
-# s with s[u + 1] = sum over a of H[a, a + u], u = 0..T-1. Padding every
-# row with T - 1 zeros and re-cutting the rows 2 T wide moves row a left by
-# a - 1 places, so each diagonal becomes a column.
-let dist_diagsums = fn H, T -> (
-  let s = sum(reshape([reshape([H, zeros(T, T - 1)], 1, T * (2 * T - 1)), zeros(1, T)], T, 2 * T), 1);
-  s[1 : T])
-
-# internal: the product of every block of G with the block q places on
-# (T x T; zero when no block has such a partner).
-let dist_blockprod = fn G, T, nb, q -> if q < nb then G[:, 1 : nb - q] * G[:, 1 + q : nb]' else zeros(T, T) end
-
-# internal: lagged products for the lags q T .. q T + T - 1 — lags is a
-# row whose entry r + 1 is the sum over i of v[i] v[i + q T + r], where G
-# (T x nb) is the series v cut into blocks of T. The products of block j
-# with block j + q are ONE matrix product, Hq, and its diagonals are the
-# lags; a lag that runs off the end of a block continues in block
-# j + q + 1, whose product is returned as next (it is the Hq of the
-# following call). An autocovariance thus costs a matrix product per T
-# lags instead of a pass over the data per lag.
-let dist_lagblock = fn G, T, nb, q, Hq -> (
-  let Hn = dist_blockprod(G, T, nb, q + 1);
-  let s2 = dist_diagsums(Hn', T);
-  {lags = dist_diagsums(Hq, T) + [0.0, s2[T : -1 : 2]], next = Hn})
-
 # internal: stacked draws of ONE parameter ((chains n) x 1, chain after
 # chain) as an h x 2 chains matrix of half-chains, h = floor(n / 2): the
 # first and the last h draws of every chain. Splitting is what lets one
@@ -578,14 +553,17 @@ let dist_ess1 = fn C -> (
   let M = sz[2];
   let cm = mean(C, 1);
   let D = C - ones(N, 1) * cm;
-  # the chains end to end, each followed by N zeros so that no lagged
-  # product reaches from one chain into the next, in blocks of T
-  let T = max(2, min(256, N));
-  let nb = int(ceil(2 * N * M / T));
-  let G = reshape([reshape([D; zeros(N, M)]', 1, 2 * N * M), zeros(1, nb * T - 2 * N * M)], nb, T)';
-  let q = 0;
-  let blk = dist_lagblock(G, T, nb, 0, dist_blockprod(G, T, nb, 0));
-  let ac = blk.lags / (N * M);
+  # every autocovariance at once (0.1.78): the transform of each chain,
+  # padded with at least N zeros so that no lagged product wraps round,
+  # times its conjugate, transformed back. O(N log N) for all N lags, where
+  # a pass over the data per lag is O(N^2); before there was an fft this
+  # was done by blocked matrix products, about a second per parameter at
+  # 80000 draws.
+  let P = 1;
+  while P < 2 * N do P = 2 * P end;
+  let F = fft([D; zeros(P - N, M)]);
+  let A = real(ifft(F .* conj(F)));
+  let ac = sum(A[1 : N, :], 2)' / (N * M);
   let a0 = ac[1];
   let W = a0 * N / (N - 1);
   let vp = a0 + (if M > 1 then var(cm') else 0 end);
@@ -598,10 +576,6 @@ let dist_ess1 = fn C -> (
   r[2] = ro;
   let t = 1;
   while (t < N - 3) && (re + ro > 0) do
-    if t + 3 > numel(ac) then (
-      q = q + 1;
-      blk = dist_lagblock(G, T, nb, q, blk.next);
-      ac = [ac, blk.lags / (N * M)]) end;
     re = 1 - (W - ac[t + 2]) / vp;
     ro = 1 - (W - ac[t + 3]) / vp;
     if re + ro >= 0 then (r[t + 2] = re; r[t + 3] = ro) end;

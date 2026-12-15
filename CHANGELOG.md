@@ -1,5 +1,25 @@
 # Cozy changelog
 
+## 0.1.78 — fft, ifft
+
+Piece 3 of design entry 41.
+
+### Added
+- **`fft(x)`, `ifft(X)`**: the discrete Fourier transform and its inverse,
+  in numpy's and Octave's convention, for any length in `n log n` time (a
+  power of two is fastest; a prime about six times slower). A matrix is
+  transformed column by column; `fft(x, n)` pads with zeros or cuts. A
+  million points take about a second on the built-in backend.
+
+### Changed
+- **`mcmc.ess` is about fifteen times faster on long chains** (0.06 s at
+  80000 draws, from about a second): its autocovariances are computed with
+  the transform instead of blocked matrix products. The values agree with
+  ArviZ to 5e-14, as before.
+
+Checked against `numpy.fft` by `tests/ref_fft.py`. 2923 goldens (2893);
+212 builtins (210).
+
 ## 0.1.77 — try: carrying on after an error
 
 Piece 2 of design entry 41.

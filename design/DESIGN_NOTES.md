@@ -1810,3 +1810,35 @@ under ASan with leak detection: clean.
 WHAT try DOES NOT UNDO, by design: it is not a transaction. An assignment
 made before the raise stays made, the random stream has advanced, a file
 written is written. Recorded in KNOWN_LIMITATIONS.
+
+### 41.3 — fft, ifft — SHIPPED 0.1.78
+(the hole: "No FFT. This already cost you once: the MCMC effective-size code
+works around it with blocked matrix products.")
+DECIDED:
+  Our own, in fft.c, no library: the language builds on a bare machine and
+  runs in the browser. Three paths. A power of two: iterative radix-2. Any
+  other length from 128 up: Bluestein's algorithm (the transform as a
+  convolution at a power of two >= 2n - 1), whose chirp phase is taken from
+  k^2 mod 2n, an exact integer, so that no accuracy is lost at large n. A
+  length under 128 that is not a power of two: the defining sum, n^2 terms,
+  so that the first entry is the plain sum of the data (6, not 6 + 1e-16i).
+  The roots of unity on the axes are written exactly (cos(pi/2) is 6e-17 in
+  floating point, and by how much depends on the libm): integers at lengths
+  2 and 4 transform exactly, and what the mathematics makes zero is zero on
+  every machine. This is the LESSONS rule about architecture-dependent dust,
+  applied before the second platform found it.
+  numpy's and Octave's convention (forward unnormalized, inverse / n). A
+  matrix column by column, as sort and cumsum treat one. fft(x, n) pads or
+  cuts. The answer is always complex: an inverse that "is real" is real to
+  rounding, and a kind that depended on rounding would be a kind that
+  changed between machines.
+  Two builtins and nothing else: no fft2, no rfft, no fftshift, no
+  periodogram. Each waits for a session that wants it.
+USED AT ONCE: mcmc.ess. Entry 38 computed autocovariances by blocked matrix
+products "because no FFT" (three helpers, 30 lines). It is now the textbook
+four lines: transform each chain padded with zeros, times its conjugate,
+transform back. At 80000 draws: 0.06 s, where it was about a second. Against
+ArviZ: 5e-14, as before.
+VERIFIED by tests/ref_fft.py against numpy.fft: every length 1 to 300, real
+and complex, both directions (1.8e-15); 65536, 65537, 99991, 100000, 98304
+(2e-15); a matrix, a column, padding and cutting; round trips.
