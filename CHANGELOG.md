@@ -1,5 +1,50 @@
 # Cozy changelog
 
+## 0.1.88 — kind, elt, and the kernels at -O3
+
+Design entry 42.
+
+### Language
+- **`kind(x)`** names what a value is, with the names the error messages
+  use: `"Int"`, `"Float"`, `"Bool"`, `"String"`, `"Complex"`, `"Date"`,
+  `"Dual"`, `"HDual"`, `"Null"`, `"Array"`, `"Sparse"`, `"Tensor"`,
+  `"Record"`, `"Closure"`, `"Builtin"`.
+- **`elt(x)`** names what an array holds (`"Float"`, `"String"`, ...); an
+  empty array still knows. A sparse matrix holds `"Float"` or `"Complex"`,
+  a tensor `"Float"`. Of any other value, `elt(x)` is `kind(x)`.
+- Both answer for every value and neither raises. Kinds are strict, so
+  code written for more than one kind has to ask before an operator
+  refuses; until now the packages asked by trying an operation and
+  catching the error.
+
+### Packages
+- `table.cz` and `sparselin.cz` ask with `kind` and `elt` where they used
+  `try`. Checked on 1754 calls with arguments of every kind, before and
+  after: the same calls succeed and fail, with the same answers and
+  messages, except for the next item.
+- **`eigs` refuses an argument that is not a matrix of numbers**, and names
+  what it got. Its old test for a sparse matrix was also true of a Bool, a
+  string, a record or a function, and such an argument was reported as
+  "A - sigma I cannot be factored ... if sigma is an eigenvalue, move it a
+  little".
+
+### Build
+- **The built-in kernels (`linalg_tier0.c`) are compiled at `-O3`**; every
+  other file stays at `-O2`. Measured with GCC 13 on x86-64: the matrix
+  product is 1.8 times as fast (9.9 to 5.5 ms at 300 x 300), `\` 1.2 times
+  and `eig` 1.15 times. `-O3` on every file was measured too and is a net
+  loss (the interpreter's loop 28% slower, `sort` nearly twice as slow).
+  Nothing changes with OpenBLAS or Accelerate, which replace that file.
+  `make KERNEL_OPT=` gives the old build. An existing build tree rebuilds
+  once.
+
+### Documentation
+- The README gave the built-in `eig(rand(300))` as 20.6 s, a figure from
+  0.1.6. It is 0.33 s; the paragraph now carries what was measured at
+  this release.
+
+3625 goldens; 225 builtins.
+
 ## 0.1.87 — a limitation that was no longer one
 
 ### Documentation

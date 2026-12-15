@@ -861,3 +861,36 @@ problem (the size of the operands), not from the answer. State the measure
 as |a - b| <= rel * scale + abs, with both terms chosen, and include in
 the generated cases some whose true answer is exactly zero: they are the
 ones that test the measure.
+
+### Trap: the question asked by trying (0.1.88)
+
+Before kind(x) existed, eigs asked "is A sparse?" by trying A + 0: adding
+a number to a sparse matrix is refused. So is adding one to a Bool, a
+string, a record and a function. Each of those was taken for a sparse
+matrix and failed three calls later, in lu, under a message about sigma
+being an eigenvalue. table.cz asked "is this a column of numbers?" by
+trying to put 1.5 under it, which is also refused for a row and for a
+0x0 empty: the test answered for shape as well as kind.
+
+Law. A try answers "did this operation fail?", and an operation fails for
+every reason it has. Use it for the operation whose result is wanted, and
+report its own message. To learn what a value is, ask (kind, elt). When a
+predicate is built from a failure anyway, run it on one value of every
+kind, shape and emptiness and read the whole table: the surprises are in
+the rows nobody was thinking of.
+
+### Trap: an optimization level is per file, and so is its stamp (0.1.88)
+
+-O3 was measured file by file before it was adopted: on every file it
+made the interpreter's loop 28% slower and sort nearly twice as slow,
+while the dense kernels gained up to 1.8 times. The flag went on one
+object by a target-specific variable. Objects depend on the flags stamp,
+not on the Makefile, and the stamp recorded only the global flags: an
+existing tree would have kept its old kernel object and reported nothing.
+
+Law. A flag that changes what an object is belongs in the stamp that
+object depends on. After changing how something is built, build from a
+tree made by the PREVIOUS version and read the compile lines. And a
+timing that moves between two binaries is not a difference until the
+same binary has been seen to hold still: sort gave 19.7 and 26.7 ms from
+both builds, run to run.

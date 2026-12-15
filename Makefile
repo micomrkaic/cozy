@@ -14,6 +14,7 @@ CC      ?= cc
 STD     ?= c2x
 WERROR  ?= -Werror
 CFLAGS   = -std=$(STD) -Wall -Wextra $(WERROR) -O2
+KERNEL_OPT ?= -O3
 # -Wclobbered (in GCC's -Wextra) is decided after register allocation: which
 # locals it names changes with the GCC version and the -O level, and every
 # one it has named here was set before its setjmp and not changed after
@@ -120,7 +121,7 @@ OBJDIR   = build/obj-$(BACKEND)-$(OPTIM)
 stamp = $(shell mkdir -p $(dir $(1)) && printf '%s\n' '$(subst ','"'"',$(2))' > $(1).new && \
           { cmp -s $(1).new $(1) && rm -f $(1).new || mv -f $(1).new $(1); } && echo $(1))
 ifeq ($(filter clean wasm% install,$(MAKECMDGOALS)),)
-  FLAGS_STAMP := $(call stamp,$(OBJDIR)/flags,$(CC) $(CFLAGS))
+  FLAGS_STAMP := $(call stamp,$(OBJDIR)/flags,$(CC) $(CFLAGS) kernels $(KERNEL_OPT))
   ifneq ($(filter %asan,$(MAKECMDGOALS)),)
     ASAN_STAMP := $(call stamp,$(ASANDIR)/flags,$(CC) $(ASANFLAGS_BASE))
   endif
@@ -136,6 +137,15 @@ $(OBJDIR) $(ASANDIR):
 
 $(OBJDIR)/%.o: %.c $(FLAGS_STAMP) | $(OBJDIR)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# The built-in dense kernels, and only they, are compiled at -O3 (0.1.88,
+# design entry 42). Measured with GCC 13 on x86-64: the matrix product is
+# 1.8 times as fast, the solve 1.2 and eig 1.15 times; -O3 on every file
+# made the interpreter's loop 28% SLOWER and sort nearly twice as slow, so
+# the rest stays at -O2. The last -O on the command line is the one in
+# force. KERNEL_OPT is in the flags stamp, so a tree built before this
+# rebuilds once. `make KERNEL_OPT=` gives the old build.
+$(OBJDIR)/linalg_tier0.o: CFLAGS += $(KERNEL_OPT)
 
 # ASan/UBSan objects: -O1 matters — setjmp-clobber bugs (handlers reading
 # register-cached locals) only manifest when the optimizer register-allocates;

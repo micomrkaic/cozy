@@ -1,0 +1,164 @@
+# kind(x) and elt(x) (0.1.88; design entry 42): what a value is, and what an array holds.
+# Both answer with the names the error messages use, for every value, and neither raises.
+# --- kind: one name for every value ---
+kind(1)
+=> "Int"
+kind(1.5)
+=> "Float"
+kind(nan)
+=> "Float"
+kind(true)
+=> "Bool"
+kind(null)
+=> "Null"
+kind("a")
+=> "String"
+kind("")
+=> "String"
+kind(1 + 2i)
+=> "Complex"
+kind(date("2026-01-01"))
+=> "Date"
+kind(dual(1, 1))
+=> "Dual"
+kind(hdual(1, 1, 1))
+=> "HDual"
+kind([1, 2])
+=> "Array"
+kind([1.5])
+=> "Array"
+kind(["a"; "b"])
+=> "Array"
+kind(zeros(0, 1))
+=> "Array"
+kind([])
+=> "Array"
+kind(1 : 3)
+=> "Array"
+kind(speye(3))
+=> "Sparse"
+kind(tensor([2, 2, 2]))
+=> "Tensor"
+kind({a = 1})
+=> "Record"
+kind({})
+=> "Record"
+kind(sin)
+=> "Builtin"
+kind(fn x -> x)
+=> "Closure"
+kind(kind)
+=> "Builtin"
+# --- a 1x1 array is an Array, and scalar() of it is not ---
+kind([7])
+=> "Array"
+kind(scalar([7]))
+=> "Int"
+kind([1, 2, 3] * [1; 2; 3])
+=> "Array"
+# --- elt: what an array holds ---
+elt([1, 2])
+=> "Int"
+elt([1.5, 2])
+=> "Float"
+elt([1, 2.5])
+=> "Float"
+elt([true, false])
+=> "Bool"
+elt(["a"; "b"])
+=> "String"
+elt([1 + 2i, 3])
+=> "Complex"
+elt([date("2026-01-01")])
+=> "Date"
+elt([dual(1, 1)])
+=> "Dual"
+elt([hdual(1, 1, 1)])
+=> "HDual"
+elt([1, 2] == [1, 3])
+=> "Bool"
+elt(1 : 3)
+=> "Int"
+elt(linspace(0, 1, 3))
+=> "Float"
+elt(int([1.0, 2.0]))
+=> "Int"
+elt(float([1, 2]))
+=> "Float"
+# --- an empty array still knows what it holds ---
+elt(zeros(0, 1))
+=> "Float"
+elt(int(zeros(0, 1)))
+=> "Int"
+elt(repmat([""], 0, 1))
+=> "String"
+elt(zeros(0, 1) == 1)
+=> "Bool"
+elt([])
+=> "Int"
+# --- a sparse matrix and a tensor hold numbers too ---
+elt(speye(3))
+=> "Float"
+elt(speye(3) * (1 + 2i))
+=> "Complex"
+elt(tensor([2, 2, 2]))
+=> "Float"
+# --- of anything that is not an array, elt is kind ---
+elt(1)
+=> "Int"
+elt(1.5)
+=> "Float"
+elt("abc")
+=> "String"
+elt(true)
+=> "Bool"
+elt(null)
+=> "Null"
+elt({a = [1; 2]})
+=> "Record"
+elt(sin)
+=> "Builtin"
+elt(fn x -> x)
+=> "Closure"
+elt(date("2026-01-01"))
+=> "Date"
+# --- the answers are strings, to compare and to branch on ---
+kind(kind(1))
+=> "String"
+kind(1) == "Int"
+=> true
+elt([1.5]) == "Float"
+=> true
+any(elt([1, 2]) == ["Int"; "Float"])
+=> true
+let isnum = fn x -> any(elt(x) == ["Int"; "Float"; "Complex"]); [isnum(3), isnum([1.5]), isnum("3"), isnum([true])]
+=> [true, true, false, false]
+let describe = fn x -> if kind(x) == "Array" then "an array of " + elt(x) else kind(x) end; describe(["a"])
+=> "an array of String"
+.. describe(2)
+=> "Int"
+map(fn i -> kind(pick(i == 1, 1, 1.5)), [1, 2])
+=> ["Int", "Float"]
+# --- the test try() was used for, and where it went wrong ---
+try(fn -> [[]; 1.5]).ok
+=> false
+elt([])
+=> "Int"
+try(fn -> true + 0).ok
+=> false
+kind(true) == "Sparse"
+=> false
+# --- the names stay free for fields and variables ---
+let r = {kind = "page", elt = 3}; r.kind
+=> "page"
+.. r.elt
+=> 3
+# --- arguments ---
+kind()
+=> !kind: wrong number of arguments (0)
+kind(1, 2)
+=> !kind: wrong number of arguments (2)
+elt()
+=> !elt: wrong number of arguments (0)
+elt(1, 2)
+=> !elt: wrong number of arguments (2)

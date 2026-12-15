@@ -114,12 +114,13 @@ make BACKEND=openblas      # LAPACK-backed kernels (needs libopenblas-dev)
 make BACKEND=accelerate    # Apple Accelerate on macOS
 ```
 
-`buildinfo().backend` reports which backend a binary carries; measured on
-`eig(rand(300))`: tier0 20.6 s, OpenBLAS 0.131 s, Accelerate 0.088 s — same
-answers to the byte, per the conformance suite.
+`buildinfo().backend` reports which backend a binary carries. Measured at
+0.1.88 on `eig(rand(300))`, two-core x86-64: tier0 0.33 s, OpenBLAS 0.04 s
+(Accelerate not measured since 0.1.6). The same goldens pass on each.
 
-The build is `-std=c2x -Wall -Wextra -Werror -O2`. On gcc 14+, pass
-`STD=c23`.
+The build is `-std=c2x -Wall -Wextra -Werror -O2`, and `-O3` for the tier0
+kernels alone (`linalg_tier0.c`; `make KERNEL_OPT=` turns that off). On gcc
+14+, pass `STD=c23`.
 
 **macOS.** `cc` is Apple Clang; Xcode 15+ Command Line Tools provide the C23
 features used here. The default `STD=c2x` is what to use. No readline or

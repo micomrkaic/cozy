@@ -250,6 +250,7 @@ let sl_cnorm = fn x -> sqrt(real(sum(conj(x) .* x)))
 # e.g. format(6); eigs(sparse([2, 1, 0; 1, 3, 1; 0, 1, 4]), 1).values %= [4.73205]
 # e.g. format(6); eigs([2, 1, 0; 1, 3, 1; 0, 1, 4], 2, 0).values' %= [1.26795, 3.00000]
 let eigs = fn A, k, sigma = inf, opts = {} -> (
+  assert((kind(A) == "Sparse") || ((kind(A) == "Array") && any(elt(A) == ["Int"; "Float"; "Complex"])), "eigs: A is a square matrix of numbers, dense or sparse (got {})", if kind(A) == "Array" then "an array of " + elt(A) else kind(A) end);
   let sz = size(A);
   let n = sz[1];
   assert(sz[1] == sz[2], "eigs: the matrix must be square (got {}x{})", sz[1], sz[2]);
@@ -261,9 +262,7 @@ let eigs = fn A, k, sigma = inf, opts = {} -> (
   assert((numel(maxit) == 1) && (maxit >= 1), "eigs: opts.maxit must be at least 1");
 
   let kw = int(k);
-  # (the language has no kind predicate: adding a number to a sparse matrix
-  # is refused, because it would fill it in; to a dense one it is not)
-  let issp = !try(fn -> A + 0).ok;
+  let issp = kind(A) == "Sparse";
   let sym = sl_issym(A);
   let dim = if any(fields(opts) == "m") then opts.m else (if sym then max(2 * k + 2, 20) else max(4 * k, 40) end) end;
   assert((numel(dim) == 1) && (dim == floor(dim)) && (dim > k), "eigs: opts.m, the size of the search space, must be a whole number above k");

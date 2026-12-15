@@ -2517,6 +2517,27 @@ static Value bi_ndims(Interp *I, Value *args, uint32_t n)
     return val_int(is_array(args[0]) || is_sparse(args[0]) ? 2 : 0);
 }
 
+/* kind(x), elt(x): the two questions generic code asks before an operator
+ * refuses (design entry 42). Both answer with the names the error messages
+ * use, both answer for every value and neither raises. */
+static Value bi_kind(Interp *I, Value *args, uint32_t n)
+{
+    (void)I; (void)n;
+    const char *s = type_name(args[0].kind);
+    return val_string(s, (uint32_t)strlen(s));
+}
+
+static Value bi_elt(Interp *I, Value *args, uint32_t n)
+{
+    (void)I; (void)n;
+    Value x = args[0];
+    const char *s = is_array(x)  ? elt_name(as_arr(x)->elt)
+                  : is_sparse(x) ? elt_name(as_sp(x)->elt)
+                  : is_tensor(x) ? "Float"
+                  :                type_name(x.kind);
+    return val_string(s, (uint32_t)strlen(s));
+}
+
 Value do_index(Interp *I, Value target, Value *idx, uint32_t argc, uint8_t colonmask)
 {
     if (is_tensor(target)) return ten_index(I, target, idx, argc, colonmask);
@@ -12455,6 +12476,8 @@ EnvObj *globals_new(void)
     def_builtin(e, "contract", bi_contract, 3, 4);
     def_builtin(e, "permute",  bi_permute,  2, 2);
     def_builtin(e, "ndims",    bi_ndims,    1, 1);
+    def_builtin(e, "kind",     bi_kind,     1, 1);
+    def_builtin(e, "elt",      bi_elt,      1, 1);
     def_builtin(e, "tapegrad", bi_tapegrad, 2, 2);
     def_builtin(e, "coskew",   bi_coskew,   1, 1);
     def_builtin(e, "cokurt",   bi_cokurt,   1, 1);
