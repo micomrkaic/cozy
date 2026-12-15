@@ -173,7 +173,7 @@ shell escape: `!ls -la`.
 
 ```
 cozy> ls("packages")
-["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "ts.cz"; "tutor.cz"]
+["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "ts.cz"; "tutor.cz"]
 cozy> cd("packages");
 cozy> load("dist.cz"); norm.cdf(0, 0, 1)
 0.5
@@ -1116,6 +1116,64 @@ A divergent or wildly oscillatory integrand fails with an error rather than a
 wrong answer; infinite limits are rejected — substitute to a finite domain
 first.
 
+Systems of equations and differential equations are packages, written in
+Cozy on exact derivatives: `fsolve(f, x0)` in `optim.cz` solves n equations
+in n unknowns, and `ode45` and `ode23s` in `ode.cz` solve initial value
+problems. See the packages guide.
+
+### Interpolation
+
+`interp1(x, y, xq)` reads a table between its lines: the points `(x, y)`
+are joined, and the curve is evaluated at `xq`. `x` must increase. The
+fourth argument picks how the points are joined:
+
+| Method | The curve between the points |
+|---|---|
+| `"linear"` (the default) | straight lines |
+| `"nearest"`, `"previous"`, `"next"` | steps: the closest point (a tie goes to the later one), the one before, the one after |
+| `"pchip"` | cubics that keep the shape of the data: no bump or dip the data do not have |
+| `"spline"` | cubics with continuous curvature (not-a-knot ends, as in Octave): smoother, and it overshoots at a jump |
+
+```
+cozy> let year = [2019, 2020, 2021, 2022, 2023]; let gdp = [100, 96.2, 101.9, 104.3, 106.8];
+cozy> interp1(year, gdp, 2021.5)
+103.1
+cozy> interp1(year, gdp, [2019.5, 2021.5], "pchip")
+[97.0312, 103.216]
+cozy> interp1(year, gdp, [2019.5, 2021.5], "spline")
+[95.8594, 103.553]
+cozy> interp1(year, gdp, 2020.5, "previous")
+96.2
+```
+
+The spline dips to 95.86 in the middle of 2019, below both of its
+neighbours: it is the smoothest curve through the points, not the most
+cautious one. Where the data step or flatten, `"pchip"` is the safer
+choice:
+
+```
+cozy> interp1(1 : 6, [0, 0, 0, 1, 1, 1], [2.5, 3.5, 4.5], "spline")
+[-0.125, 0.5, 1.125]
+cozy> interp1(1 : 6, [0, 0, 0, 1, 1, 1], [2.5, 3.5, 4.5], "pchip")
+[0, 0.5, 1]
+```
+
+Outside the range of `x` the answer is `nan`, since the table says nothing
+there. A fifth argument changes that: a number to give instead, or
+`"extrap"` to continue the end piece.
+
+```
+cozy> let year = [2019, 2020, 2021, 2022, 2023]; let gdp = [100, 96.2, 101.9, 104.3, 106.8];
+cozy> interp1(year, gdp, [2018, 2024])
+[nan, nan]
+cozy> interp1(year, gdp, [2018, 2024], "linear", "extrap")
+[103.8, 109.3]
+```
+
+A matrix `y` with a row per point is a series per column, all interpolated
+at once. The result has the shape of `xq` (a number in, a number out), or
+a row per query when `y` is a matrix.
+
 ### Strings
 
 Strings are byte sequences (UTF-8 passes through but is not interpreted;
@@ -1933,6 +1991,7 @@ cozy> clear("scatter"); who
 | `fzero(f, a, b)` | root of f in [a, b] (Brent; f(a), f(b) must differ in sign) |
 | `fminbnd(f, a, b)` | minimum of f on [a, b] (Brent) -> {x, fx} |
 | `integral(f, a, b[, tol])` | definite integral (adaptive Simpson, finite limits; default tol 1e-10) |
+| `interp1(x, y, xq[, method[, outside]])` | interpolate the points (x, y) at xq; x increasing. method: "linear" (default), "nearest", "previous", "next", "pchip" (shape-preserving cubic) or "spline" (not-a-knot cubic). Outside the range of x: nan, or the number given as the fifth argument, or "extrap" to continue the end piece. A matrix y is a series per column |
 
 ### Data files
 
@@ -2045,7 +2104,7 @@ cozy> clear("scatter"); who
 | `ceil(x)` | round toward +infinity (componentwise on complex) |
 | `round(x)` | round to nearest (componentwise on complex) |
 | `trunc(x)` | round toward zero |
-| `hypot(a, b)` | sqrt(a^2 + b^2) without overflow (elementwise) |
+| `hypot(a, b)` | sqrt(a^2 + b^2) without overflow (elementwise; differentiates through dual numbers) |
 | `mod(a, b)` | modulo, result takes the sign of b (elementwise) |
 | `rem(a, b)` | remainder, result takes the sign of a (elementwise) |
 | `gamma(x)` | gamma function (real, elementwise) |
@@ -2106,7 +2165,7 @@ cozy> clear("scatter"); who
 | `asin(x)` | arcsine (complex outside [-1, 1]) |
 | `acos(x)` | arccosine (complex outside [-1, 1]) |
 | `atan(x)` | arctangent (complex-aware) |
-| `atan2(y, x)` | two-argument arctangent (elementwise) |
+| `atan2(y, x)` | two-argument arctangent (elementwise; differentiates through dual numbers) |
 | `sinh(x)` | hyperbolic sine (complex-aware) |
 | `cosh(x)` | hyperbolic cosine (complex-aware) |
 | `tanh(x)` | hyperbolic tangent (complex-aware) |

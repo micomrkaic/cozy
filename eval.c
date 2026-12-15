@@ -17,6 +17,7 @@
 #include "nrt.h"
 #include "chunk.h"
 #include "fft.h"
+#include "interp.h"
 #include "linalg.h"
 #include "sparse.h"
 #include "kalman.h"
@@ -124,12 +125,12 @@ static double as_double(Value v)
 #endif
     }
 }
-static Dual   as_dual(Value v)  { return v.kind == VAL_DUAL  ? v.as.d
-                                       : v.kind == VAL_FLOAT ? (Dual){ v.as.f, 0.0 }
-                                                             : (Dual){ (double)v.as.i, 0.0 }; }
-static HDual  as_hdual(Value v) { return v.kind == VAL_HDUAL ? v.as.h
-                                       : v.kind == VAL_FLOAT ? (HDual){ v.as.f, 0, 0, 0 }
-                                                             : (HDual){ (double)v.as.i, 0, 0, 0 }; }
+/* TOTAL since 0.1.79, as as_double is: both ended "else the Int member", so
+ * as_hdual of a Dual read the bits of its value as an integer (4.6e18 for
+ * 3.0), and either of a String read a pointer. Every other kind now goes
+ * through as_double: its value part, with no derivative. */
+static Dual   as_dual(Value v)  { return v.kind == VAL_DUAL  ? v.as.d : (Dual){ as_double(v), 0.0 }; }
+static HDual  as_hdual(Value v) { return v.kind == VAL_HDUAL ? v.as.h : (HDual){ as_double(v), 0, 0, 0 }; }
 /* the hyper-dual algebra: eps1^2 = eps2^2 = 0, eps1*eps2 survives once */
 static HDual  hd_mul(HDual a, HDual b)
 {
@@ -8253,6 +8254,88 @@ static Value fft_builtin(Interp *I, Value *args, uint32_t nargs, bool inverse, c
 static Value bi_fft(Interp *I, Value *args, uint32_t n)  { return fft_builtin(I, args, n, false, "fft"); }
 static Value bi_ifft(Interp *I, Value *args, uint32_t n) { return fft_builtin(I, args, n, true,  "ifft"); }
 
+/* ---- interp1 (0.1.79, design entry 41.4) --------------------------------
+ * interp1(x, y, xq[, method[, outside]]): the kernel is interp.c; here are
+ * the shapes and the refusals, all before anything is allocated. */
+/* Is v a real number or a dense array of them? If not, say what it is. */
+static void ip_real(Interp *I, Value v, const char *who, const char *what)
+{
+    if (v.kind == VAL_INT || v.kind == VAL_FLOAT) return;
+    if (is_sparse(v)) runtime_error(I, "%s: %s must be dense, got a sparse matrix", who, what);
+    if (!is_array(v)) runtime_error(I, "%s: %s must be real numbers, got %s%s", who, what, type_name(v.kind),
+                                    (v.kind == VAL_DUAL || v.kind == VAL_HDUAL) ? " — derivatives do not flow through interp1" : "");
+    EltType e = as_arr(v)->elt;
+    if (e != ELT_INT && e != ELT_FLOAT)
+        runtime_error(I, "%s: %s must be real numbers, got %s elements%s", who, what, elt_name(e),
+                      (e == ELT_DUAL || e == ELT_HDUAL) ? " — derivatives do not flow through interp1" : "");
+}
+static size_t real_count(Value v) { return is_array(v) ? (size_t)as_arr(v)->rows * as_arr(v)->cols : 1; }
+static double real_at(Value v, size_t k) { return is_array(v) ? as_double(arr_get(as_arr(v), k)) : as_double(v); }
+static bool str_is(Value v, const char *lit)
+{
+    return v.kind == VAL_STRING && as_str(v)->len == strlen(lit) && !memcmp(as_str(v)->data, lit, strlen(lit));
+}
+static Value bi_interp1(Interp *I, Value *args, uint32_t nargs)
+{
+    static const char *names[] = { "linear", "nearest", "previous", "next", "pchip", "spline" };
+    Value xv = args[0], yv = args[1], qv = args[2];
+    ip_real(I, xv, "interp1", "x"); ip_real(I, yv, "interp1", "y"); ip_real(I, qv, "interp1", "the query points");
+    InterpMethod m = IM_LINEAR;
+    if (nargs >= 4) {
+        int hit = -1;
+        for (int k = 0; k < 6; k++) if (str_is(args[3], names[k])) hit = k;
+        if (hit < 0) runtime_error(I, "interp1: the method is \"linear\", \"nearest\", \"previous\", \"next\", \"pchip\" or \"spline\"");
+        m = (InterpMethod)hit;
+    }
+    bool extrap = false; double fill = (double)NAN;
+    if (nargs == 5) {
+        if (str_is(args[4], "extrap")) extrap = true;
+        else if (args[4].kind == VAL_INT || args[4].kind == VAL_FLOAT) fill = as_double(args[4]);
+        else runtime_error(I, "interp1: the fifth argument is \"extrap\" or the number to give outside the range of x");
+    }
+    size_t n = real_count(xv), nq = real_count(qv);
+    if (is_array(xv) && as_arr(xv)->rows != 1 && as_arr(xv)->cols != 1)
+        runtime_error(I, "interp1: x must be a vector, got %u x %u", as_arr(xv)->rows, as_arr(xv)->cols);
+    if (n < 2) runtime_error(I, "interp1: need at least two points, got %zu", n);
+    for (size_t k = 0; k < n; k++) {
+        double a = real_at(xv, k);
+        if (!isfinite(a)) runtime_error(I, "interp1: x[%zu] is %s", k + 1, isnan(a) ? "nan" : "inf");
+        if (k > 0 && !(a > real_at(xv, k - 1)))
+            runtime_error(I, "interp1: x must be strictly increasing, and x[%zu] <= x[%zu] — "
+                             "let p = order(x), then interp1(x[p], y[p], ...); average repeated points first", k + 1, k);
+    }
+    /* y: a vector of n values, or a matrix with n rows and a series in each column */
+    uint32_t yR = is_array(yv) ? as_arr(yv)->rows : 1, yC = is_array(yv) ? as_arr(yv)->cols : 1;
+    bool yvec = yR == 1 || yC == 1;
+    size_t nser = 1;
+    if (yvec) {
+        if ((size_t)yR * yC != n)
+            runtime_error(I, "interp1: x has %zu points and y has %zu", n, (size_t)yR * yC);
+    } else {
+        if (yR != n) runtime_error(I, "interp1: x has %zu points and y has %u rows (one series per column)", n, yR);
+        nser = yC;
+        if (is_array(qv) && as_arr(qv)->rows != 1 && as_arr(qv)->cols != 1)
+            runtime_error(I, "interp1: with a matrix y the query points must be a vector, got %u x %u",
+                          as_arr(qv)->rows, as_arr(qv)->cols);
+    }
+    double *x = malloc(n * sizeof *x), *y = malloc(n * nser * sizeof *y), *q = malloc((nq ? nq : 1) * sizeof *q);
+    if (!x || !y || !q) abort();
+    for (size_t k = 0; k < n; k++) x[k] = real_at(xv, k);
+    for (size_t k = 0; k < n * nser; k++) y[k] = real_at(yv, k);
+    for (size_t k = 0; k < nq; k++) q[k] = real_at(qv, k);
+    Value out; double one = 0, *o = &one;
+    if (!yvec)                 out = val_array(ELT_FLOAT, (uint32_t)nq, (uint32_t)nser);
+    else if (is_array(qv))     out = val_array(ELT_FLOAT, as_arr(qv)->rows, as_arr(qv)->cols);
+    else                       out = val_null();
+    if (!yvec || is_array(qv)) o = (double *)as_arr(out)->data;
+    bool ok = true;
+    for (size_t c = 0; c < nser && ok; c++)
+        ok = cozy_interp1(x, y + c, n, nser, q, nq, o + c, nser, m, extrap, fill);
+    free(x); free(y); free(q);
+    if (!ok) { value_release(out); runtime_error(I, "interp1: out of memory"); }
+    return (!yvec || is_array(qv)) ? out : val_float(one);
+}
+
 /* ---- pinv, rank, nullspace, expm (0.1.76) ------------------------------
  * The first three are three readings of one SVD, so they share svd_thin and
  * its snap rule and cannot disagree about which singular values are zero.
@@ -8971,11 +9054,16 @@ static Value bi_conj (Interp *I, Value *a, uint32_t n) { (void)n; return map_una
 static Value bi_angle(Interp *I, Value *a, uint32_t n) { (void)n; return map_unary(I, a[0], sc_angle); }
 
 /* binary elementwise (broadcasts array/scalar like the arithmetic ops) */
+static Value sc_min(Interp *I, Value a, Value b);
+static Value sc_max(Interp *I, Value a, Value b);
 static Value map_binary(Interp *I, Value a, Value b, Value (*f)(Interp *, Value, Value))
 {
-    if (a.kind == VAL_STRING || b.kind == VAL_STRING
-        || (is_array(a) && as_arr(a)->elt == ELT_STRING)
-        || (is_array(b) && as_arr(b)->elt == ELT_STRING))
+    /* (until 0.1.79 this spoke for all fifteen callers: atan2(1, "a") was
+     * refused as "min/max: undefined for strings". The others say their own.) */
+    if ((f == sc_min || f == sc_max)
+        && (a.kind == VAL_STRING || b.kind == VAL_STRING
+            || (is_array(a) && as_arr(a)->elt == ELT_STRING)
+            || (is_array(b) && as_arr(b)->elt == ELT_STRING)))
         runtime_error(I, "min/max: undefined for strings");
     if (!is_array(a) && !is_array(b)) return f(I, a, b);
     bool aa, ba; uint32_t rows, cols;
@@ -8997,19 +9085,41 @@ static Value map_binary(Interp *I, Value a, Value b, Value (*f)(Interp *, Value,
 }
 /* a real number, or a date (its days: mod(d, 7) has always worked) */
 static bool is_real_scalar(Value v) { return v.kind == VAL_INT || v.kind == VAL_FLOAT || v.kind == VAL_DATE; }
+/* A smooth function of two real arguments at dual or hyper-dual numbers
+ * (0.1.79: atan2 and hypot refused them until fsolve met an angle): its
+ * value g, first partials ga, gb, and second partials gaa, gab, gbb. */
+static bool is_dualish(Value v) { return v.kind == VAL_DUAL || v.kind == VAL_HDUAL; }
+static bool dual2_ok(Value v) { return is_dualish(v) || v.kind == VAL_INT || v.kind == VAL_FLOAT; }
+static Value dual2(Interp *I, Value a, Value b, double g, double ga, double gb, double gaa, double gab, double gbb)
+{
+    if (a.kind == VAL_HDUAL || b.kind == VAL_HDUAL) {
+        if (a.kind == VAL_DUAL || b.kind == VAL_DUAL)
+            runtime_error(I, "dual and hyper-dual do not mix — seed one kind: hdual(x, s1, s2) carries both directions");
+        HDual x = as_hdual(a), y = as_hdual(b);
+        return val_hdual(g, ga * x.e1 + gb * y.e1, ga * x.e2 + gb * y.e2,
+                         ga * x.e12 + gb * y.e12 + gaa * x.e1 * x.e2 + gab * (x.e1 * y.e2 + x.e2 * y.e1) + gbb * y.e1 * y.e2);
+    }
+    Dual x = as_dual(a), y = as_dual(b);
+    return val_dual(g, ga * x.e + gb * y.e);
+}
 static Value sc_atan2(Interp *I, Value y, Value x) {
     if (y.kind == VAL_COMPLEX || x.kind == VAL_COMPLEX) runtime_error(I, "atan2: expected real numbers");
-    if (y.kind == VAL_DUAL || x.kind == VAL_DUAL || y.kind == VAL_HDUAL || x.kind == VAL_HDUAL)
-        runtime_error(I, "atan2 on dual is not supported (it would drop the derivative)");
+    if ((is_dualish(y) || is_dualish(x)) && dual2_ok(y) && dual2_ok(x)) {
+        double yv = as_double(y), xv = as_double(x), r2 = xv * xv + yv * yv;
+        return dual2(I, y, x, atan2(yv, xv), xv / r2, -yv / r2,
+                     -2 * xv * yv / (r2 * r2), (yv * yv - xv * xv) / (r2 * r2), 2 * xv * yv / (r2 * r2));
+    }
     if (!is_real_scalar(y) || !is_real_scalar(x))
-        runtime_error(I, "atan2: expected real numbers, got %s", type_name(is_real_scalar(y) ? x.kind : y.kind));
+        runtime_error(I, "atan2: expected real numbers, got %s", type_name((is_real_scalar(y) || is_dualish(y)) ? x.kind : y.kind));
     return val_float(atan2(as_double(y), as_double(x))); }
 static Value sc_hypot(Interp *I, Value a, Value b) {
     if (a.kind == VAL_COMPLEX || b.kind == VAL_COMPLEX) runtime_error(I, "hypot: expected real numbers");
-    if (a.kind == VAL_DUAL || b.kind == VAL_DUAL || a.kind == VAL_HDUAL || b.kind == VAL_HDUAL)
-        runtime_error(I, "hypot on dual is not supported (it would drop the derivative)");
+    if ((is_dualish(a) || is_dualish(b)) && dual2_ok(a) && dual2_ok(b)) {
+        double av = as_double(a), bv = as_double(b), h = hypot(av, bv), h3 = h * h * h;
+        return dual2(I, a, b, h, av / h, bv / h, bv * bv / h3, -av * bv / h3, av * av / h3);
+    }
     if (!is_real_scalar(a) || !is_real_scalar(b))
-        runtime_error(I, "hypot: expected real numbers, got %s", type_name(is_real_scalar(a) ? b.kind : a.kind));
+        runtime_error(I, "hypot: expected real numbers, got %s", type_name((is_real_scalar(a) || is_dualish(a)) ? b.kind : a.kind));
     return val_float(hypot(as_double(a), as_double(b))); }
 static Value sc_mod(Interp *I, Value a, Value b) {
     if (a.kind == VAL_COMPLEX || b.kind == VAL_COMPLEX) runtime_error(I, "mod: expected real numbers");
@@ -10803,6 +10913,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "rank",    bi_rank,    1, 2);
     def_builtin(e, "nullspace", bi_nullspace, 1, 2);
     def_builtin(e, "expm",    bi_expm,    1, 1);
+    def_builtin(e, "interp1", bi_interp1, 3, 5);
     def_builtin(e, "fft",     bi_fft,     1, 2);
     def_builtin(e, "ifft",    bi_ifft,    1, 2);
     def_builtin(e, "exp",     bi_exp,     1, 1);

@@ -39,6 +39,7 @@ dis	dis(f)	disassemble a function's bytecode (compiler/VM introspection)	core	di
 fzero	fzero(f, a, b)	root of f in [a, b] (Brent; f(a), f(b) must differ in sign)	solve	format(6); fzero(cos, 1, 2)       %= 1.57080\nfzero(fn x -> x^3 - 2*x - 5, 2, 3)
 fminbnd	fminbnd(f, a, b)	minimum of f on [a, b] (Brent) -> {x, fx}	solve	fminbnd(fn x -> (x - 2)^2, 0, 5).x  %= 2
 integral	integral(f, a, b[, tol])	definite integral (adaptive Simpson, finite limits; default tol 1e-10)	solve	format(6); integral(fn x -> x^2, 0, 1)   %= 0.333333
+interp1	interp1(x, y, xq[, method[, outside]])	interpolate the points (x, y) at xq; x increasing. method: "linear" (default), "nearest", "previous", "next", "pchip" (shape-preserving cubic) or "spline" (not-a-knot cubic). Outside the range of x: nan, or the number given as the fifth argument, or "extrap" to continue the end piece. A matrix y is a series per column	solve	interp1([1, 2, 3], [10, 20, 40], 2.5)             %= 30\ninterp1([1, 2, 3, 4], [1, 8, 27, 64], 2.5, "spline") %= 15.625
 readcsv	readcsv(file[, opts])	numeric CSV -> Float matrix; empty cells are nan; opts: {delim, skip}	io	readcsv("data.csv")               % numeric matrix; empty cells become nan\nreadcsv("d.csv", {delim = ";", skip = 1})
 writecsv	writecsv(file, A[, opts])	matrix -> CSV, full precision (round-trips); opts: {delim}	io	writecsv("out.csv", [1, 2; 3, 4]) % round-trips at full precision
 readtable	readtable(file[, opts])	CSV with a header -> record of column vectors named from the header	io	let d = readtable("macro.csv")    % record of columns: d.year, d.cpi, ...
@@ -130,7 +131,7 @@ floor	floor(x)	round toward -infinity (componentwise on complex)	math	floor(2.7)
 ceil	ceil(x)	round toward +infinity (componentwise on complex)	math	ceil(2.1)                         %= 3
 round	round(x)	round to nearest (componentwise on complex)	math	round(2.5)                        %= 3
 trunc	trunc(x)	round toward zero	math	trunc(-2.7)                       %= -2
-hypot	hypot(a, b)	sqrt(a^2 + b^2) without overflow (elementwise)	math	hypot(3, 4)                       %= 5
+hypot	hypot(a, b)	sqrt(a^2 + b^2) without overflow (elementwise; differentiates through dual numbers)	math	hypot(3, 4)                       %= 5
 mod	mod(a, b)	modulo, result takes the sign of b (elementwise)	math	mod(-7, 3)                        %= 2
 rem	rem(a, b)	remainder, result takes the sign of a (elementwise)	math	rem(-7, 3)                        %= -1
 gamma	gamma(x)	gamma function (real, elementwise)	math	gamma(5)                          %= 24
@@ -158,7 +159,7 @@ tan	tan(x)	tangent (complex-aware, elementwise)	trig	format(6); tan(1)          
 asin	asin(x)	arcsine (complex outside [-1, 1])	trig	format(6); asin(1)                %= 1.57080
 acos	acos(x)	arccosine (complex outside [-1, 1])	trig	acos(1)                           %= 0
 atan	atan(x)	arctangent (complex-aware)	trig	format(6); atan(1)                %= 0.785398
-atan2	atan2(y, x)	two-argument arctangent (elementwise)	trig	format(6); atan2(1, 1)            %= 0.785398
+atan2	atan2(y, x)	two-argument arctangent (elementwise; differentiates through dual numbers)	trig	format(6); atan2(1, 1)            %= 0.785398
 sinh	sinh(x)	hyperbolic sine (complex-aware)	trig	format(6); sinh(1)                %= 1.17520
 cosh	cosh(x)	hyperbolic cosine (complex-aware)	trig	format(6); cosh(1)                %= 1.54308
 tanh	tanh(x)	hyperbolic tangent (complex-aware)	trig	format(6); tanh(1)                %= 0.761594

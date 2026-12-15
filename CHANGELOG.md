@@ -1,5 +1,47 @@
 # Cozy changelog
 
+## 0.1.79 — interpolation, systems of equations, differential equations
+
+Piece 4 of design entry 41.
+
+### Added
+- **`interp1(x, y, xq[, method[, outside]])`**, a builtin: interpolation
+  through a table by `"linear"` (the default), `"nearest"`, `"previous"`,
+  `"next"`, `"pchip"` (shape-preserving cubic) or `"spline"` (not-a-knot
+  cubic, as Octave's). Outside the range of `x` it gives `nan`, or a number
+  you name, or with `"extrap"` the end piece continued. A matrix `y` is a
+  series per column.
+- **`fsolve(f, x0)`** in optim.cz: n equations in n unknowns, by Newton's
+  method on the exact Jacobian inside a trust region. Returns
+  `{x, fx, iters, converged}`; `converged` is false where the system has no
+  root nearby. A step that would leave the domain of `f` is shortened, not
+  fatal. `opts.jac`, `opts.tol`, `opts.maxit`.
+- **`jacobian(f)`** in autodiff.cz (exact, one dual pass per input) and
+  **`fdjac(f)`** in optim.cz (central differences, for an `f` that dual
+  numbers cannot pass through).
+- **ode.cz**, a new package: **`ode45(f, tspan, y0)`** (Dormand-Prince, the
+  one to try first) and **`ode23s(f, tspan, y0)`** (Rosenbrock, for stiff
+  problems, on an exact Jacobian). `tspan = [t0, t1]` returns every step;
+  more than two times returns the solution exactly at those. `ode45` passes
+  dual numbers through, so the derivative of a solution by a parameter is
+  one more solve, and it accepts complex equations.
+- **`atan2` and `hypot` differentiate**: first and second derivatives
+  through dual and hyper-dual numbers. They refused both.
+
+### Fixed
+- `hypot` or `atan2` of a hyper-dual and a dual read one as the other's
+  bits; the internal readers of dual numbers are now total.
+- Fifteen two-argument builtins (`atan2`, `mod`, `beta`, `besselj`, ...)
+  refused a string as "min/max: undefined for strings". Each now says its
+  own name.
+- macOS CI failed 0.1.77 on a timing comparison in the dual-array tests;
+  the three comparisons now retry.
+
+Checked against SciPy by `tests/ref_interp.py`, `tests/ref_solve.py`
+(MINPACK's test systems) and `tests/ref_ode.py` (`ode45` takes the same
+steps as `RK45` in 18 runs; `ode23s` against Radau at 1e-12). 3061
+goldens (2923); 213 builtins (212); 17 packages (16).
+
 ## 0.1.78 — fft, ifft
 
 Piece 3 of design entry 41.

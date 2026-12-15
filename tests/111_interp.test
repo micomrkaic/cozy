@@ -1,0 +1,99 @@
+# interp1 (0.1.79): interpolation through (x, y) at query points, six methods. Checked against numpy and scipy by tests/ref_interp.py.
+# the broken line is the default; a query that is a knot gives that knot's y, a number in gives a number out
+interp1([1, 2, 3], [10, 20, 40], 2.5)
+=> 30
+interp1([1, 2, 3], [10, 20, 40], [1, 1.5, 2, 3])
+=> [10, 15, 20, 40]
+interp1([1; 2; 3], [10; 20; 40], [1.5; 2.5])
+=> [15; 30]
+interp1([1, 2, 3], [10, 20, 40], [1.5, 2.5; 2, 3])
+=> [15, 30; 20, 40]
+# outside the range of x: nan, or the number given, or "extrap" (the end piece continued); a nan query is nan
+interp1([1, 2, 3], [10, 20, 40], [0, 4])
+=> [nan, nan]
+interp1([1, 2, 3], [10, 20, 40], [0, 2.5, 4], "linear", -1)
+=> [-1, 30, -1]
+interp1([1, 2, 3], [10, 20, 40], [0, 2.5, 4], "linear", "extrap")
+=> [0, 30, 60]
+interp1([1, 2, 3], [10, 20, 40], [nan, 1.5], "linear", -1)
+=> [nan, 15]
+# the three steps: nearest (a tie goes to the later knot), previous, next; outside they give the end value where there is one
+interp1([1, 2, 3], [10, 20, 40], [1.4, 1.5, 1.6, 2.5], "nearest")
+=> [10, 20, 20, 40]
+interp1([1, 2, 3], [10, 20, 40], [1.4, 1.5, 2, 2.9], "previous")
+=> [10, 10, 20, 20]
+interp1([1, 2, 3], [10, 20, 40], [1.4, 1.5, 2, 2.9], "next")
+=> [20, 20, 20, 40]
+interp1([1, 2, 3], [10, 20, 40], [0, 4], "nearest", "extrap")
+=> [10, 40]
+interp1([1, 2, 3], [10, 20, 40], [0, 4], "previous", "extrap")
+=> [nan, 40]
+interp1([1, 2, 3], [10, 20, 40], [0, 4], "next", "extrap")
+=> [10, nan]
+# spline (not-a-knot): four points of a cubic give back the cubic, also beyond the ends; three give the parabola, two the line
+interp1([1, 2, 3, 4], [1, 8, 27, 64], [0, 1.5, 2.5, 3.5, 5], "spline", "extrap")
+=> [0, 3.375, 15.625, 42.875, 125]
+interp1([1, 2, 4], [1, 4, 16], [1.5, 3], "spline")
+=> [2.25, 9]
+interp1([1, 2], [1, 4], 1.5, "spline")
+=> 2.5
+let x = linspace(0, 2 * pi, 21); let q = linspace(0, 2 * pi, 200); let e = fn m -> max(abs(interp1(x, sin(x), q, m) - sin(q))); [e("linear"), e("pchip"), e("spline")]
+=> [0.0121397, 0.00361256, 8.72808e-05]
+# pchip keeps the shape of the data: flat data stay flat and a step does not overshoot, where the spline does
+interp1([1, 2, 3, 4], [1, 4, 9, 16], [1.5, 2.5, 3.5], "pchip")
+=> [2.28125, 6.23958, 12.2292]
+interp1(1 : 6, [0, 0, 0, 1, 1, 1], [2.5, 3.5, 4.5], "pchip")
+=> [0, 0.5, 1]
+interp1(1 : 6, [0, 0, 0, 1, 1, 1], [2.5, 3.5, 4.5], "spline")
+=> [-0.125, 0.5, 1.125]
+let q = linspace(1, 6, 101); let p = interp1(1 : 6, [0, 0, 0, 1, 1, 1], q, "pchip"); let s = interp1(1 : 6, [0, 0, 0, 1, 1, 1], q, "spline"); [min(p), max(p), min(s), max(s)]
+=> [0, 1, -0.128, 1.128]
+let q = linspace(1, 6, 101); all(diff(interp1(1 : 6, [0, 0, 0, 1, 1, 1], q, "pchip")) >= 0)
+=> true
+# a matrix y is a series per column, interpolated at a vector of points; a number gives a row
+interp1((1 : 4)', [1, 10; 2, 20; 3, 30; 4, 40], [1.5; 2.5])
+=> [1.5, 15; 2.5, 25]
+interp1(1 : 4, [1, 10; 2, 20; 3, 30; 4, 40], 2.5)
+=> [2.5, 25]
+size(interp1((1 : 4)', rand(4, 3), linspace(1, 4, 7), "pchip"))
+=> [7, 3]
+# uneven knots, whole numbers in, and a nan in y stays in the pieces it touches (linear) or everywhere (spline)
+interp1([0, 1, 10], [0, 1, 10], [0.5, 5.5])
+=> [0.5, 5.5]
+interp1([0, 1, 2, 3], [1, nan, 3, 4], [0.5, 2.5])
+=> [nan, 3.5]
+interp1([0, 1, 2, 3], [1, nan, 3, 4], [0.5, 2.5], "spline")
+=> [nan, nan]
+# refusals
+interp1([1, 2, 2], [10, 20, 40], 1.5)
+=> !interp1: x must be strictly increasing, and x[3] <= x[2] — let p = order(x), then interp1(x[p], y[
+interp1([3, 2, 1], [10, 20, 40], 1.5)
+=> !interp1: x must be strictly increasing, and x[2] <= x[1] — let p = order(x), then interp1(x[p], y[
+interp1([1, nan, 3], [10, 20, 40], 1.5)
+=> !interp1: x[2] is nan
+interp1([1, 2, 3], [10, 20], 1.5)
+=> !interp1: x has 3 points and y has 2
+interp1([1, 2, 3], [1, 2; 3, 4], 1.5)
+=> !interp1: x has 3 points and y has 2 rows (one series per column)
+interp1([1, 2; 3, 4], [1, 2, 3, 4], 1.5)
+=> !interp1: x must be a vector, got 2 x 2
+interp1((1 : 3)', [1, 10; 2, 20; 3, 30], [1.5, 2; 2.5, 3])
+=> !interp1: with a matrix y the query points must be a vector, got 2 x 2
+interp1(1, 2, 3)
+=> !interp1: need at least two points, got 1
+interp1([1, 2, 3], [10, 20, 30], 1.5, "cubic")
+=> !interp1: the method is "linear", "nearest", "previous", "next", "pchip" or "spline"
+interp1([1, 2, 3], [10, 20, 30], 1.5, "linear", "clamp")
+=> !interp1: the fifth argument is "extrap" or the number to give outside the range of x
+interp1([1, 2, 3], ["a", "b", "c"], 1.5)
+=> !interp1: y must be real numbers, got String elements
+interp1([1, 2, 3], [1i, 2, 3], 1.5)
+=> !interp1: y must be real numbers, got Complex elements
+interp1([1, 2, 3], dual([1, 2, 3], [1, 1, 1]), 1.5)
+=> !interp1: y must be real numbers, got Dual elements — derivatives do not flow through interp1
+interp1([1, 2, 3], [1, 2, 3], dual(1.5, 1))
+=> !interp1: the query points must be real numbers, got Dual — derivatives do not flow through interp1
+interp1(sparse(eye(2)), [1, 2], 1.5)
+=> !interp1: x must be dense, got a sparse matrix
+interp1([1, 2], [1, 2])
+=> !interp1: wrong number of arguments (2)

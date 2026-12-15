@@ -667,3 +667,51 @@ script and whatever it says. (2) Where the mathematics gives an exact value
 the code instead of computing it; the fast path earns its keep at sizes
 where nobody can check by eye (here: the direct sum under 128 points, and
 exact roots at 0, n/4, n/2, 3n/4).
+
+### Trap: converged, at a point that was not a root (0.1.79)
+
+fsolve(fn x -> sqrt(x) + 1, 4) answered {x = 0, fx = 1, converged = true}.
+The draft had two convergence tests: |f| small, or the Newton step
+negligible ("x is right to 13 digits"). At x = 0 the derivative of sqrt is
+infinite, the Newton step -f / inf is exactly zero, and the second test
+passed with f = 1. The reference script (nine standard systems, 22 runs,
+all agreeing with MINPACK) did not have a function with a vertical tangent
+in it. A documentation example did, by accident, while its output was being
+generated for the manual.
+
+The same hour: the fifth reader. as_hdual ended "else the Int member", and
+hypot(hdual, dual) returned 4.6e18 for 5. The 0.1.76 trap is called "the
+third reader" and its first law is to list every function that reads the
+union before saying how many there are. as_dual and as_hdual were not on
+the list made then.
+
+Laws. (1) A convergence test must be a statement about the thing asked for.
+"f is zero (to a tolerance, or to rounding against its own terms)" is one.
+"The iteration has stopped moving" is not: iterations stop for many
+reasons, and a solver that says "converged" for any of them is wrong in the
+way that costs the user most. Every exit that is not the first kind reports
+failure. (2) A reference suite of standard problems tests what the standard
+problems have. After it passes, try the functions it lacks on purpose: no
+root at all, a root at a pole of the derivative, a domain with an edge, an
+answer at 0, an answer at 1e8. (3) Generating the documentation's
+transcripts is a test run by someone who is not thinking like the
+implementer. Read every output as a user would before pasting it; two bugs
+in this release were found there and nowhere else (this one, and a complex
+trial point that ended the solve). (4) "Fixed all of them" needs the grep
+shown, not the count remembered: as_double, as_cplx, arr_set, as_dual,
+as_hdual. The kind sweep now reaches the last two through as_double.
+
+### Trap: the hypothesis written down as a finding (0.1.79)
+
+A draft of KNOWN_LIMITATIONS said that on a stiff problem given to ode45
+"the whole sequence of steps differs" between platforms, because step
+control at the stability limit is chaotic. It read well and was never run.
+Run: Cozy and SciPy take 9066 steps each on that problem, and 63410
+evaluations each. The sentence was deleted. A second one in the same
+paragraph ("step sizes move in their 6th to 11th digit") was half measured
+and was replaced by the measurement.
+
+Law. The house law says verify before asserting; the place it gets broken
+is the explanatory sentence, the "because" added to a limitation to make it
+sound understood. An explanation is a claim. If it has not been measured,
+it is marked as a guess or it is cut.

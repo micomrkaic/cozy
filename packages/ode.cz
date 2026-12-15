@@ -1,0 +1,266 @@
+# ode.cz — initial value problems y' = f(t, y) for Cozy (design entry 41.4).
+# Two solvers behind one calling convention:
+#
+#   ode45(f, tspan, y0)    Dormand-Prince, explicit, orders 5 and 4: the one
+#                          to try first.
+#   ode23s(f, tspan, y0)   Rosenbrock, orders 2 and 3, for STIFF problems:
+#                          those where ode45 takes a great many tiny steps
+#                          because some part of the solution decays very
+#                          fast. It solves a linear system at every step,
+#                          with the Jacobian of f taken exactly by dual
+#                          numbers.
+#
+# Both choose their own steps from an error estimate, and both give the
+# solution either at every step they took (tspan = [t0, t1]) or exactly at
+# the times asked for (tspan with more than two entries), from a continuous
+# extension of the step and not by stopping there. Written in Cozy on the
+# matrix operations, so ode45 flows dual numbers: the derivative of a
+# solution with respect to a parameter of f, or to y0, is one dual pass.
+# See tests/112_ode.test; checked against scipy by tests/ref_ode.py.
+
+load("packages/autodiff.cz")
+
+# internal: opts.k if the record has it, else the default.
+let od_opt = fn r, k, dflt -> if any(fields(r) == k) then getfield(r, k) else dflt end
+# internal: root mean square of the entries.
+let od_rms = fn v -> sqrt(sum(v .* v) / numel(v))
+# internal: the size of each entry as a plain number: the absolute value of
+# a real, of the value part of a dual, the modulus of a complex. Errors and
+# step sizes are judged on these, so the steps taken do not depend on what
+# is carried along (a derivative), and a complex equation is solved in the
+# complex plane.
+let od_mag = fn v -> dualval(abs(v))
+# internal: a number or an array as a column.
+let od_col = fn v -> if numel(v) == 1 then zeros(1, 1) + v else reshape(1.0 * v, numel(v), 1) end
+# internal: what f returned, as a column of n entries, or a refusal.
+let od_out = fn v, n, who -> (
+  assert(numel(v) == n, "{}: f returned {} values for {} unknowns", who, numel(v), n);
+  reshape(1.0 * v, n, 1)
+)
+
+# internal: the Dormand-Prince coefficients. od_A's row s holds the weights
+# of the earlier stages in stage s + 1; od_B gives the fifth-order result,
+# od_E the difference from the embedded fourth-order one, and od_P the
+# fourth-order continuous extension (Shampine).
+let od_A = [1 / 5, 0, 0, 0, 0;
+            3 / 40, 9 / 40, 0, 0, 0;
+            44 / 45, -56 / 15, 32 / 9, 0, 0;
+            19372 / 6561, -25360 / 2187, 64448 / 6561, -212 / 729, 0;
+            9017 / 3168, -355 / 33, 46732 / 5247, 49 / 176, -5103 / 18656]
+let od_B = [35 / 384, 0, 500 / 1113, 125 / 192, -2187 / 6784, 11 / 84]
+let od_E = [-71 / 57600, 0, 71 / 16695, -71 / 1920, 17253 / 339200, -22 / 525, 1 / 40]
+let od_P = [1, -8048581381 / 2820520608, 8663915743 / 2820520608, -12715105075 / 11282082432;
+            0, 0, 0, 0;
+            0, 131558114200 / 32700410799, -68118460800 / 10900136933, 87487479700 / 32700410799;
+            0, -1754552775 / 470086768, 14199869525 / 1410260304, -10690763975 / 1880347072;
+            0, 127303824393 / 49829197408, -318862633887 / 49829197408, 701980252875 / 199316789632;
+            0, -282668133 / 205662961, 2019193451 / 616988883, -1453857185 / 822651844;
+            0, 40617522 / 29380423, -110615467 / 29380423, 69997945 / 29380423]
+# internal: the Rosenbrock constants of Shampine and Reichelt.
+let od_d = 1 / (2 + sqrt(2))
+let od_e32 = 6 + sqrt(2)
+
+# internal: one driver for both solvers. stiff picks the step formula;
+# everything else — the arguments, the first step, accepting and rejecting,
+# the output — is shared, and is scipy's solve_ivp rule for rule, so that
+# ode45 takes the same steps as its RK45 (tests/ref_ode.py).
+let od_run = fn who, stiff, f, tspan, y0, opts -> (
+  let n = numel(y0);
+  let nt = numel(tspan);
+  assert(n >= 1, "{}: no unknowns (an empty y0)", who);
+  assert(nt >= 2, "{}: tspan is [t0, t1], or the times at which the solution is wanted", who);
+  let ts = reshape(1.0 * tspan, nt, 1);
+  assert(all(isfinite(ts)), "{}: the times in tspan must be finite", who);
+  let dir = if ts[nt] > ts[1] then 1 else -1 end;
+  assert(all(dir * diff(ts) > 0), "{}: the times in tspan must all increase, or all decrease", who);
+  let rtol = od_opt(opts, "rtol", 1e-6);
+  let atol0 = od_opt(opts, "atol", 1e-9);
+  let hmax = od_opt(opts, "hmax", inf);
+  let maxsteps = od_opt(opts, "maxsteps", 100000);
+  assert((numel(rtol) == 1) && (rtol > 0), "{}: opts.rtol must be a positive number", who);
+  assert(((numel(atol0) == 1) || (numel(atol0) == n)) && all(atol0 > 0), "{}: opts.atol must be positive, a number or one per unknown ({})", who, n);
+  assert((numel(hmax) == 1) && (hmax > 0), "{}: opts.hmax must be a positive number", who);
+  assert((numel(maxsteps) == 1) && (maxsteps >= 1), "{}: opts.maxsteps must be at least 1", who);
+  let atol = if numel(atol0) == 1 then atol0 else od_col(atol0) end;
+  let fc = if n == 1 then (fn t, y -> zeros(1, 1) + f(t, y[1])) else (fn t, y -> od_out(f(t, y), n, who)) end;
+  let given = any(fields(opts) == "jac");
+  let user = if n == 1 then (fn y -> y[1]) else (fn y -> y) end;
+  let t = ts[1];
+  let tend = ts[nt];
+  let span = abs(tend - t);
+  let y = od_col(y0);
+  let k1 = fc(t, y);
+  assert(all(isfinite(od_mag(k1))), "{}: f is not finite at the starting point", who);
+  let order = if stiff then 2 else 4 end;
+  let expo = -1 / (order + 1);
+  let grow = if stiff then 5 else 10 end;
+  let evals = 1;
+
+  # the first step: small enough that an Euler step changes y by about a
+  # hundredth of its size, refined by a look at how fast f itself changes
+  let h = 0.0;
+  if any(fields(opts) == "h0") then (
+    h = opts.h0;
+    assert((numel(h) == 1) && (h > 0), "{}: opts.h0 must be a positive number", who)
+  ) else (
+    let sc0 = atol + od_mag(y) * rtol;
+    let d0 = od_rms(od_mag(y) ./ sc0);
+    let d1 = od_rms(od_mag(k1) ./ sc0);
+    let ha = min(if (d0 < 1e-5) | (d1 < 1e-5) then 1e-6 else 0.01 * d0 / d1 end, span);
+    let f1 = fc(t + ha * dir, y + ha * dir * k1);
+    evals = evals + 1;
+    let d2 = od_rms(od_mag(f1 - k1) ./ sc0) / ha;
+    let hb = if (d1 <= 1e-15) & (d2 <= 1e-15) then max(1e-6, ha * 1e-3) else (0.01 / max(d1, d2)) ^ (1 / (order + 1)) end;
+    h = min(min(100 * ha, hb), span)
+  ) end;
+
+  # the output: the times asked for, or every step
+  let dense = nt > 2;
+  let cap = if dense then nt else 64 end;
+  let T = if dense then ts else zeros(cap, 1) end;
+  let Y = zeros(cap, n);
+  T[1] = t;
+  Y[1, :] = reshape(y, 1, n);
+  let count = 1;
+  let steps = 0;
+  let rejected = 0;
+  let J = zeros(n, n);
+  let dT = zeros(n, 1);
+  let fresh = false;
+
+  while dir * (tend - t) > 0 do
+    let hmin = 16 * eps * abs(t);
+    if h > hmax then (h = hmax) end;
+    if h < hmin then (h = hmin) end;
+    let accepted = false;
+    let rej = false;
+    while !accepted do
+      assert(steps + rejected < maxsteps, "{}: {} steps, and t has only reached {} on the way from {} to {}{} (opts.maxsteps allows more)",
+             who, maxsteps, t, ts[1], tend, if stiff then "" else " — the problem may be stiff: try ode23s" end);
+      assert(h >= hmin, "{}: at t = {} the step has shrunk to nothing — the solution has a singularity there, or f is not finite or not continuous", who, t);
+      let hs = h * dir;
+      let tn = t + hs;
+      if dir * (tn - tend) > 0 then (tn = tend) end;
+      hs = tn - t;
+      h = abs(hs);
+      let yn = y;
+      let e = y;
+      let k2 = k1;
+      let k3 = k1;
+      let k4 = k1;
+      let k5 = k1;
+      let k6 = k1;
+      let k7 = k1;
+      let failed = false;
+      if stiff then (
+        if !fresh then (
+          if given then (
+            J = zeros(n, n) + opts.jac(t, user(y));
+            let dt = sqrt(eps) * max(abs(t), h) * dir;
+            dT = (fc(t + dt, y) - k1) / dt;
+            evals = evals + 1
+          ) else (
+            J = jacobian(fn v -> fc(t, v))(y);
+            dT = reshape(dualeps(fc(dual(t, 1), y)), n, 1);
+            evals = evals + n + 1
+          ) end;
+          fresh = true
+        ) end;
+        let W = try(fn -> inv(eye(n) - (hs * od_d) * J));
+        if !W.ok then (failed = true) else (
+          let Wi = W.value;
+          k2 = Wi * (k1 + (hs * od_d) * dT);
+          let F1 = fc(t + hs / 2, y + (hs / 2) * k2);
+          k3 = Wi * (F1 - k2) + k2;
+          yn = y + hs * k3;
+          k7 = fc(tn, yn);
+          let k4s = Wi * (k7 - od_e32 * (k3 - F1) - 2 * (k2 - k1) + (hs * od_d) * dT);
+          e = (hs / 6) * (k2 - 2 * k3 + k4s);
+          evals = evals + 2
+        ) end
+      ) else (
+        k2 = fc(t + hs / 5, y + hs * (od_A[1, 1] * k1));
+        k3 = fc(t + 3 * hs / 10, y + hs * (od_A[2, 1] * k1 + od_A[2, 2] * k2));
+        k4 = fc(t + 4 * hs / 5, y + hs * (od_A[3, 1] * k1 + od_A[3, 2] * k2 + od_A[3, 3] * k3));
+        k5 = fc(t + 8 * hs / 9, y + hs * (od_A[4, 1] * k1 + od_A[4, 2] * k2 + od_A[4, 3] * k3 + od_A[4, 4] * k4));
+        k6 = fc(tn, y + hs * (od_A[5, 1] * k1 + od_A[5, 2] * k2 + od_A[5, 3] * k3 + od_A[5, 4] * k4 + od_A[5, 5] * k5));
+        yn = y + hs * (od_B[1] * k1 + od_B[3] * k3 + od_B[4] * k4 + od_B[5] * k5 + od_B[6] * k6);
+        k7 = fc(tn, yn);
+        e = hs * (od_E[1] * k1 + od_E[3] * k3 + od_E[4] * k4 + od_E[5] * k5 + od_E[6] * k6 + od_E[7] * k7);
+        evals = evals + 6
+      ) end;
+      let en = if failed then inf else od_rms(od_mag(e) ./ (atol + max(od_mag(y), od_mag(yn)) * rtol)) end;
+      if en < 1 then (
+        let fac = if en == 0 then grow else min(grow, 0.9 * en ^ expo) end;
+        if rej then (fac = min(1, fac)) end;
+        # hand out what falls in this step
+        if dense then (
+          while (count < nt) && (dir * (ts[count + 1] - tn) <= 0) do
+            count = count + 1;
+            let th = (ts[count] - t) / hs;
+            if ts[count] == tn then (Y[count, :] = reshape(yn, 1, n)) else (
+              if stiff then (
+                Y[count, :] = reshape(y + hs * ((th * (1 - th) / (1 - 2 * od_d)) * k2 + (th * (th - 2 * od_d) / (1 - 2 * od_d)) * k3), 1, n)
+              ) else (
+                let K = [k1, k2, k3, k4, k5, k6, k7] * od_P;
+                Y[count, :] = reshape(y + (hs * th) * (K[:, 1] + th * (K[:, 2] + th * (K[:, 3] + th * K[:, 4]))), 1, n)
+              ) end
+            ) end
+          end
+        ) else (
+          if count == cap then (
+            T = [T; zeros(cap, 1)];
+            Y = [Y; zeros(cap, n)];
+            cap = 2 * cap
+          ) end;
+          count = count + 1;
+          T[count] = tn;
+          Y[count, :] = reshape(yn, 1, n)
+        ) end;
+        t = tn;
+        y = yn;
+        k1 = k7;
+        h = h * fac;
+        fresh = false;
+        steps = steps + 1;
+        accepted = true
+      ) else (
+        h = h * (if isfinite(en) then max(0.2, 0.9 * en ^ expo) else 0.2 end);
+        rej = true;
+        rejected = rejected + 1
+      ) end
+    end
+  end;
+  {t = T[1 : count, 1], y = Y[1 : count, :], steps = steps, rejected = rejected, evals = evals}
+)
+
+# ode45(f, tspan, y0): solve y' = f(t, y) from y(t0) = y0 by the
+# Dormand-Prince pair of orders 5 and 4, the method of Octave's ode45 and
+# scipy's RK45, with their step control. f takes the time and the state (a
+# column; a number when there is one unknown) and returns the derivative in
+# the same form. tspan = [t0, t1] returns every step taken; more than two
+# times returns the solution exactly at those (they may also run backwards).
+# The local error of each step is kept under opts.atol + opts.rtol * |y|
+# (1e-9 and 1e-6); also opts.hmax, opts.h0 (the first step) and
+# opts.maxsteps (100000). Returns {t, y, steps, rejected, evals}: t a
+# column, y a row per time and a column per unknown. Flows dual numbers;
+# y may be complex.
+# e.g. format(6); let s = ode45(fn t, y -> -y, [0, 1], 1); s.y[numel(s.t)] %= 0.367880
+# e.g. format(5); ode45(fn t, y -> [y[2]; -y[1]], [0, 1, 2], [0; 1]).y[:, 1]' %= [0.0000, 0.84147, 0.90930]
+let ode45 = fn f, tspan, y0, opts = {} -> od_run("ode45", false, f, tspan, y0, opts)
+
+# ode23s(f, tspan, y0): the same problem and the same answer as ode45, for
+# STIFF systems, by the Rosenbrock formula of orders 2 and 3 of Shampine
+# and Reichelt (Octave's ode23s). Every step solves a linear system with
+# the Jacobian of f, which is taken EXACTLY by dual numbers, so f must flow
+# duals in y and in t; if it cannot, pass opts.jac, a function of (t, y)
+# returning the matrix of derivatives of f by y. Second order: for a
+# problem that is not stiff ode45 is far cheaper at the same accuracy.
+# Options as ode45, plus opts.jac. Does not flow dual numbers itself, and a
+# complex system needs opts.jac (duals and complex numbers do not mix).
+# e.g. format(6); let s = ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1], 0); s.y[numel(s.t)] %= 0.541143
+let ode23s = fn f, tspan, y0, opts = {} -> od_run("ode23s", true, f, tspan, y0, opts)
+
+# What the workspace gets; the od_ helpers stay in the package, and
+# jacobian arrives from autodiff's own export (design entry 40).
+export("ode45", "ode23s")

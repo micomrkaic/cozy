@@ -94,10 +94,10 @@ load("dist"); keep("norm"); norm.cdf(0, 0, 1)
 load("optim"); let grad = 3; let op_dot = 7; minimize(fn x -> (x[1] - 1)^2 + (x[2] + 2)^2, [0.0; 0.0]).x'
 => [1, -2]
 load("optim"); names("funcs")
-=> ["d"; "grad"; "hess"; "maximize"; "maximize_box"; "maximize_con"; "maximize_newton"; "minimize"; "minimize_box"; "minimize_con"; "minimize_con_al"; "minimize_con_nl"; "minimize_newton"]
-# every standard package is one: all fifteen loaded leave their exports in the workspace and nothing else (385 names before 0.1.74)
-load("astro"); load("autodiff"); load("dist"); load("dsge"); load("finance"); load("fred"); load("nowcast"); load("optim"); load("phys"); load("poly"); load("rmt"); load("scatter"); load("sparselin"); load("symb"); load("ts"); [numel(names("funcs")), numel(names("vars"))]
-=> [99, 23]
+=> ["d"; "fdjac"; "fsolve"; "grad"; "hess"; "jacobian"; "maximize"; "maximize_box"; "maximize_con"; "maximize_newton"; "minimize"; "minimize_box"; "minimize_con"; "minimize_con_al"; "minimize_con_nl"; "minimize_newton"]
+# every standard package is one: all seventeen loaded leave their exports in the workspace and nothing else (385 names before 0.1.74, from fifteen)
+load("astro"); load("autodiff"); load("dist"); load("dsge"); load("finance"); load("fred"); load("nowcast"); load("ode"); load("optim"); load("phys"); load("poly"); load("rmt"); load("scatter"); load("set"); load("sparselin"); load("symb"); load("ts"); [numel(names("funcs")), numel(names("vars"))]
+=> [108, 23]
 load("dsge"); load("nowcast"); load("fred"); names("vars")'
 => ["dsge", "fred", "nowcast"]
 # a helper of one package and a variable of the user's may be called the same

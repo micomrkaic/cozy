@@ -1,0 +1,94 @@
+# ode.cz (0.1.79): ode45 and ode23s for y' = f(t, y). Checked against scipy's solve_ivp by tests/ref_ode.py (ode45 takes the same steps as its RK45).
+# ode45: a decay, to the default tolerance (rtol 1e-6); the result is a record; t is a column, y a row per time
+load("ode"); let s = ode45(fn t, y -> -y, [0, 1], 1); [abs(s.y[numel(s.t)] - exp(-1)) < 1e-6, s.t[1] == 0, s.t[numel(s.t)] == 1, s.steps + 1 == numel(s.t)]
+=> [true, true, true, true]
+load("ode"); fields(ode45(fn t, y -> -y, [0, 1], 1))'
+=> ["t", "y", "steps", "rejected", "evals"]
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 10], [0; 1]); [size(s.t)[2], size(s.y)[2], size(s.y)[1] - numel(s.t)]
+=> [1, 2, 0]
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 10], [0; 1]); max(max(abs(s.y - [sin(s.t), cos(s.t)]))) < 5e-6
+=> true
+# more than two times in tspan: the solution at exactly those, from the continuous extension of each step (as accurate as the steps)
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 1, 2.5, 7, 10], [0; 1]); s.t'
+=> [0, 1, 2.5, 7, 10]
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], linspace(0, 10, 101), [0; 1]); [size(s.y), s.steps]  < [102, 3, 100]
+=> [true, true, true]
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], linspace(0, 10, 101), [0; 1]); max(max(abs(s.y - [sin(s.t), cos(s.t)]))) < 5e-6
+=> true
+# the error follows the tolerance asked for
+load("ode"); let e = fn r -> ( let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 10], [0; 1], {rtol = r, atol = r * 1e-3}); max(abs(s.y[numel(s.t), :] - [sin(10), cos(10)])) ); [e(1e-3) < 1e-2, e(1e-6) < 1e-5, e(1e-9) < 1e-8, e(1e-12) < 1e-11]
+=> [true, true, true, true]
+# backwards in time; y0 as a row (f still gets a column); a right-hand side that is a polynomial in t is integrated exactly
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [10, 0], [sin(10); cos(10)]); [s.t[numel(s.t)] == 0, max(abs(s.y[numel(s.t), :] - [0, 1])) < 5e-6]
+=> [true, true]
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 1], [0, 1]); [size(s.y)[2] == 2, abs(s.y[numel(s.t), 1] - sin(1)) < 1e-6]
+=> [true, true]
+load("ode"); let s = ode45(fn t, y -> t^3, [0, 2], 0); abs(s.y[numel(s.t)] - 4) < 1e-13
+=> true
+load("ode"); let s = ode45(fn t, y -> [0 * y[1]; 0 * y[2]], [0, 1], [1; 2]); s.y[numel(s.t), :]
+=> [1, 2]
+# options: a first step, a largest step, per-unknown atol
+load("ode"); ode45(fn t, y -> -y, [0, 1], 1, {h0 = 0.25, rtol = 1}).t'
+=> [0, 0.25, 1]
+load("ode"); max(diff(ode45(fn t, y -> -y, [0, 1], 1, {hmax = 0.01}).t)) <= 0.01 + 1e-15
+=> true
+load("ode"); let s = ode45(fn t, y -> [y[2]; -y[1]], [0, 1], [0; 1], {atol = [1e-9; 1e-12]}); abs(s.y[numel(s.t), 1] - sin(1)) < 1e-6
+=> true
+# dual numbers flow through ode45: the derivative of y(1) by the rate p of y' = p y is exp(p); by y0 it is exp(p) too
+load("ode"); let g = fn p -> ( let s = ode45(fn t, y -> p * y, [0, 1], 1, {rtol = 1e-10, atol = 1e-12}); s.y[numel(s.t)] ); abs(dualeps(g(dual(0.5, 1))) - exp(0.5)) < 1e-9
+=> true
+load("ode"); let g = fn a -> ( let s = ode45(fn t, y -> 0.5 * y, [0, 1], a, {rtol = 1e-10, atol = 1e-12}); s.y[numel(s.t)] ); abs(dualeps(g(dual(1.0, 1))) - exp(0.5)) < 1e-9
+=> true
+# a solution that blows up (y' = y^2 from 1 is 1 / (1 - t)), and a stiff problem given to ode45
+load("ode"); ode45(fn t, y -> y^2, [0, 2], 1)
+=> !ode45: at t = 1 the step has shrunk to nothing — the solution has a singularity there, or f is not finite or not continuous
+load("ode"); ode45(fn t, y -> -1e6 * (y - cos(t)), [0, 10], 0, {maxsteps = 300})
+=> !ode45: 300 steps, and t has only reached
+# ode23s: the stiff problems. A fast decay onto cos t: the same accuracy as ode45 in under 1 / 50 of its steps (79 and 9066 where this was written)
+load("ode"); let f = fn t, y -> -1e4 * (y - cos(t)); let o = {rtol = 1e-3, atol = 1e-6}; let a = ode23s(f, [0, 3], 0, o); let b = ode45(f, [0, 3], 0, o); [abs(a.y[numel(a.t)] - cos(3)) < 1e-3, abs(b.y[numel(b.t)] - cos(3)) < 1e-3, 50 * a.steps < b.steps, 100 * a.evals < b.evals]
+=> [true, true, true, true]
+# van der Pol's oscillator with mu = 1000, against a solution to 1e-12 (scipy's Radau)
+load("ode"); let s = ode23s(fn t, y -> [y[2]; 1000 * (1 - y[1]^2) * y[2] - y[1]], [0, 1000, 2000, 3000], [2; 0]); max(abs(s.y[:, 1] - [2; -1.86364625; 1.70616773; -1.51060694])) < 1e-3
+=> true
+# Robertson's kinetics: three rates from 0.04 to 3e7; the three concentrations sum to 1 at every step, to rounding
+load("ode"); let rob = fn t, y -> [-0.04 * y[1] + 1e4 * y[2] * y[3]; 0.04 * y[1] - 1e4 * y[2] * y[3] - 3e7 * y[2]^2; 3e7 * y[2]^2]; let s = ode23s(rob, [0, 40], [1; 0; 0]); [max(abs(sum(s.y, 2) - 1)) < 1e-13, max(abs(s.y[numel(s.t), :] - [0.715827069, 9.18553476e-06, 0.284163746])) < 1e-6, s.steps < 2000]
+=> [true, true, true]
+# the Jacobian is exact (dual numbers); for an f they cannot enter, opts.jac
+load("ode"); let tab = fn t -> interp1([0, 1, 2, 3], [0, 1, 0, 1], t); ode23s(fn t, y -> -100 * (y - tab(t)), [0, 3], 0)
+=> !interp1: the query points must be real numbers, got Dual — derivatives do not flow through interp1
+load("ode"); let tab = fn t -> interp1([0, 1, 2, 3], [0, 1, 0, 1], t); let s = ode23s(fn t, y -> -100 * (y - tab(t)), [0, 3], 0, {jac = fn t, y -> -100}); abs(s.y[numel(s.t)] - 0.99) < 1e-3
+=> true
+load("ode"); let f = fn t, y -> [y[2]; 1000 * (1 - y[1]^2) * y[2] - y[1]]; let j = fn t, y -> [0, 1; -2000 * y[1] * y[2] - 1, 1000 * (1 - y[1]^2)]; let a = ode23s(f, [0, 500], [2; 0]); let b = ode23s(f, [0, 500], [2; 0], {jac = j}); [a.steps == b.steps, max(abs(a.y[numel(a.t), :] - b.y[numel(b.t), :])) < 1e-9]
+=> [true, true]
+# refusals
+load("ode"); ode45(fn t, y -> [y[1]], [0, 1], [1; 2])
+=> !ode45: f returned 1 values for 2 unknowns
+load("ode"); ode45(fn t, y -> y, [0, 1, 0.5], 1)
+=> !ode45: the times in tspan must all increase, or all decrease
+load("ode"); ode45(fn t, y -> y, [0], 1)
+=> !ode45: tspan is [t0, t1], or the times at which the solution is wanted
+load("ode"); ode45(fn t, y -> y, [0, 0], 1)
+=> !ode45: the times in tspan must all increase, or all decrease
+load("ode"); ode45(fn t, y -> 1 / y, [0, 1], 0)
+=> !ode45: f is not finite at the starting point
+load("ode"); ode45(fn t, y -> y, [0, 1], 1, {rtol = 0})
+=> !ode45: opts.rtol must be a positive number
+load("ode"); ode45(fn t, y -> y, [0, 1], [1; 2], {atol = [1, 2, 3]})
+=> !ode45: opts.atol must be positive, a number or one per unknown (2)
+load("ode"); ode45(fn t, y -> y, [0, 1], [])
+=> !ode45: no unknowns (an empty y0)
+load("ode"); ode23s(fn t, y -> y, [0, inf], 1)
+=> !ode23s: the times in tspan must be finite
+# a complex equation is solved in the complex plane (the error is judged on moduli): y' = i y is exp(i t). ode23s needs opts.jac for one, as duals and complex do not mix
+load("ode"); let s = ode45(fn t, y -> 1i * y, [0, 1, 2], 1); max(abs(s.y - exp(1i * s.t))) < 1e-6
+=> true
+load("ode"); let s = ode45(fn t, y -> 1i * [0, 1; -1, 0] * y, [0, 1], [1; 0]); max(abs(s.y[numel(s.t), :] - [cosh(1), -1i * sinh(1)])) < 1e-6
+=> true
+# (second order: at rtol 1e-8 the error of ode23s is about 1e-6, where ode45's is 1e-8; see the manual)
+load("ode"); let s = ode23s(fn t, y -> 1i * y, [0, 1], 1, {jac = fn t, y -> 1i, rtol = 1e-8, atol = 1e-10}); abs(s.y[numel(s.t)] - exp(1i)) < 1e-5
+=> true
+load("ode"); ode23s(fn t, y -> 1i * y, [0, 1], 1)
+=> !dual and complex do not mix — dualval(x) to take the value part first
+# the steps do not depend on what is carried along: the same number with a dual parameter as without
+load("ode"); let g = fn p -> ( let s = ode45(fn t, y -> p * y, [0, 1], 1); s.steps ); g(0.5) == g(dual(0.5, 1))
+=> true
