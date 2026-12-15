@@ -1298,7 +1298,8 @@ several times the measured ratio). Nothing else can tell "the loop is
 taken" from "the general path gave the same numbers", which it does by
 construction. If it ever flakes on a loaded runner, raise the limits
 before removing it.
-PARKED, for the owner: reverse mode. A tape records the operations of one
+(BUILT at 0.1.85, on the owner's instruction and not as sketched here: entry
+41.10.) PARKED, for the owner: reverse mode. A tape records the operations of one
 evaluation of f and plays them backwards, giving the whole gradient for 3
 to 5 evaluations of f whatever k is; the Hessian is then k dual passes
 over the taped gradient instead of k(k+1)/2 hyper-dual passes. It is a new
