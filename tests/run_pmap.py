@@ -188,8 +188,19 @@ class Session:
         while time.time() < end and self.pump(quiet):
             pass
     def type(self, keys):
+        # the screen is read as the keys go in: the editor redraws the line for each one, and on macOS a
+        # terminal nobody reads holds about a kilobyte before the session stops, waiting to write more
         for ch in keys:
-            os.write(self.fd, ch.encode()); time.sleep(0.02)
+            os.write(self.fd, ch.encode()); self.pump(0.02)
+    def until(self, pred, timeout):
+        """wait for pred() to be true, reading the screen meanwhile"""
+        end = time.time() + timeout
+        while time.time() < end:
+            v = pred()
+            if v:
+                return v
+            self.pump(0.05)
+        return pred()
     def enter(self, line, want, timeout=10):
         m = self.mark()
         self.type(line + "\n")
@@ -203,11 +214,11 @@ ok, got = s.enter("let w = fn x -> ( let s = 0; for j = 1 : 40 do for i = 1 : 90
 check(ok, "the session takes a definition: " + repr(got[-200:]))
 m = s.mark()
 s.type("pmap(w, 1 : 8, 2)\n")
-kids = wait_for(lambda: children(s.pid) if len(children(s.pid)) == 2 else None, 10) or []
+kids = s.until(lambda: children(s.pid) if len(children(s.pid)) == 2 else None, 10) or []
 check(len(kids) == 2, f"two workers were started (found {len(kids)}); the terminal shows {s.text()[m:][-200:]!r}")
 s.type("\x03")
 check(s.wait("cozy> ", 10, m + len("pmap(w, 1 : 8, 2)")), "Ctrl-C gives the prompt back: " + repr(s.text()[m:][-200:]))
-check(wait_for(lambda: not alive(kids), 5), "Ctrl-C leaves no worker running")
+check(s.until(lambda: not alive(kids), 5), "Ctrl-C leaves no worker running")
 s.settle()
 ok, got = s.enter("100 + 11", "111")
 check(ok, "the session goes on after the interrupt: " + repr(got[-200:]))
