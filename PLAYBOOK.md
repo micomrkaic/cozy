@@ -810,3 +810,40 @@ only it can do. (2) "The same answer" includes which error, when there are
 two to choose from. Take results in the order the simple implementation
 would have met them. (3) The reference for a parallel map is the map:
 generate the cases, compare the transcripts.
+
+### Trap: "0 of 0 verified" (0.1.84)
+
+`make test` printed "examples: 0 of 0 verified" on every run, for many
+releases, and passed. The script that checks each builtin's help example
+looked for the table in eval.c; the table had moved to doc/builtins.tsv.
+Nothing failed, because nothing was checked. Two new examples with
+invented answers (written before the function was run) would have shipped;
+one old example had never worked.
+
+This is "every test passes on no elements" (0.1.80) again, and it was
+printed on the screen each time. Twice more in this same release a new
+test script passed in under a second because its sessions had all died of
+one parse error and "all equal" was true of the corpses.
+
+Laws. (1) A checker that can check nothing must fail when it does: every
+script that counts what it verified has a floor under the count, and every
+generated comparison a floor under each kind of case it claims to cover
+(raises, refusals), so that a generator which stopped producing them is
+an error. (2) A new test's first run is not evidence. Break the thing it
+tests and see it fail, before believing it; a pass that takes no time is
+a reason to look, not a result. (3) Read the summary lines of the suite
+once per release, all of them. "0 of 0" was never hidden.
+
+### Trap: the result that changed kind on the way back in (0.1.84)
+
+Tensors have three axes or more; whatever has two comes back as a
+matrix. The portfolio moment of ONE asset is a 1x1x1 tensor, contracted
+with the weights to 1x1, and the next contraction named axis 2 of that —
+of an array which, being 1x1, the function took for a vector with one
+axis. The general code was right for every n but 1.
+
+Law. Where a result of one kind is handed back as another (a tensor as a
+matrix, a 1x1 matrix as a number, a table of one row as a record), the
+way back in must accept it under the name it left with. Test the chain,
+not the call, and test it at the smallest size: extents of 1 are where
+two readings of one value part company.

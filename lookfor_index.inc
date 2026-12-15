@@ -20,6 +20,7 @@ static const struct { const char *name, *pkg, *sig, *desc; } LOOKFOR_PKG[] = {
     { "grad", "autodiff", "grad(f)", "the gradient of f: R^n -> R as a function of the column x — one exact dual pass per coordinate, returned as a column." },
     { "hess", "autodiff", "hess(f)", "the Hessian of f: R^n -> R as a function of x — one hyper-dual pass per (i, j) pair with i <= j, read by hdual12, mirrored by symmetry; exact second derivatives, the engine under minimize_newton." },
     { "jacobian", "autodiff", "jacobian(f)", "the matrix of first derivatives of f: R^n -> R^m as a function of x — entry (i, j) is the derivative of the i-th output by the j-th input; one exact dual pass per input, each filling a column. The engine under fsolve and ode23s." },
+    { "third", "autodiff", "third(f)", "the tensor of third derivatives of f: R^n -> R as a function of x — element [i, j, k] is the derivative by x[i], x[j] and x[k]. The exact Hessian, differenced once (centrally) along each coordinate: good to about nine digits, where grad and hess are exact. Three axes of n; symmetric." },
     { "norm.pdf", "dist", "norm.pdf", "norm.pdf(x, mu, sigma): normal density at x. x and the parameters may be arrays (of one shape), here and in every function below." },
     { "norm.cdf", "dist", "norm.cdf", "norm.cdf(x, mu, sigma): normal distribution function." },
     { "norm.inv", "dist", "norm.inv", "norm.inv(p, mu, sigma): normal quantile (the inverse CDF), 0 < p < 1." },

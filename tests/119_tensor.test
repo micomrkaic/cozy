@@ -1,0 +1,328 @@
+# The tensor kind (0.1.84; design entries 6 and 41.9): reals on 3 to 8 axes. Checked against NumPy and SciPy by tests/ref_tensor.py.
+# --- making one; on one line a tensor prints as the call that makes it ---
+tensor([2, 2, 2])
+=> tensor([2, 2, 2], [0, 0, 0, 0, 0, 0, 0, 0])
+tensor([2, 3, 2], 1 : 12)
+=> tensor([2, 3, 2], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+tensor([2, 2, 2], [1.5, 2; 3, 4; 5, 6; 7, 8])
+=> tensor([2, 2, 2], [1.5, 2, 3, 4, 5, 6, 7, 8])
+tensor([1, 2, 3], 7)
+=> tensor([1, 2, 3], [7, 7, 7, 7, 7, 7])
+tensor([3, 2, 1], tensor([1, 2, 3], 1 : 6))
+=> tensor([3, 2, 1], [1, 2, 3, 4, 5, 6])
+let T = tensor([2, 3, 4], 1 : 24); [size(T), numel(T), ndims(T)]
+=> [2, 3, 4, 24, 3]
+[ndims([1, 2; 3, 4]), ndims([1, 2, 3]), ndims(5), ndims("s"), ndims(sparse(eye(2)))]
+=> [2, 2, 0, 0, 2]
+let T = tensor([2, 2, 2], 1 : 8); let r = {t = T, n = 1}; r.t[2, 2, 2]
+=> 8
+reshape(tensor([2, 2, 2], 1 : 8), 2, 4)
+=> [1, 2, 3, 4; 5, 6, 7, 8]
+reshape(tensor([2, 2, 2], 1 : 8), 8, 1)'
+=> [1, 2, 3, 4, 5, 6, 7, 8]
+# --- indexing: one index for each axis; an Int drops its axis, a colon, a range, a list or a mask keeps it ---
+let T = tensor([2, 3, 4], 1 : 24); T[2, 3, 4]
+=> 24
+let T = tensor([2, 3, 4], 1 : 24); T[1, 1, 1] + T[end, end, end]
+=> 25
+# two axes left: a matrix, and from there on it is one
+let T = tensor([2, 3, 4], 1 : 24); T[1, :, :]
+=> [1, 2, 3, 4; 5, 6, 7, 8; 9, 10, 11, 12]
+let T = tensor([2, 3, 4], 1 : 24); T[:, 2, :]
+=> [5, 6, 7, 8; 17, 18, 19, 20]
+let T = tensor([2, 3, 4], 1 : 24); T[:, :, 4]
+=> [4, 8, 12; 16, 20, 24]
+let T = tensor([2, 3, 4], 1 : 24); det(T[1, 1 : 2, 1 : 2])
+=> -4
+let T = tensor([2, 3, 4], 1 : 24); T[2, :, :] * [1; 0; 0; 0]
+=> [13; 17; 21]
+# one axis left: a column
+let T = tensor([2, 3, 4], 1 : 24); T[2, 3, :]'
+=> [21, 22, 23, 24]
+let T = tensor([2, 3, 4], 1 : 24); size(T[2, :, 1])
+=> [3, 1]
+# three left: a tensor still
+let T = tensor([2, 3, 4], 1 : 24); T[:, :, 2 : 3]
+=> tensor([2, 3, 2], [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23])
+let T = tensor([2, 3, 4], 1 : 24); size(T[:, [1, 3], [4, 1, 1]])
+=> [2, 2, 3]
+let T = tensor([2, 3, 4], 1 : 24); T[2, [3, 1], [true, false, false, true]]
+=> [21, 24; 13, 16]
+let T = tensor([2, 3, 4], 1 : 24); T[1, end, [1, end]]'
+=> [9, 12]
+let T = tensor([2, 3, 4], 1 : 24); T[1 : 1, 2, 3]
+=> [7]
+let T = tensor([2, 3, 4, 2], 1 : 48); [T[2, 3, 4, 2], T[1, 2, 3, 1]]
+=> [48, 13]
+let T = tensor([2, 3, 4, 2], 1 : 48); T[2, :, 1, :]
+=> [25, 26; 33, 34; 41, 42]
+tensor([2, 2, 2])[1, 2]
+=> !a tensor of 3 axes takes 3 indices, got 2
+tensor([2, 2, 2])[1]
+=> !a tensor of 3 axes takes 3 indices, got 1
+tensor([2, 2, 2])[3, 1, 1]
+=> !axis 1 index 3 out of bounds (1..2)
+tensor([2, 2, 2])[1, 0, 1]
+=> !axis 2 index 0 out of bounds (1..2)
+tensor([2, 2, 2])[1, 1.5, 1]
+=> !axis 2 index must be an Int, got Float — int(x) makes an Int of a whole Float
+tensor([2, 2, 2])[1, 2 : 1, 1]
+=> !tensor index selects nothing on axis 2
+tensor([2, 2, 2])[1, 1, 1, 1]
+=> !a tensor of 3 axes takes 3 indices, got 4
+[1, 2; 3, 4][1, 1, 1]
+=> !arrays take 1 or 2 indices, got 3
+# --- assignment: a number to all that is selected, or a value of the shape the same indexing would give ---
+let T = tensor([2, 2, 2]); T[1, 2, 1] = 5; T
+=> tensor([2, 2, 2], [0, 0, 5, 0, 0, 0, 0, 0])
+let T = tensor([2, 2, 2]); T[1, :, :] = [1, 2; 3, 4]; T[2, :, :] = 7; T
+=> tensor([2, 2, 2], [1, 2, 3, 4, 7, 7, 7, 7])
+let T = tensor([2, 2, 2]); T[:, 1, 2] = [5; 6]; T[1, 2, :] = [8, 9]; T
+=> tensor([2, 2, 2], [0, 5, 8, 9, 0, 6, 0, 0])
+let T = tensor([2, 2, 3]); T[:, :, 2 : 3] = tensor([2, 2, 2], 1 : 8); T
+=> tensor([2, 2, 3], [0, 1, 2, 0, 3, 4, 0, 5, 6, 0, 7, 8])
+let T = tensor([2, 2, 2]); T[:, :, :] = 1.5; T
+=> tensor([2, 2, 2], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5])
+let T = tensor([2, 2, 2]); T[end, end, end] = 9; T[2, 2, 2]
+=> 9
+# an alias keeps what it had
+let T = tensor([2, 2, 2]); let S = T; S[1, 1, 1] = 100; [T[1, 1, 1], S[1, 1, 1]]
+=> [0, 100]
+let f = fn A -> ( A[1, 1, 1] = -1; A[1, 1, 1] ); let T = tensor([2, 2, 2], 1 : 8); [f(T), T[1, 1, 1]]
+=> [-1, 1]
+let T = tensor([2, 2, 2]); T[1, :, :] = [1, 2, 3; 4, 5, 6]
+=> !cannot assign a 2x3 array into a 2x2 selection of a tensor
+let T = tensor([2, 2, 2]); T[1, :, :] = [1, 2, 3, 4]
+=> !cannot assign a 1x4 array into a 2x2 selection of a tensor
+let T = tensor([2, 2, 2]); T[:, :, :] = [1, 2; 3, 4]
+=> !cannot assign a 2x2 array into a 2x2x2 selection of a tensor — a selection of three axes or more takes a tensor
+let T = tensor([2, 2, 2]); T[:, :, :] = tensor([2, 2, 3])
+=> !cannot assign a 2x2x3 tensor into a 2x2x2 selection of a tensor
+let T = tensor([2, 2, 2]); T[1, 1, 1] = "a"
+=> !cannot assign a value of type String into a tensor: its elements are real numbers
+let T = tensor([2, 2, 2]); T[1, 1, 1] = 1i
+=> !cannot assign a value of type Complex into a tensor: its elements are real numbers
+let T = tensor([2, 2, 2]); T[1, 1, 1] = true
+=> !cannot assign a value of type Bool into a tensor: its elements are real numbers
+let T = tensor([2, 2, 2]); T[1, 1] = 1
+=> !a tensor of 3 axes takes 3 indices, got 2
+# --- the algebra: add one of the same shape, scale by a number ---
+let T = tensor([2, 2, 2], 1 : 8); T + T
+=> tensor([2, 2, 2], [2, 4, 6, 8, 10, 12, 14, 16])
+let T = tensor([2, 2, 2], 1 : 8); T - T / 2
+=> tensor([2, 2, 2], [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4])
+let T = tensor([2, 2, 2], 1 : 8); [(2 * T)[2, 2, 2], (T * 2)[2, 2, 2], (T + 1)[1, 1, 1], (1 - T)[1, 1, 2], (-T)[1, 2, 1], (+T)[1, 2, 2]]
+=> [16, 16, 2, -1, -3, 4]
+let T = tensor([2, 2, 2], 1 : 8); (T .* 3)[1, 1, 2]
+=> 6
+tensor([2, 2, 2]) + tensor([2, 2, 3])
+=> !tensors of different shapes do not add: 2x2x2 and 2x2x3
+tensor([2, 2, 2]) + tensor([2, 2, 2, 1])
+=> !tensors of different shapes do not add: 2x2x2 and 2x2x2x1
+# and nothing else: every other operator and every builtin not written for tensors says so, by type
+tensor([2, 2, 2]) * tensor([2, 2, 2])
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2]) .* tensor([2, 2, 2])
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2]) + [1, 2]
+=> !a tensor and an array do not combine by an operator — contract(T, A, i, j) sums over an axis of each, outer(T, A) multiplies them out, and a slice of T is an array
+tensor([2, 2, 2]) * [1; 2]
+=> !a tensor and an array do not combine by an operator — contract(T, A, i, j) sums over an axis of each, outer(T, A) multiplies them out, and a slice of T is an array
+2 / tensor([2, 2, 2])
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2]) ^ 2
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2]) == tensor([2, 2, 2])
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2])'
+=> !a tensor has no transpose: permute(T, p) reorders its axes, as in permute(T, [2, 1, 3])
+tensor([2, 2, 2]) + 1i
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+tensor([2, 2, 2]) + true
+=> !this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix
+abs(tensor([2, 2, 2]))
+=> !abs: expected a number, got Tensor
+sum(tensor([2, 2, 2]))
+=> !sum: expected Array, got Tensor
+[tensor([2, 2, 2]), 1]
+=> !matrix elements must be numbers, strings, or matrices, got Tensor
+map(fn x -> tensor([2, 2, 2]), [1, 2])
+=> !map: the function must return a number, a string, or a row or column of them for each element, got Tensor
+# a slice is a matrix, and the route to everything else
+let T = tensor([2, 2, 2], 1 : 8); sum(sum(abs(T[2, :, :])))
+=> 26
+let T = tensor([2, 2, 2], 1 : 8); max(reshape(T, 1, 8))
+=> 8
+# --- outer: every product, on the axes of all the arguments in turn ---
+outer([1, 2], [1, 2, 3])
+=> [1, 2, 3; 2, 4, 6]
+outer([1; 2], [1, 2, 3])
+=> [1, 2, 3; 2, 4, 6]
+outer([1, 2], [1, 2, 3], [1, 10])
+=> tensor([2, 3, 2], [1, 10, 2, 20, 3, 30, 2, 20, 4, 40, 6, 60])
+size(outer([1, 2], [1, 2; 3, 4; 5, 6], [1, 2, 3, 4]))
+=> [2, 3, 2, 4]
+outer(2, [1, 2, 3])'
+=> [2, 4, 6]
+outer(2, 3)
+=> 6
+let x = [1; 2; 3]; let M = outer(x, x, x); [M[1, 2, 3], M[3, 3, 3], M[2, 1, 2]]
+=> [6, 27, 4]
+size(outer(tensor([2, 2, 2]), tensor([3, 3, 3])))
+=> [2, 2, 2, 3, 3, 3]
+outer([1, 2])
+=> !outer: wrong number of arguments (1)
+outer([1, 2], "a")
+=> !outer: an argument must be a tensor, a matrix, a vector or a number, got String
+outer([1, 2], [1i, 2])
+=> !outer: an argument must be real, got an array of Complex
+outer([1, 2], [])
+=> !outer: an argument is empty
+outer(tensor([2, 2, 2]), tensor([2, 2, 2]), tensor([2, 2, 2]))
+=> !outer: the result would have 9 axes; a tensor has at most 8
+# --- contract: sum over an axis of one against an axis of the other ---
+contract([1, 2; 3, 4], [5, 6; 7, 8], 2, 1)
+=> [19, 22; 43, 50]
+let A = [1, 2; 3, 4]; let B = [5, 6; 7, 8]; all(all(contract(A, B, 2, 1) == A * B))
+=> true
+contract([1, 2; 3, 4], [5, 6; 7, 8], 1, 1)
+=> [26, 30; 38, 44]
+contract([1, 2, 3], [4; 5; 6], 1, 1)
+=> 32
+contract([1, 2; 3, 4], [1; 1], 2, 1)'
+=> [3, 7]
+let T = tensor([2, 3, 4], 1 : 24); contract(T, [1; 1; 1; 1], 3, 1)
+=> [10, 26, 42; 58, 74, 90]
+let T = tensor([2, 3, 4], 1 : 24); size(contract(T, T, 3, 3))
+=> [2, 3, 2, 3]
+let T = tensor([2, 3, 4], 1 : 24); size(contract(T, T, [1, 3], [1, 3]))
+=> [3, 3]
+let T = tensor([2, 3, 4], 1 : 24); contract(T, T, [1, 2, 3], [1, 2, 3])
+=> 4900
+let T = tensor([2, 3, 4], 1 : 24); contract(T, permute(T, [3, 1, 2]), [1, 2, 3], [2, 3, 1])
+=> 4900
+# the axes that remain: the first argument's, then the second's
+let T = tensor([2, 3, 4], 1 : 24); size(contract(T, ones(3, 5), 2, 1))
+=> [2, 4, 5]
+let T = tensor([2, 3, 4], 1 : 24); size(contract(ones(5, 3), T, 2, 2))
+=> [5, 2, 4]
+# a trace over two axes of one tensor
+contract(tensor([2, 2, 2], 1 : 8), 1, 2)'
+=> [8, 10]
+contract(tensor([2, 2, 2], 1 : 8), 2, 3)'
+=> [5, 13]
+contract([1, 2; 3, 4], 1, 2)
+=> 5
+size(contract(tensor([3, 2, 3, 4]), 1, 3))
+=> [2, 4]
+# a row or a column is a vector, with one axis; naming its axis 2 takes it as the matrix it is
+contract([1; 2; 3], [10], 2, 1)'
+=> [10, 20, 30]
+contract([1, 2, 3], [1; 1; 1], 2, 1)
+=> [6]
+contract(tensor([2, 3, 4]), [1, 2], 3, 1)
+=> !contract: axis 3 of the first argument has extent 4 and axis 1 of the second 2 — a row or a column is a vector here, with one axis; name its axis 2 to have it taken as a matrix
+contract(tensor([2, 3, 4]), tensor([2, 3, 4]), 4, 1)
+=> !contract: axis 4 of the first argument, which has 3 axes (they count from 1)
+contract(tensor([2, 3, 4]), tensor([2, 3, 4]), [1, 1], [1, 2])
+=> !contract: an axis is named twice
+contract(tensor([2, 3, 4]), tensor([2, 3, 4]), [1, 2], [1])
+=> !contract: 2 axes of the first argument against 1 of the second; they pair off
+contract(tensor([2, 3, 4]), 1, 2)
+=> !contract: axes 1 and 2 have extents 2 and 3; a trace is over two of one extent
+contract(tensor([2, 3, 3]), 2, 2)
+=> !contract: axes 2 and 2 of a 2x3x3 operand — two different axes from 1 to 3
+contract(tensor([2, 3, 4]), 1.0, 2)
+=> !contract: contract(T, i, j) takes two axes of T, as Ints — int(x) makes an Int of a whole Float — contract(A, B, i, j) pairs an axis of A with one of B
+contract(tensor([2, 3, 4]), 2, 3, 1)
+=> !contract: a number has no axis to sum over — multiply by it
+contract(5, [1, 2], 1, 1)
+=> !contract: a number has no axis to sum over — multiply by it
+contract("a", [1, 2], 1, 1)
+=> !contract: the first argument must be a tensor, a matrix, a vector or a number, got String
+# --- permute: axis k of the result is axis p[k] of the tensor ---
+let T = tensor([2, 3, 4], 1 : 24); size(permute(T, [3, 1, 2]))
+=> [4, 2, 3]
+let T = tensor([2, 3, 4], 1 : 24); permute(T, [3, 1, 2])[4, 2, 3] == T[2, 3, 4]
+=> true
+let T = tensor([2, 2, 2], 1 : 8); permute(T, [2, 1, 3])
+=> tensor([2, 2, 2], [1, 2, 5, 6, 3, 4, 7, 8])
+let T = tensor([2, 3, 4], 1 : 24); let P = permute(permute(T, [2, 3, 1]), [3, 1, 2]); max(abs(reshape(P - T, 1, 24)))
+=> 0
+permute(tensor([2, 3, 4]), [1, 2])
+=> !permute: the order must name each of the 3 axes once, as in [3, 1, 2]
+permute(tensor([2, 3, 4]), [1, 1, 2])
+=> !permute: the order must name each of the 3 axes once, as in [3, 1, 2]
+permute(tensor([2, 3, 4]), [1, 2, 4])
+=> !permute: the order must name each of the 3 axes once, as in [3, 1, 2]
+permute([1, 2; 3, 4], [2, 1])
+=> !permute: a matrix has two axes, and A' exchanges them
+permute(tensor([2, 3, 4]), [1.0, 2, 3])
+=> !permute: the order of the axes must be an Int or a vector of Ints, got an array of Float — int(x) makes Ints of whole Floats
+# --- the moment tensors (the workload that asked for the kind) ---
+let X = [1, 2; 2, 1; 3, 6; 6, 3]; coskew(X)
+=> tensor([2, 2, 2], [4.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, 4.5])
+let X = [1, 2; 2, 1; 3, 6; 6, 3]; size(cokurt(X))
+=> [2, 2, 2, 2]
+let X = [1, 2; 2, 1; 3, 6; 6, 3]; let K = cokurt(X); [K[1, 1, 1, 1], K[1, 1, 2, 2], K[1, 2, 1, 2], K[2, 1, 1, 2], K[2, 2, 2, 2]]
+=> [24.5, 2, 2, 2, 24.5]
+# symmetric in every pair of axes
+rng(3); let M = coskew(randn(60, 4)); [max(abs(reshape(M - permute(M, [2, 1, 3]), 1, 64))), max(abs(reshape(M - permute(M, [3, 2, 1]), 1, 64)))]
+=> [0, 0]
+# the third moment of a portfolio is the tensor contracted three times with the weights
+rng(3); let X = randn(200, 3) .^ 3; let w = [0.5; 0.3; 0.2]; let M = coskew(X); let p = X * w; let z = p - mean(p); abs(contract(contract(contract(M, w, 3, 1), w, 2, 1), w, 1, 1) - mean(z .^ 3)) < 1e-10
+=> true
+rng(3); let X = randn(200, 3) .^ 3; let w = [0.5; 0.3; 0.2]; let K = cokurt(X); let p = X * w; let z = p - mean(p); abs(contract(contract(contract(contract(K, w, 4, 1), w, 3, 1), w, 2, 1), w, 1, 1) - mean(z .^ 4)) < 1e-9
+=> true
+size(coskew([1; 2; 4]))
+=> [1, 1, 1]
+coskew([1, 2, 3; 4, 5, 6])
+=> tensor([3, 3, 3], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+coskew([1i, 2])
+=> !coskew: expected a real matrix, one observation in each row, got an array of Complex
+coskew("a")
+=> !coskew: expected a real matrix, one observation in each row, got String
+coskew(zeros(0, 3))
+=> !coskew: the matrix is empty
+cokurt(tensor([2, 2, 2]))
+=> !cokurt: expected a real matrix, one observation in each row, got Tensor
+# --- the third derivative (autodiff.cz): three axes, the exact Hessian differenced once ---
+load("autodiff"); third(fn x -> x[1]^2 * x[2] * x[3])([1.0; 2.0; 3.0])[1, 1, 2]
+=> 6
+load("autodiff"); let T = third(fn x -> x[1]^2 * x[2] * x[3])([1.0; 2.0; 3.0]); [size(T), round(T[1, 2, 3]), round(T[3, 1, 1]), round(T[2, 2, 2])]
+=> [3, 3, 3, 2, 4, 0]
+load("autodiff"); let T = third(fn x -> exp(x[1] + 2 * x[2]))([0.0; 0.0]); max(abs(reshape(T - outer([1, 2], [1, 2], [1, 2]), 1, 8))) < 1e-8
+=> true
+# --- a tensor in the rest of the language ---
+let T = tensor([2, 2, 2], 1 : 8); let f = fn A -> A[2, 2, 2]; f(T)
+=> 8
+let T = tensor([2, 2, 2], 1 : 8); try(fn -> T * T).ok
+=> false
+let T = tensor([2, 2, 2], 1 : 8); let s = 0; for i = 1 : 2 do for j = 1 : 2 do for k = 1 : 2 do s = s + T[i, j, k] end end end; s
+=> 36
+pmap(fn k -> sum(sum(tensor([2, 2, 2], k)[1, :, :])), [1, 2, 3])
+=> [4, 8, 12]
+tensor([2, 3])
+=> !tensor: a tensor has 3 to 8 axes, got 2 extents — with two it is a matrix: zeros(m, n), or reshape(A, m, n)
+tensor([2, 3, 4, 5, 6, 7, 8, 9, 10])
+=> !tensor: a tensor has 3 to 8 axes, got 9 extents
+tensor([2, 0, 2])
+=> !tensor: every extent must be at least 1, got 0
+tensor([2, -1, 2])
+=> !tensor: every extent must be at least 1, got -1
+tensor([2.0, 2, 2])
+=> !tensor: the extents must be an Int or a vector of Ints, got an array of Float — int(x) makes Ints of whole Floats
+tensor(3)
+=> !tensor: the first argument is the extents, a vector of Ints such as [2, 3, 4], got Int
+tensor("a")
+=> !tensor: the first argument is the extents, a vector of Ints such as [2, 3, 4], got String
+tensor([2, 2; 2, 2])
+=> !tensor: the extents must be an Int or a vector of Ints, got a 2x2 matrix
+tensor([2, 2, 2], [1, 2, 3])
+=> !tensor: 3 values for a 2x2x2 tensor, which has 8 elements
+tensor([2, 2, 2], "abcdefgh")
+=> !tensor: the values must be a tensor, a matrix, a vector or a number, got String
+tensor([2, 2, 2], [true, false])
+=> !tensor: the values must be real, got an array of Bool
+tensor([1000, 1000, 1000])
+=> !tensor: more than 100000000 elements

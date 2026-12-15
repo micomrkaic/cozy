@@ -1,5 +1,44 @@
 # Cozy changelog
 
+## 0.1.84 — tensors
+
+Piece 9 of design entry 41.
+
+### Added
+- **`Tensor`**, a new kind: real numbers on 3 to 8 axes. `tensor(dims)`
+  makes zeros, `tensor(dims, values)` fills one. `T[i, j, k]` is an
+  element; an Int index drops its axis and a colon or range keeps it, so
+  `T[1, :, :]` is a matrix like any other and `T[2, 3, :]` a column.
+  Assignment takes a number or a value of the selected shape. `end`
+  works on every axis.
+- **The algebra**: `T + S` and `T - S` for one shape, `T * 2`, `T / 2`,
+  `T + 1`, `-T`; **`contract(A, B, i, j)`** (sum over an axis of each;
+  lists for several pairs; `contract(T, i, j)` for a trace);
+  **`outer(a, b, ...)`**; **`permute(T, p)`**. Operands may be matrices
+  and vectors. Nothing broadcasts, and anything left with two axes or
+  fewer is an ordinary matrix, column or number.
+- **`coskew(X)`** and **`cokurt(X)`**: the co-skewness and co-kurtosis
+  tensors of the columns of `X`. A portfolio's third moment is `coskew`
+  contracted with the weights three times. 5000 x 30 takes 0.02 s.
+- **`third(f)`** in autodiff.cz: the tensor of third derivatives, the
+  exact Hessian differenced once (about nine digits).
+- `ndims(x)`; `size`, `numel` and `reshape` take a tensor; `save` writes
+  one; `who` lists one.
+
+### Fixed
+- The check of every builtin's help example had been checking none ("0
+  of 0 verified", since the table moved out of eval.c). It runs all 266
+  now and fails on an empty count. `today`'s example had never worked.
+
+### Limits worth knowing
+- Reals only. No elementwise product of two tensors, no comparison, no
+  `sum` or `abs` of one: take a slice, or `reshape(T, 1, numel(T))`.
+- A row or a column is a vector to `outer` and `contract`. Where an
+  extent is 1 this can surprise; see KNOWN_LIMITATIONS.
+
+Checked against NumPy and SciPy on 1832 results (`tests/ref_tensor.py`).
+3482 goldens (3329); 222 builtins (215).
+
 ## 0.1.83 — pmap: map on all the cores
 
 Piece 8 of design entry 41.

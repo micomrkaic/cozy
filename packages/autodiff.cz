@@ -59,5 +59,25 @@ let jacobian = fn f -> fn x -> (
   J
 )
 
+# third(f): the tensor of third derivatives of f: R^n -> R as a function of
+# x — element [i, j, k] is the derivative by x[i], x[j] and x[k]. The exact
+# Hessian, differenced once (centrally) along each coordinate: good to about
+# nine digits, where grad and hess are exact. Three axes of n; symmetric.
+# e.g. third(fn x -> x[1]^2 * x[2] * x[3])([1.0; 2.0; 3.0])[1, 1, 2] %= 6
+# e.g. size(third(fn x -> exp(x[1] + 2 * x[2]))([0.0; 0.0])) %= [2, 2, 2]
+let third = fn f -> fn x -> (
+  let n = numel(x);
+  let H = hess(f);
+  let T = tensor([n, n, n]);
+  for k = 1:n do
+    let h = 6e-6 * max(1, abs(x[k]));
+    let up = float(x); let dn = float(x);
+    up[k] = up[k] + h; dn[k] = dn[k] - h;
+    T[:, :, k] = (H(up) - H(dn)) / (up[k] - dn[k])
+  end;
+  # the three orders of differentiation agree in exact arithmetic; averaged, the answer is symmetric to rounding
+  (T + permute(T, [1, 3, 2]) + permute(T, [3, 2, 1])) / 3
+)
+
 # What the workspace gets; ad_seed stays in the package (design entry 40).
-export("d", "grad", "hess", "jacobian")
+export("d", "grad", "hess", "jacobian", "third")

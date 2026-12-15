@@ -19,6 +19,7 @@
 #include "fft.h"
 #include "interp.h"
 #include "splu.h"
+#include "tensor.h"
 #include "linalg.h"
 #include "sparse.h"
 #include "kalman.h"
@@ -65,6 +66,7 @@ static const char *type_name(ValueKind k)
     case VAL_STRING:  return "String";
     case VAL_ARRAY:   return "Array";
     case VAL_SPARSE:  return "Sparse";
+    case VAL_TENSOR:  return "Tensor";
     case VAL_DUAL:    return "Dual";
     case VAL_HDUAL:   return "HDual";
     case VAL_RECORD:  return "Record";
@@ -1366,8 +1368,9 @@ static Value array_binop(Interp *I, enum TokenKind op, Value a, Value b)
 
 Value transpose(Interp *I, Value v, bool conj)
 {
-    (void)I;
     if (is_sparse(v)) return sp_transpose(as_sp(v), conj);
+    if (v.kind == VAL_TENSOR)                   /* (which pair of axes? it has more than two) */
+        runtime_error(I, "a tensor has no transpose: permute(T, p) reorders its axes, as in permute(T, [2, 1, 3])");
     if (!is_array(v)) return value_retain(v);   /* transpose of a scalar is itself */
     ArrObj *a = as_arr(v);
     Value out = val_array(a->elt, a->cols, a->rows);
@@ -1672,8 +1675,548 @@ static int64_t scalar_ix(Interp *I, Value v, int64_t dim, const char *what)
 
 static int64_t as_count(Interp *I, Value v, const char *who);
 
+/* ---- tensors (0.1.84; design entries 6 and 41.9) --------------------------
+ * A separate kind with a deliberately small algebra: make one, index and
+ * slice it (down to a matrix, a column or a number, which then are ordinary
+ * values), add two of a shape, scale by a number, permute the axes, take the
+ * outer product, and CONTRACT. Nothing here broadcasts.
+ *
+ * The rule that keeps the kind small: a tensor has three axes or more.
+ * Whatever an operation leaves with two axes or fewer is handed back as a
+ * matrix, a column or a number, and every builtin there is then applies.
+ * So no builtin needed a tensor case, and every one refuses a tensor by
+ * type. The kernels are tensor.c; this is validation and marshalling. */
+#define TEN_LIMIT 100000000u              /* elements, as for a range */
+static const char *const ten_axis_name[TEN_MAX_RANK] =
+    { "axis 1", "axis 2", "axis 3", "axis 4", "axis 5", "axis 6", "axis 7", "axis 8" };
+static const char ten_refusal[] =
+    "this operation on a tensor is not supported — a tensor adds to one of its own shape, is scaled by a number, "
+    "and contracts (help(contract)); a slice of it (T[1, :, :]) is a matrix";
+
+static const char *ten_shape(char *buf, size_t cap, uint32_t rank, const uint32_t *dims)
+{
+    size_t at = 0;
+    buf[0] = '\0';
+    for (uint32_t k = 0; k < rank && at < cap; k++)
+        at += (size_t)snprintf(buf + at, cap - at, "%s%u", k ? "x" : "", dims[k]);
+    return buf;
+}
+
+/* An operand of the tensor operations -- a tensor, a real matrix, a real row
+ * or column (one axis), or a real number (none) -- as axes and doubles. */
+typedef struct { uint32_t rank; uint32_t dims[TEN_MAX_RANK]; size_t n; const double *data; double *own; } TenView;
+
+/* Describe v, or raise. Nothing is allocated: an Int array's doubles are
+ * made by ten_view_data, after every operand has been found acceptable. */
+static void ten_view(Interp *I, Value v, TenView *t, const char *who, const char *what)
+{
+    memset(t, 0, sizeof *t);
+    if (is_tensor(v)) {
+        const TenObj *x = as_ten(v);
+        t->rank = x->rank; t->n = x->n; t->data = x->data;
+        memcpy(t->dims, x->dims, sizeof t->dims);
+        return;
+    }
+    if (v.kind == VAL_INT || v.kind == VAL_FLOAT) { t->n = 1; return; }
+    if (is_array(v)) {
+        const ArrObj *a = as_arr(v);
+        if (a->elt != ELT_INT && a->elt != ELT_FLOAT)
+            runtime_error(I, "%s: %s must be real, got an array of %s", who, what, elt_name(a->elt));
+        t->n = (size_t)a->rows * a->cols;
+        if (!t->n) runtime_error(I, "%s: %s is empty", who, what);
+        if (a->rows == 1 || a->cols == 1) { t->rank = 1; t->dims[0] = (uint32_t)t->n; }
+        else { t->rank = 2; t->dims[0] = a->rows; t->dims[1] = a->cols; }
+        if (a->elt == ELT_FLOAT) t->data = a->data;
+        return;
+    }
+    runtime_error(I, "%s: %s must be a tensor, a matrix, a vector or a number, got %s", who, what, type_name(v.kind));
+}
+/* A row or a column is a vector to these functions: one axis. It is also a
+ * matrix, and where the caller names its second axis (or wants a trace) that
+ * is the reading taken. The difference shows only at an extent of 1: a result
+ * with two axes, one of them of extent 1, comes back as an array that the
+ * next call would otherwise read as a vector. */
+static void ten_as_matrix(TenView *t, Value v)
+{
+    if (!is_array(v)) return;
+    t->rank = 2; t->dims[0] = as_arr(v)->rows; t->dims[1] = as_arr(v)->cols;
+}
+static void ten_view_data(TenView *t, Value v)
+{
+    if (t->data) return;
+    t->own = malloc(t->n * sizeof *t->own);
+    if (!t->own) abort();
+    if (is_array(v)) for (size_t k = 0; k < t->n; k++) t->own[k] = (double)((const int64_t *)as_arr(v)->data)[k];
+    else t->own[0] = v.kind == VAL_INT ? (double)v.as.i : v.as.f;
+    t->data = t->own;
+}
+
+/* The value that has these axes: a tensor from three up, and below that what
+ * the language already has -- a matrix, a column, a number. *datap is where
+ * its numbers go; ten_done makes the number of a result with no axes. */
+static Value ten_make(uint32_t rank, const uint32_t *dims, double **datap)
+{
+    if (rank >= 3) { Value v = val_tensor(rank, dims); *datap = as_ten(v)->data; return v; }
+    Value v = val_array(ELT_FLOAT, rank >= 1 ? dims[0] : 1, rank == 2 ? dims[1] : 1);
+    *datap = as_arr(v)->data;
+    return v;
+}
+static Value ten_done(Value v, uint32_t rank)
+{
+    if (rank) return v;
+    double x = ((const double *)as_arr(v)->data)[0];
+    value_release(v);
+    return val_float(x);
+}
+
+/* an Int, or a row or column of Ints, as a list (at most cap of them) */
+static uint32_t ten_int_list(Interp *I, Value v, int64_t *out, uint32_t cap, const char *who, const char *what)
+{
+    if (v.kind == VAL_INT) { out[0] = v.as.i; return 1; }
+    if (!is_array(v)) runtime_error(I, "%s: %s must be an Int or a vector of Ints, got %s%s", who, what, type_name(v.kind), int_hint(v.kind));
+    if (as_arr(v)->elt != ELT_INT)
+        runtime_error(I, "%s: %s must be an Int or a vector of Ints, got an array of %s%s", who, what, elt_name(as_arr(v)->elt),
+                      as_arr(v)->elt == ELT_FLOAT ? " — int(x) makes Ints of whole Floats" : "");
+    if (as_arr(v)->rows != 1 && as_arr(v)->cols != 1)
+        runtime_error(I, "%s: %s must be an Int or a vector of Ints, got a %ux%u matrix", who, what, as_arr(v)->rows, as_arr(v)->cols);
+    size_t n = (size_t)as_arr(v)->rows * as_arr(v)->cols;
+    if (n == 0 || n > cap) runtime_error(I, "%s: %s lists %zu axes; a tensor has 3 to %d", who, what, n, TEN_MAX_RANK);
+    for (size_t k = 0; k < n; k++) out[k] = ((const int64_t *)as_arr(v)->data)[k];
+    return (uint32_t)n;
+}
+
+/* tensor(dims): zeros.  tensor(dims, values): the values (a real array or a
+ * tensor with as many elements, taken in row-major order, or one number for
+ * every element). */
+static Value bi_tensor(Interp *I, Value *args, uint32_t n)
+{
+    int64_t d[TEN_MAX_RANK + 1];
+    uint32_t dims[TEN_MAX_RANK];
+    if (!is_array(args[0]))
+        runtime_error(I, "tensor: the first argument is the extents, a vector of Ints such as [2, 3, 4], got %s", type_name(args[0].kind));
+    size_t given = (size_t)as_arr(args[0])->rows * as_arr(args[0])->cols;
+    bool vector = as_arr(args[0])->rows == 1 || as_arr(args[0])->cols == 1;
+    if (vector && as_arr(args[0])->elt == ELT_INT && (given < 3 || given > TEN_MAX_RANK))
+        runtime_error(I, "tensor: a tensor has 3 to %d axes, got %zu extents%s", TEN_MAX_RANK, given,
+                      given == 2 ? " — with two it is a matrix: zeros(m, n), or reshape(A, m, n)" : "");
+    uint32_t rank = ten_int_list(I, args[0], d, TEN_MAX_RANK, "tensor", "the extents");
+    size_t total = 1;
+    for (uint32_t k = 0; k < rank; k++) {
+        if (d[k] < 1) runtime_error(I, "tensor: every extent must be at least 1, got %lld", (long long)d[k]);
+        if (d[k] > TEN_LIMIT || total * (size_t)d[k] > TEN_LIMIT)
+            runtime_error(I, "tensor: more than %u elements", TEN_LIMIT);
+        dims[k] = (uint32_t)d[k]; total *= (size_t)d[k];
+    }
+    if (n == 1) return val_tensor(rank, dims);
+    TenView v;
+    ten_view(I, args[1], &v, "tensor", "the values");
+    if (v.rank && v.n != total) {
+        char sb[96];
+        runtime_error(I, "tensor: %zu values for a %s tensor, which has %zu elements", v.n, ten_shape(sb, sizeof sb, rank, dims), total);
+    }
+    ten_view_data(&v, args[1]);
+    Value out = val_tensor(rank, dims);
+    double *o = as_ten(out)->data;
+    if (v.rank) memcpy(o, v.data, total * sizeof *o);
+    else for (size_t k = 0; k < total; k++) o[k] = v.data[0];
+    free(v.own);
+    return out;
+}
+
+/* the index lists of one indexing, held where the handler of a raise finds them */
+typedef struct { int64_t *sel[TEN_MAX_RANK]; double *buf; } TenSel;
+static void ten_sel_free(TenSel *S)
+{
+    for (uint32_t k = 0; k < TEN_MAX_RANK; k++) free(S->sel[k]);
+    free(S->buf); free(S);
+}
+static uint32_t ten_resolve(Interp *I, const TenObj *t, Value *idx, uint8_t colonmask, TenSel *S, size_t *cnt, uint32_t *kept)
+{
+    uint32_t m = 0;
+    for (uint32_t k = 0; k < t->rank; k++) {
+        bool one = false;
+        S->sel[k] = resolve_index_dim(I, idx[k], (colonmask >> k) & 1, t->dims[k], &cnt[k], &one, ten_axis_name[k]);
+        if (!cnt[k]) runtime_error(I, "tensor index selects nothing on axis %u", k + 1);
+        if (!one) kept[m++] = (uint32_t)cnt[k];
+    }
+    return m;
+}
+static Value ten_index_body(Interp *I, const TenObj *t, Value *idx, uint8_t colonmask, TenSel *S)
+{
+    size_t cnt[TEN_MAX_RANK]; uint32_t kept[TEN_MAX_RANK];
+    uint32_t m = ten_resolve(I, t, idx, colonmask, S, cnt, kept);
+    double *dst;
+    Value out = ten_make(m, kept, &dst);
+    ten_gather(t->data, t->dims, t->rank, (const int64_t *const *)S->sel, cnt, dst);
+    return ten_done(out, m);
+}
+/* T[i, j, k, ...]: one index for each axis. An Int takes one position and
+ * the axis is gone; a colon, a range, a vector of Ints or a mask keeps the
+ * axis with what it selected. What is left with two axes is a matrix, with
+ * one a column, with none a number. */
+static Value ten_index(Interp *I, Value target, Value *idx, uint32_t argc, uint8_t colonmask)
+{
+    const TenObj *t = as_ten(target);
+    if (argc != t->rank)
+        runtime_error(I, "a tensor of %u axes takes %u indices, got %u", t->rank, t->rank, argc);
+    bool all_one = true;
+    for (uint32_t k = 0; k < argc; k++) if (((colonmask >> k) & 1) || idx[k].kind != VAL_INT) all_one = false;
+    if (all_one) {
+        size_t off = 0;
+        for (uint32_t k = 0; k < argc; k++) {
+            int64_t i = idx[k].as.i;
+            if (i < 1 || i > (int64_t)t->dims[k])
+                runtime_error(I, "%s index %lld out of bounds (1..%u)", ten_axis_name[k], (long long)i, t->dims[k]);
+            off = off * t->dims[k] + (size_t)(i - 1);
+        }
+        return val_float(t->data[off]);
+    }
+    TenSel *S = calloc(1, sizeof *S);
+    if (!S) abort();
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) { ten_sel_free(S); memcpy(I->jmp, saved, sizeof(jmp_buf)); longjmp(I->jmp, 1); }
+    Value out = ten_index_body(I, t, idx, colonmask, S);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    ten_sel_free(S);
+    return out;
+}
+static Value ten_index_set_body(Interp *I, Value target, Value *idx, uint8_t colonmask, Value value, TenSel *S)
+{
+    TenObj *t = as_ten(target);
+    size_t cnt[TEN_MAX_RANK], total = 1; uint32_t kept[TEN_MAX_RANK];
+    uint32_t m = ten_resolve(I, t, idx, colonmask, S, cnt, kept);
+    for (uint32_t k = 0; k < t->rank; k++) total *= cnt[k];
+    const double *src = nullptr; double one = 0.0;
+    bool fill = value.kind == VAL_INT || value.kind == VAL_FLOAT;
+    char sb[96], vb[96];
+    if (fill) one = value.kind == VAL_INT ? (double)value.as.i : value.as.f;
+    else if (is_tensor(value)) {
+        const TenObj *v = as_ten(value);
+        if (v->rank != m || memcmp(v->dims, kept, m * sizeof kept[0]))
+            runtime_error(I, "cannot assign a %s tensor into a %s selection of a tensor",
+                          ten_shape(vb, sizeof vb, v->rank, v->dims), ten_shape(sb, sizeof sb, m, kept));
+        src = v->data;
+    } else {
+        const ArrObj *v = as_arr(value);
+        size_t vn = (size_t)v->rows * v->cols;
+        bool fits = vn == total && (m == 2 ? (v->rows == kept[0] && v->cols == kept[1])
+                                   : m <= 1 ? (v->rows == 1 || v->cols == 1) : false);
+        if (!fits)
+            runtime_error(I, "cannot assign a %ux%u array into a %s selection of a tensor%s", v->rows, v->cols,
+                          m ? ten_shape(sb, sizeof sb, m, kept) : "single-element",
+                          m >= 3 ? " — a selection of three axes or more takes a tensor" : "");
+        if (v->elt == ELT_FLOAT) src = v->data;
+        else {
+            S->buf = malloc(vn * sizeof *S->buf);
+            if (!S->buf) abort();
+            for (size_t k = 0; k < vn; k++) S->buf[k] = (double)((const int64_t *)v->data)[k];
+            src = S->buf;
+        }
+    }
+    /* in place when the name holds the only reference (its binding and the
+     * operand stack's, as for an array); otherwise a copy, so that an alias
+     * (let S = T; S[1, 1, 1] = 9) leaves the other untouched */
+    Value result;
+    if (t->obj.rc == 2) result = value_retain(target);
+    else {
+        result = val_tensor(t->rank, t->dims);
+        memcpy(as_ten(result)->data, t->data, t->n * sizeof *t->data);
+    }
+    ten_scatter(as_ten(result)->data, t->dims, t->rank, (const int64_t *const *)S->sel, cnt, fill ? &one : src, fill);
+    return result;
+}
+/* T[i, j, k, ...] = value: a number (to every selected element), or a matrix,
+ * a vector or a tensor of exactly the shape the same indexing would return. */
+static Value ten_index_set(Interp *I, Value target, Value *idx, uint32_t argc, uint8_t colonmask, Value value)
+{
+    const TenObj *t = as_ten(target);
+    if (argc != t->rank)
+        runtime_error(I, "a tensor of %u axes takes %u indices, got %u", t->rank, t->rank, argc);
+    bool ok = value.kind == VAL_INT || value.kind == VAL_FLOAT || is_tensor(value)
+              || (is_array(value) && (as_arr(value)->elt == ELT_INT || as_arr(value)->elt == ELT_FLOAT));
+    if (!ok)
+        runtime_error(I, "cannot assign %s%s into a tensor: its elements are real numbers",
+                      is_array(value) ? "an array of " : "a value of type ",
+                      is_array(value) ? elt_name(as_arr(value)->elt) : type_name(value.kind));
+    TenSel *S = calloc(1, sizeof *S);
+    if (!S) abort();
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) { ten_sel_free(S); memcpy(I->jmp, saved, sizeof(jmp_buf)); longjmp(I->jmp, 1); }
+    Value out = ten_index_set_body(I, target, idx, colonmask, value, S);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    ten_sel_free(S);
+    return out;
+}
+
+/* T + S and T - S for one shape; T + x, x + T, T - x, x - T, T * x, x * T, T / x for a real number x */
+static Value tensor_binop(Interp *I, enum TokenKind op, Value a, Value b)
+{
+    bool ta = is_tensor(a), tb = is_tensor(b);
+    if (ta && tb) {
+        const TenObj *x = as_ten(a), *y = as_ten(b);
+        if (op != TOK_PLUS && op != TOK_MINUS) runtime_error(I, "%s", ten_refusal);
+        if (x->rank != y->rank || memcmp(x->dims, y->dims, x->rank * sizeof x->dims[0])) {
+            char xb[96], yb[96];
+            runtime_error(I, "tensors of different shapes do not add: %s and %s",
+                          ten_shape(xb, sizeof xb, x->rank, x->dims), ten_shape(yb, sizeof yb, y->rank, y->dims));
+        }
+        Value out = val_tensor(x->rank, x->dims);
+        double *o = as_ten(out)->data;
+        if (op == TOK_PLUS) for (size_t k = 0; k < x->n; k++) o[k] = x->data[k] + y->data[k];
+        else                for (size_t k = 0; k < x->n; k++) o[k] = x->data[k] - y->data[k];
+        return out;
+    }
+    Value s = ta ? b : a;
+    const TenObj *t = as_ten(ta ? a : b);
+    if (s.kind != VAL_INT && s.kind != VAL_FLOAT) {
+        if (is_array(s) && (op == TOK_STAR || op == TOK_DOT_STAR || op == TOK_PLUS || op == TOK_MINUS))
+            runtime_error(I, "a tensor and an array do not combine by an operator — contract(T, A, i, j) sums over "
+                             "an axis of each, outer(T, A) multiplies them out, and a slice of T is an array");
+        runtime_error(I, "%s", ten_refusal);
+    }
+    double x = s.kind == VAL_INT ? (double)s.as.i : s.as.f;
+    if (!(op == TOK_PLUS || op == TOK_MINUS || op == TOK_STAR || op == TOK_DOT_STAR
+          || ((op == TOK_SLASH || op == TOK_DOT_SLASH) && ta)))
+        runtime_error(I, "%s", ten_refusal);
+    Value out = val_tensor(t->rank, t->dims);
+    double *o = as_ten(out)->data;
+    switch (op) {
+    case TOK_PLUS:  for (size_t k = 0; k < t->n; k++) o[k] = t->data[k] + x; break;
+    case TOK_MINUS: if (ta) for (size_t k = 0; k < t->n; k++) o[k] = t->data[k] - x;
+                    else    for (size_t k = 0; k < t->n; k++) o[k] = x - t->data[k];
+                    break;
+    case TOK_STAR: case TOK_DOT_STAR: for (size_t k = 0; k < t->n; k++) o[k] = t->data[k] * x; break;
+    default:        for (size_t k = 0; k < t->n; k++) o[k] = t->data[k] / x; break;
+    }
+    return out;
+}
+static Value tensor_neg(const TenObj *t)
+{
+    Value out = val_tensor(t->rank, t->dims);
+    for (size_t k = 0; k < t->n; k++) as_ten(out)->data[k] = -t->data[k];
+    return out;
+}
+
+/* outer(a, b, ...): every product of one element from each, on the axes of
+ * all of them in turn. outer(u, v) of two vectors is the matrix u v';
+ * outer(x, x, x) the three-axis tensor of a third moment. */
+static Value bi_outer(Interp *I, Value *args, uint32_t n)
+{
+    TenView v[TEN_MAX_RANK];
+    uint32_t rank = 0, dims[TEN_MAX_RANK] = { 0 };
+    size_t total = 1;
+    for (uint32_t k = 0; k < n; k++) {
+        ten_view(I, args[k], &v[k], "outer", "an argument");
+        if (rank + v[k].rank > TEN_MAX_RANK)
+            runtime_error(I, "outer: the result would have %u axes; a tensor has at most %d", rank + v[k].rank, TEN_MAX_RANK);
+        if (total > TEN_LIMIT / v[k].n) runtime_error(I, "outer: more than %u elements", TEN_LIMIT);
+        memcpy(dims + rank, v[k].dims, v[k].rank * sizeof dims[0]);
+        rank += v[k].rank; total *= v[k].n;
+    }
+    for (uint32_t k = 0; k < n; k++) ten_view_data(&v[k], args[k]);
+    double *dst;
+    Value out = ten_make(rank, dims, &dst);
+    /* grown from the right, in place: the block for arguments k..n-1 sits at
+     * the end of dst and is spread out by the elements of argument k-1 */
+    size_t have = v[n - 1].n;
+    memcpy(dst + total - have, v[n - 1].data, have * sizeof *dst);
+    for (uint32_t k = n - 1; k-- > 0; ) {
+        const double *blk = dst + total - have;
+        size_t next = have * v[k].n;
+        double *to = dst + total - next;
+        for (size_t i = 0; i < v[k].n; i++) {          /* ascending: block i lies below blk, and the last one is blk itself */
+            double x = v[k].data[i];
+            for (size_t j = 0; j < have; j++) to[i * have + j] = x * blk[j];
+        }
+        have = next;
+    }
+    for (uint32_t k = 0; k < n; k++) free(v[k].own);
+    return ten_done(out, rank);
+}
+
+/* contract(T, i, j): the trace of one tensor (or matrix) over two of its axes.
+ * contract(A, B, i, j): the sum over axis i of A against axis j of B -- with
+ * vectors of Ints for i and j, over several pairs at once. The result's axes
+ * are A's remaining ones, then B's. A matrix product is contract(A, B, 2, 1);
+ * w' * M3 contracted twice more with w is a portfolio's third moment. */
+static Value bi_contract(Interp *I, Value *args, uint32_t n)
+{
+    TenView a, b;
+    char sb[96];
+    ten_view(I, args[0], &a, "contract", "the first argument");
+    if (n == 3) {
+        if (args[1].kind != VAL_INT || args[2].kind != VAL_INT)
+            runtime_error(I, "contract: contract(T, i, j) takes two axes of T, as Ints%s — contract(A, B, i, j) pairs "
+                             "an axis of A with one of B", int_hint(args[1].kind != VAL_INT ? args[1].kind : args[2].kind));
+        int64_t i = args[1].as.i, j = args[2].as.i;
+        ten_as_matrix(&a, args[0]);
+        if (a.rank < 2) runtime_error(I, "contract: a trace needs two axes; a number has none");
+        if (i < 1 || j < 1 || i > a.rank || j > a.rank || i == j)
+            runtime_error(I, "contract: axes %lld and %lld of a %s operand — two different axes from 1 to %u",
+                          (long long)i, (long long)j, ten_shape(sb, sizeof sb, a.rank, a.dims), a.rank);
+        if (a.dims[i - 1] != a.dims[j - 1])
+            runtime_error(I, "contract: axes %lld and %lld have extents %u and %u; a trace is over two of one extent",
+                          (long long)i, (long long)j, a.dims[i - 1], a.dims[j - 1]);
+        uint32_t dims[TEN_MAX_RANK], m = 0;
+        for (uint32_t k = 0; k < a.rank; k++) if (k != i - 1 && k != j - 1) dims[m++] = a.dims[k];
+        ten_view_data(&a, args[0]);
+        double *dst;
+        Value out = ten_make(m, dims, &dst);
+        ten_trace(a.data, a.dims, a.rank, (uint32_t)(i - 1), (uint32_t)(j - 1), dst);
+        free(a.own);
+        return ten_done(out, m);
+    }
+    ten_view(I, args[1], &b, "contract", "the second argument");
+    int64_t ia[TEN_MAX_RANK], ib[TEN_MAX_RANK];
+    uint32_t na = ten_int_list(I, args[2], ia, TEN_MAX_RANK, "contract", "the axes of the first argument");
+    uint32_t nb = ten_int_list(I, args[3], ib, TEN_MAX_RANK, "contract", "the axes of the second argument");
+    if (na != nb) runtime_error(I, "contract: %u axes of the first argument against %u of the second; they pair off", na, nb);
+    if (!a.rank || !b.rank) runtime_error(I, "contract: a number has no axis to sum over — multiply by it");
+    for (uint32_t q = 0; q < na; q++) {                /* axis 2 of a row or column: it is meant as the matrix it is */
+        if (ia[q] == 2 && a.rank == 1) ten_as_matrix(&a, args[0]);
+        if (ib[q] == 2 && b.rank == 1) ten_as_matrix(&b, args[1]);
+    }
+    bool useda[TEN_MAX_RANK] = { false }, usedb[TEN_MAX_RANK] = { false };
+    size_t C = 1;
+    for (uint32_t q = 0; q < na; q++) {
+        if (ia[q] < 1 || ia[q] > a.rank || ib[q] < 1 || ib[q] > b.rank) {
+            bool first = ia[q] < 1 || ia[q] > a.rank;
+            uint32_t has = first ? a.rank : b.rank;
+            runtime_error(I, "contract: axis %lld of the %s argument, which has %u ax%s (they count from 1)",
+                          (long long)(first ? ia[q] : ib[q]), first ? "first" : "second", has, has == 1 ? "is" : "es");
+        }
+        if (useda[ia[q] - 1] || usedb[ib[q] - 1]) runtime_error(I, "contract: an axis is named twice");
+        useda[ia[q] - 1] = usedb[ib[q] - 1] = true;
+        if (a.dims[ia[q] - 1] != b.dims[ib[q] - 1])
+            runtime_error(I, "contract: axis %lld of the first argument has extent %u and axis %lld of the second %u%s",
+                          (long long)ia[q], a.dims[ia[q] - 1], (long long)ib[q], b.dims[ib[q] - 1],
+                          (is_array(args[0]) && a.rank == 1) || (is_array(args[1]) && b.rank == 1)
+                              ? " — a row or a column is a vector here, with one axis; name its axis 2 to have it taken as a matrix" : "");
+        C *= a.dims[ia[q] - 1];
+    }
+    uint32_t pa[TEN_MAX_RANK], pb[TEN_MAX_RANK], dims[2 * TEN_MAX_RANK], m = 0, ka = 0, kb = 0;
+    size_t Fa = 1, Fb = 1;
+    for (uint32_t k = 0; k < a.rank; k++) if (!useda[k]) { pa[ka++] = k; dims[m++] = a.dims[k]; Fa *= a.dims[k]; }
+    for (uint32_t q = 0; q < na; q++) pa[ka++] = (uint32_t)(ia[q] - 1);
+    for (uint32_t q = 0; q < na; q++) pb[kb++] = (uint32_t)(ib[q] - 1);
+    for (uint32_t k = 0; k < b.rank; k++) if (!usedb[k]) { pb[kb++] = k; dims[m++] = b.dims[k]; Fb *= b.dims[k]; }
+    if (m > TEN_MAX_RANK) runtime_error(I, "contract: the result would have %u axes; a tensor has at most %d", m, TEN_MAX_RANK);
+    if (Fa > TEN_LIMIT / Fb) runtime_error(I, "contract: more than %u elements", TEN_LIMIT);
+    ten_view_data(&a, args[0]); ten_view_data(&b, args[1]);
+    /* (free axes of A) x (summed axes), times (summed axes) x (free axes of B): one matrix product */
+    Value am = val_array(ELT_FLOAT, (uint32_t)Fa, (uint32_t)C), bm = val_array(ELT_FLOAT, (uint32_t)C, (uint32_t)Fb);
+    ten_permute(a.data, a.dims, a.rank, pa, as_arr(am)->data);
+    ten_permute(b.data, b.dims, b.rank, pb, as_arr(bm)->data);
+    free(a.own); free(b.own);
+    Value p = matmul(I, am, bm);
+    value_release(am); value_release(bm);
+    double *dst;
+    Value out = ten_make(m, dims, &dst);
+    memcpy(dst, as_arr(p)->data, Fa * Fb * sizeof *dst);
+    value_release(p);
+    return ten_done(out, m);
+}
+
+/* permute(T, p): the axes reordered -- axis k of the result is axis p[k] of T */
+static Value bi_permute(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    if (is_array(args[0])) runtime_error(I, "permute: a matrix has two axes, and A' exchanges them");
+    if (!is_tensor(args[0])) runtime_error(I, "permute: the first argument must be a tensor, got %s", type_name(args[0].kind));
+    const TenObj *t = as_ten(args[0]);
+    int64_t p[TEN_MAX_RANK];
+    uint32_t np = ten_int_list(I, args[1], p, TEN_MAX_RANK, "permute", "the order of the axes"), perm[TEN_MAX_RANK], dims[TEN_MAX_RANK];
+    bool seen[TEN_MAX_RANK] = { false };
+    bool ok = np == t->rank;
+    for (uint32_t k = 0; ok && k < np; k++) {
+        if (p[k] < 1 || p[k] > t->rank || seen[p[k] - 1]) ok = false;
+        else { seen[p[k] - 1] = true; perm[k] = (uint32_t)(p[k] - 1); dims[k] = t->dims[perm[k]]; }
+    }
+    if (!ok) runtime_error(I, "permute: the order must name each of the %u axes once, as in [%s]", t->rank,
+                           t->rank == 3 ? "3, 1, 2" : "2, 1, 3, ...");
+    Value out = val_tensor(t->rank, dims);
+    ten_permute(t->data, t->dims, t->rank, perm, as_ten(out)->data);
+    return out;
+}
+
+/* coskew(X), cokurt(X): the third and fourth central co-moments of the
+ * columns of X (rows are observations), as tensors of three and four axes:
+ *     coskew(X)[i, j, k]    = mean of z_i z_j z_k,      z = X less its column means
+ *     cokurt(X)[i, j, k, l] = mean of z_i z_j z_k z_l
+ * The workload design entry 6 named as the trigger for the kind. Moments,
+ * so divided by the number of rows (cov, an estimate, divides by one fewer).
+ * Each distinct product is summed once (i <= j <= k <= l) and copied to the
+ * positions that are permutations of it. */
+static Value ten_comoment(Interp *I, Value x, uint32_t order, const char *who)
+{
+    if (!is_array(x) || (as_arr(x)->elt != ELT_INT && as_arr(x)->elt != ELT_FLOAT))
+        runtime_error(I, "%s: expected a real matrix, one observation in each row, got %s%s", who,
+                      is_array(x) ? "an array of " : "", is_array(x) ? elt_name(as_arr(x)->elt) : type_name(x.kind));
+    const ArrObj *a = as_arr(x);
+    size_t T = a->rows, n = a->cols;
+    if (!T || !n) runtime_error(I, "%s: the matrix is empty", who);
+    size_t total = 1;
+    for (uint32_t q = 0; q < order; q++) {
+        if (total > TEN_LIMIT / n) runtime_error(I, "%s: %zu columns make a tensor of more than %u elements", who, n, TEN_LIMIT);
+        total *= n;
+    }
+    double *z = malloc(T * n * sizeof *z);
+    if (!z) abort();
+    for (size_t j = 0; j < n; j++) {                   /* centered, a column at a time */
+        double mu = 0.0;
+        for (size_t t = 0; t < T; t++) {
+            double v = a->elt == ELT_INT ? (double)((const int64_t *)a->data)[t * n + j] : ((const double *)a->data)[t * n + j];
+            z[t * n + j] = v; mu += v;
+        }
+        mu /= (double)T;
+        for (size_t t = 0; t < T; t++) z[t * n + j] -= mu;
+    }
+    uint32_t dims[4] = { (uint32_t)n, (uint32_t)n, (uint32_t)n, (uint32_t)n };
+    Value out = val_tensor(order, dims);
+    double *o = as_ten(out)->data;
+    size_t n2 = n * n, n3 = n2 * n;
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = i; j < n; j++)
+            for (size_t k = j; k < n; k++) {
+                if (order == 3) {
+                    double s = 0.0;
+                    for (size_t t = 0; t < T; t++) s += z[t * n + i] * z[t * n + j] * z[t * n + k];
+                    o[i * n2 + j * n + k] = s / (double)T;
+                } else for (size_t l = k; l < n; l++) {
+                    double s = 0.0;
+                    for (size_t t = 0; t < T; t++) s += z[t * n + i] * z[t * n + j] * z[t * n + k] * z[t * n + l];
+                    o[i * n3 + j * n2 + k * n + l] = s / (double)T;
+                }
+            }
+    free(z);
+    /* every position, from the sorted one that holds its value */
+    size_t ix[4] = { 0, 0, 0, 0 };
+    for (size_t p = 0; p < total; p++) {
+        size_t s4[4], q = p;
+        for (uint32_t d = order; d-- > 0; ) { ix[d] = q % n; q /= n; }
+        memcpy(s4, ix, sizeof s4);
+        for (uint32_t u = 1; u < order; u++)           /* insertion sort of at most four */
+            for (uint32_t w = u; w > 0 && s4[w - 1] > s4[w]; w--) { size_t tmp = s4[w]; s4[w] = s4[w - 1]; s4[w - 1] = tmp; }
+        size_t from = 0;
+        for (uint32_t d = 0; d < order; d++) from = from * n + s4[d];
+        if (from != p) o[p] = o[from];
+    }
+    return out;
+}
+static Value bi_coskew(Interp *I, Value *args, uint32_t n) { (void)n; return ten_comoment(I, args[0], 3, "coskew"); }
+static Value bi_cokurt(Interp *I, Value *args, uint32_t n) { (void)n; return ten_comoment(I, args[0], 4, "cokurt"); }
+
+/* ndims(x): how many axes -- 3 to 8 for a tensor, 2 for an array or a sparse matrix, 0 for anything else */
+static Value bi_ndims(Interp *I, Value *args, uint32_t n)
+{
+    (void)I; (void)n;
+    if (is_tensor(args[0])) return val_int(as_ten(args[0])->rank);
+    return val_int(is_array(args[0]) || is_sparse(args[0]) ? 2 : 0);
+}
+
 Value do_index(Interp *I, Value target, Value *idx, uint32_t argc, uint8_t colonmask)
 {
+    if (is_tensor(target)) return ten_index(I, target, idx, argc, colonmask);
     if (is_sparse(target)) {
         SpObj *s = as_sp(target);
         if (argc != 2 || colonmask)
@@ -1801,6 +2344,7 @@ static EltType scalar_elt(Interp *I, Value v)
 Value do_index_set(Interp *I, Value target, Value *idx, uint32_t argc,
                    uint8_t colonmask, Value value)
 {
+    if (is_tensor(target)) return ten_index_set(I, target, idx, argc, colonmask, value);
     if (!is_array(target))
         runtime_error(I, "value of type %s is not indexable", type_name(target.kind));
     ArrObj *a = as_arr(target);
@@ -2061,6 +2605,7 @@ Value apply_binop(Interp *I, enum TokenKind op, Value a, Value b)
      * directly; every other kind goes the general way below */
     Value fast;
     if (binop_numbers(op, &a, &b, &fast)) return fast;
+    if (is_tensor(a) || is_tensor(b)) return tensor_binop(I, op, a, b);
     if (is_sparse(a) || is_sparse(b)) return sparse_binop(I, op, a, b);
     if (is_array(a) || is_array(b)) return array_binop(I, op, a, b);
     switch (op) {
@@ -2079,10 +2624,11 @@ Value apply_unary(Interp *I, enum TokenKind op, Value v)   /* non-consuming; res
 {
     switch (op) {
     case TOK_PLUS:
-        if (!is_num(v) && !is_array(v)) runtime_error(I, "unary '+' on %s", type_name(v.kind));
+        if (!is_num(v) && !is_array(v) && !is_tensor(v)) runtime_error(I, "unary '+' on %s", type_name(v.kind));
         return value_retain(v);   /* already owned by caller; hand back a fresh ref */
     case TOK_MINUS:
         if (is_sparse(v)) return sp_neg(as_sp(v));
+        if (is_tensor(v)) return tensor_neg(as_ten(v));
         {
         Value z = val_int(0);
         if (is_array(v)) return elementwise(I, AR_SUB, z, v);
@@ -2443,6 +2989,12 @@ static Value bi_size(Interp *I, Value *args, uint32_t n)
 {
     (void)I; (void)n;
     uint32_t rows = 1, cols = 1;
+    if (is_tensor(args[0])) {                          /* one extent for each axis */
+        const TenObj *t = as_ten(args[0]);
+        Value out = val_array(ELT_INT, 1, t->rank);
+        for (uint32_t k = 0; k < t->rank; k++) ((int64_t *)as_arr(out)->data)[k] = t->dims[k];
+        return out;
+    }
     if (is_array(args[0])) { rows = as_arr(args[0])->rows; cols = as_arr(args[0])->cols; }
     else if (is_sparse(args[0])) { rows = as_sp(args[0])->rows; cols = as_sp(args[0])->cols; }
     Value out = val_array(ELT_INT, 1, 2);
@@ -3942,6 +4494,15 @@ static void save_value(Interp *I, FILE *f, Value v, const char *name)
         fputs(", ", f); save_double(f, v.as.h.e2);
         fputs(", ", f); save_double(f, v.as.h.e12); fputc(')', f);
         return;
+    case VAL_TENSOR: {                    /* the call that makes it */
+        const TenObj *t = as_ten(v);
+        fputs("tensor([", f);
+        for (uint32_t k = 0; k < t->rank; k++) fprintf(f, "%s%u", k ? ", " : "", t->dims[k]);
+        fputs("], [", f);
+        for (size_t k = 0; k < t->n; k++) { if (k) fputs(", ", f); save_double(f, t->data[k]); }
+        fputs("])", f);
+        return;
+    }
     case VAL_DATE: {                      /* date("YYYY-MM-DD[ HH:MM:SS]") —
                                              round-trips to the second */
         int64_t Y2, M2, D2; double fr;
@@ -6182,6 +6743,11 @@ static void who_describe(FILE *out, Value v)        /* compact type + shape/valu
     case VAL_SPARSE:
         fprintf(out, "sparse     %ux%u, nnz = %u", as_sp(v)->rows, as_sp(v)->cols, as_sp(v)->nnz);
         break;
+    case VAL_TENSOR: {
+        char sb[96];
+        fprintf(out, "tensor     %s", ten_shape(sb, sizeof sb, as_ten(v)->rank, as_ten(v)->dims));
+        break;
+    }
     case VAL_RECORD:  fprintf(out, "record     (%u field%s)", as_rec(v)->count, as_rec(v)->count == 1 ? "" : "s"); break;
     case VAL_CLOSURE: fprintf(out, "function   (%u param%s)", as_clo(v)->chunk->nparams, as_clo(v)->chunk->nparams == 1 ? "" : "s"); break;
     case VAL_BUILTIN: fprintf(out, "builtin"); break;
@@ -7596,6 +8162,9 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
         } else if (v.kind == VAL_SPARSE) {
             SpObj *s = as_sp(v);
             fprintf(vout(), "  sparse %ux%u, nnz = %u\n", s->rows, s->cols, s->nnz);
+        } else if (v.kind == VAL_TENSOR) {
+            char sb[96];
+            fprintf(vout(), "  a %s tensor\n", ten_shape(sb, sizeof sb, as_ten(v)->rank, as_ten(v)->dims));
         } else if (v.kind == VAL_RECORD) {
             help_record(I, vout(), as_rec(v), NULL, 0);
         } else {
@@ -7918,10 +8487,19 @@ static Value bi_norm(Interp *I, Value *args, uint32_t n)
 static Value bi_reshape(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
-    if (!is_array(args[0])) runtime_error(I, "reshape: first argument must be an array");
+    if (!is_array(args[0]) && !is_tensor(args[0])) runtime_error(I, "reshape: first argument must be an array");
     if (args[1].kind != VAL_INT || args[2].kind != VAL_INT)
         runtime_error(I, "reshape: dimensions must be Int%s",
                       int_hint(args[1].kind != VAL_INT ? args[1].kind : args[2].kind));
+    if (is_tensor(args[0])) {                          /* a tensor laid out as a matrix, in its own (row-major) order */
+        const TenObj *t = as_ten(args[0]);
+        int64_t r = args[1].as.i, c = args[2].as.i;
+        if (r < 1 || c < 1 || (size_t)r * (size_t)c != t->n || r > UINT32_MAX || c > UINT32_MAX)
+            runtime_error(I, "reshape: cannot fit %zu elements into %lldx%lld", t->n, (long long)r, (long long)c);
+        Value out = val_array(ELT_FLOAT, (uint32_t)r, (uint32_t)c);
+        memcpy(as_arr(out)->data, t->data, t->n * sizeof *t->data);
+        return out;
+    }
     ArrObj *a = as_arr(args[0]);
     int64_t r = args[1].as.i, c = args[2].as.i;
     if (r < 0 || c < 0) runtime_error(I, "reshape: dimensions must be non-negative");
@@ -10604,6 +11182,7 @@ static Value bi_length(Interp *I, Value *args, uint32_t n)
 static Value bi_numel(Interp *I, Value *args, uint32_t n)
 {
     (void)I; (void)n;
+    if (is_tensor(args[0])) return val_int((int64_t)as_ten(args[0])->n);
     if (!is_array(args[0])) return val_int(1);
     ArrObj *a = as_arr(args[0]);
     return val_int((int64_t)a->rows * a->cols);
@@ -11556,6 +12135,13 @@ EnvObj *globals_new(void)
     def_builtin(e, "norm",    bi_norm,    1, 2);
     def_builtin(e, "kron",    bi_kron,    2, 2);
     def_builtin(e, "reshape", bi_reshape, 3, 3);
+    def_builtin(e, "tensor",   bi_tensor,   1, 2);
+    def_builtin(e, "outer",    bi_outer,    2, TEN_MAX_RANK);
+    def_builtin(e, "contract", bi_contract, 3, 4);
+    def_builtin(e, "permute",  bi_permute,  2, 2);
+    def_builtin(e, "ndims",    bi_ndims,    1, 1);
+    def_builtin(e, "coskew",   bi_coskew,   1, 1);
+    def_builtin(e, "cokurt",   bi_cokurt,   1, 1);
     def_builtin(e, "linspace",bi_linspace,3, 3);
     def_builtin(e, "lu",      bi_lu,      1, 1);
     def_builtin(e, "lusolve", bi_lusolve, 2, 2);

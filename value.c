@@ -134,6 +134,9 @@ static void obj_free(Obj *o)
         free(s->rowptr); free(s->colind); free(s->vals);
         break;
     }
+    case VAL_TENSOR:
+        free(((TenObj *)o)->data);
+        break;
     case VAL_CLOSURE: {
         CloObj *cl = (CloObj *)o;
         for (uint32_t i = 0; i < cl->nupvalues; i++) value_release(cl->upvalues[i]);
@@ -214,6 +217,18 @@ Value val_sparse(EltType elt, uint32_t rows, uint32_t cols, uint32_t nnz)
     s->colind = malloc((size_t)(nnz ? nnz : 1) * sizeof *s->colind);
     s->vals   = malloc((size_t)(nnz ? nnz : 1) * (elt == ELT_COMPLEX ? sizeof(Cplx) : sizeof(double)));
     return (Value){ .kind = VAL_SPARSE, .as.obj = &s->obj };
+}
+
+Value val_tensor(uint32_t rank, const uint32_t *dims)
+{
+    TenObj *t = malloc(sizeof *t);
+    if (!t) abort();
+    t->obj = (Obj){ .kind = VAL_TENSOR, .rc = 1 };
+    t->rank = rank; t->n = 1;
+    for (uint32_t k = 0; k < TEN_MAX_RANK; k++) { t->dims[k] = k < rank ? dims[k] : 1; t->n *= t->dims[k]; }
+    t->data = calloc(t->n ? t->n : 1, sizeof *t->data);
+    if (!t->data) abort();
+    return (Value){ .kind = VAL_TENSOR, .as.obj = &t->obj };
 }
 
 Value val_record(uint32_t count)
@@ -659,6 +674,7 @@ const char *value_type_name(Value v)
     case VAL_STRING:  return "String";
     case VAL_ARRAY:   return "Array";
     case VAL_SPARSE:  return "Sparse";
+    case VAL_TENSOR:  return "Tensor";
     case VAL_RECORD:  return "Record";
     case VAL_CLOSURE: return "Closure";
     case VAL_BUILTIN: return "Builtin";
@@ -770,15 +786,49 @@ static void sparse_print(FILE *out, SpObj *s)
     if (s->nnz > cap) fprintf(out, "\n  ... (%u more)", s->nnz - cap);
 }
 
+/* A tensor on one line is the call that makes it: tensor([2, 2, 2], [1, ..., 8]).
+ * On the screen (the REPL's multi-line display) it is its extents and then
+ * its matrices, each under the leading indices that select it. */
+static void tensor_print(FILE *out, const TenObj *t)
+{
+    if (!g_multiline) {
+        fputs("tensor([", out);
+        for (uint32_t k = 0; k < t->rank; k++) fprintf(out, "%s%u", k ? ", " : "", t->dims[k]);
+        fputs("], [", out);
+        for (size_t i = 0; i < t->n; i++) {
+            if (i) fputs(", ", out);
+            print_scalar(out, (Value){ .kind = VAL_FLOAT, .as.f = t->data[i] });
+        }
+        fputs("])", out);
+        return;
+    }
+    for (uint32_t k = 0; k < t->rank; k++) fprintf(out, "%s%u", k ? "x" : "", t->dims[k]);
+    fputs(" tensor", out);
+    uint32_t lead = t->rank - 2, at[TEN_MAX_RANK] = { 0 };
+    uint32_t r = t->dims[lead], c = t->dims[lead + 1];
+    size_t blocks = t->n / ((size_t)r * c);
+    for (size_t b = 0; b < blocks; b++) {
+        fputs("\n[", out);
+        for (uint32_t k = 0; k < lead; k++) fprintf(out, "%u, ", at[k] + 1);
+        fputs(":, :]\n", out);
+        ArrObj view = { .obj = { .kind = VAL_ARRAY, .rc = 1 }, .elt = ELT_FLOAT, .rows = r, .cols = c,
+                        .data = t->data + b * (size_t)r * c };
+        value_print(out, (Value){ .kind = VAL_ARRAY, .as.obj = &view.obj });
+        for (uint32_t k = lead; k-- > 0; ) { if (++at[k] < t->dims[k]) break; at[k] = 0; }
+    }
+}
+
 void value_print(FILE *out, Value v)
 {
     if (v.kind == VAL_SPARSE) { sparse_print(out, as_sp(v)); return; }
+    if (v.kind == VAL_TENSOR) { tensor_print(out, (const TenObj *)v.as.obj); return; }
     switch (v.kind) {
     case VAL_NULL: case VAL_BOOL: case VAL_INT: case VAL_FLOAT: case VAL_COMPLEX:
     case VAL_DUAL: case VAL_HDUAL: case VAL_DATE:
         print_scalar(out, v);
         break;
     case VAL_SPARSE: sparse_print(out, as_sp(v)); return;
+    case VAL_TENSOR: return;                           /* (printed above) */
     case VAL_STRING:
         fprintf(out, "\"%.*s\"", (int)as_str(v)->len, as_str(v)->data);
         break;

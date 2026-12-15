@@ -2101,3 +2101,66 @@ comparisons: every kind, shape, raise and refusal; random jobs equal for
 among rows was called "a single value"). tests/run_pmap.py: output order,
 Ctrl-C at a terminal, an interrupt to the session alone, a killed worker,
 no worker left. Both validated by breaking the thing they check.
+
+### 41.9 — the tensor kind — SHIPPED 0.1.84
+OVERRIDE of entry 6's sequencing ("sequenced last", trigger: "the first
+co-skewness/co-kurtosis workload, or the first third-order derivative a
+session actually needs"): built on the owner's instruction, before either
+arrived. Both workloads were therefore built with it, so that the kind
+ships with the uses it was designed for and is tested through them:
+coskew and cokurt, and third in autodiff.cz.
+BUILT AS DESIGNED in entry 6: a SEPARATE kind (VAL_TENSOR), never an array
+with more extents; construction, indexing, slicing down to matrices,
+elementwise operations with scalars, and contraction; no broadcasting.
+Array is untouched: 3329 goldens passed before a line of tensor test
+existed, and the kind sweep (a tensor offered to every builtin and
+operator form, 134125 expressions) found no builtin that read one as
+something else.
+DECIDED, beyond what entry 6 said:
+  A tensor has THREE axes or more. Whatever an operation leaves with two or
+  fewer is a matrix, a column or a number. This is the decision that keeps
+  the kind small: there is no tensor that is "really" a matrix, so no
+  builtin needs a tensor case and no tensor needs a matrix's functions.
+  The price is at extents of 1 (below).
+  Reals only (doubles). Row-major, the last index fastest, as a matrix.
+  One index per axis, always. An Int drops its axis; a colon, a range, a
+  list or a mask keeps it. `end` works on each axis. One remaining axis is
+  a COLUMN (there is no better-founded choice; documented).
+  Assignment: a number, or the shape the same indexing would return.
+  In place when the name holds the only reference, as arrays.
+  T + S and T - S for one shape: entry 6 listed "elementwise ops with
+  scalars" only, but a moment tensor is an average and an average is a
+  sum; a vector space without its addition was not what was meant. No
+  T .* S, no comparisons, no functions of a tensor.
+  contract(A, B, i, j) with lists for several pairs, and contract(T, i, j)
+  for a trace; operands may be matrices and vectors, so contraction
+  composes with everything two-dimensional. Computed as permute, permute,
+  one matrix product (the backend's): no tensor BLAS.
+  outer(a, b, ...), permute(T, p), ndims; size, numel, reshape extended.
+  Printed on one line as the call that makes it (so save writes that, and
+  a golden is a round trip); on the screen as its matrices under their
+  leading indices.
+  Up to 8 indices now compile; `end` is kept per axis (it was kept for 2).
+THE PRICE, stated: an array cannot say whether it is a vector or a matrix
+with an extent of 1. To outer and contract a row or a column is a vector.
+A result of two axes with an extent of 1 comes back as such an array and
+is read as a vector by the next call. Found by the reference script on
+its first run (the portfolio moment of ONE asset: a 1x1x1 tensor
+contracted to 1x1, whose axis 2 the next contraction named). Resolved for
+contract: naming axis 2 of a row or column takes it as the matrix. Not
+resolved for outer. In KNOWN_LIMITATIONS.
+NOT BUILT: complex or dual elements (so third is a difference of exact
+Hessians, not exact); T .* S; reductions over an axis; einsum notation;
+sparse tensors; tensors as results of map. Each waits for a transcript.
+CHECKED: tests/ref_tensor.py against NumPy and SciPy, 1832 results (order
+of elements; 300 random indexings and 200 assignments, with aliases; 100
+permutations; 100 outer products; 400 contractions; arithmetic; both
+moment tensors, and portfolio skewness and kurtosis through four
+contractions against scipy.stats; third against derivatives written out).
+Validated with three planted defects: 234 disagreements.
+FOUND ON THE WAY: tests/verify_examples.py had verified "0 of 0" builtin
+help examples since the doc table left eval.c for doc/builtins.tsv; it
+reads the table now, refuses a count under 100, and found one example
+that had never run (today's). And A' of a tensor returned the tensor:
+transpose returns anything that is not an array unchanged. A tensor is
+now refused there; the rest of that looseness is recorded, not changed.

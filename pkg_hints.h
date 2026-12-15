@@ -22,6 +22,7 @@ static const struct { const char *name, *pkg; } pkg_hints[] = {
     { "grad", "packages/autodiff.cz" },
     { "hess", "packages/autodiff.cz" },
     { "jacobian", "packages/autodiff.cz" },
+    { "third", "packages/autodiff.cz" },
     { "praw", "packages/demo.cz" },
     { "isnil", "packages/demo.cz" },
     { "ans", "packages/demo.cz" },
