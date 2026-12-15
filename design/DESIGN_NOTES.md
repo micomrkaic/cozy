@@ -2232,3 +2232,19 @@ answered by both, 1407 with a gradient that is not zero), 250 generated
 composites, and six likelihoods against their formulas. Agreement 1e-12;
 the tape answered nowhere that forward mode refused; its only declines
 were dualeps. Validated: a wrong weight gave 1286 failures.
+
+### 41.11 — Windows by WSL, documented — SHIPPED 0.1.86
+RULED (owner): "Document WSL only". No port.
+WRITTEN: README (Build: the commands, from `wsl --install` to `make
+install`), one sentence in the manual's first section, and an entry in
+KNOWN_LIMITATIONS that lists what a native port would have to replace.
+VERIFIED, and what was not: the Linux commands were run on Ubuntu 24.04
+(the distribution `wsl --install` installs by default, and the CI system):
+a clean export of the tree builds with only build-essential, and `make
+install` installs. The Windows command and its requirements (Windows 11,
+or Windows 10 version 2004 / build 19041 and later; Ubuntu by default;
+WSL 2) are from Microsoft's documentation (learn.microsoft.com/windows/
+wsl/install), not from a run: there is no Windows machine in the project.
+The documents say so in those words.
+THE CAMPAIGN, closed: eleven pieces, 0.1.76 to 0.1.86, each its own pull
+request (#37 to #47).

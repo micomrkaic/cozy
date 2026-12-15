@@ -38,7 +38,8 @@ instructions see the [README](README.md); for the honest list of sharp edges see
 ## 1. Getting started
 
 Build (a C23 compiler and `libm`, nothing else — see the README for macOS
-notes):
+notes; on Windows, Cozy runs under WSL as the Linux program, and the
+README has the commands):
 
 ```sh
 make -j$(nproc)   # ./cozy, the REPL (parallel; plain 'make' works too)
