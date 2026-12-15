@@ -1,11 +1,17 @@
-# Neutrino — Known Limitations
+# Cozy — Known Limitations
 
 A deliberate, documented list. Most of these are conscious design choices or
 deferred work, not bugs. Kept here so they live somewhere durable.
 
+Some entries were inherited from Neutrino (its own file is
+heritage/NEUTRINO_KNOWN_LIMITATIONS.md). At 0.1.89 each of those was run
+against Cozy; what was no longer true was corrected or removed, and
+tests/122_limits.test now executes the ones that can be stated as a line of
+code.
+
 ## Memory model (refcounting)
 
-Neutrino reclaims memory by reference counting. This is the intended design, not
+Cozy reclaims memory by reference counting. This is the intended design, not
 a stopgap: the workload allocates large matrices, and refcounting frees them at
 last use (low high-water mark), which also makes the VM's error-path sweep total
 and teardown deterministic. We are **not** adding a tracing GC.
@@ -67,15 +73,35 @@ compiled.
 
 ## Numerical
 
-- **`eig` eigenvectors use inverse iteration.** The general (non-symmetric) path
-  computes eigenvalues by complex shifted QR and then one eigenvector per value
-  by inverse iteration. This is accurate for well-separated spectra; for badly
-  defective or tightly clustered eigenvalues the returned vectors can lose
-  precision (no Schur-vector accumulation). The Hermitian path (Jacobi) returns
-  fully orthonormal vectors.
-- **Underdetermined `\` uses normal-equation-free QR of Aᴴ.** Stable for
-  full-row-rank `A`; rank-deficient wide systems raise rather than returning a
-  pseudoinverse solution.
+- **`eig` of a defective matrix returns parallel vectors and says nothing.**
+  A matrix that is not symmetric gets one eigenvector for each eigenvalue,
+  from its Schur form (LAPACK's, or the built-in kernel's). When an
+  eigenvalue is repeated and has fewer eigenvectors than copies, the
+  vectors returned for it agree to rounding: the two columns of
+  `eig([1, 1; 0, 1]).vectors` span one line. A repeated eigenvalue with a
+  full set (`eig([2, 0; 0, 2])`) gets independent ones. The symmetric
+  (Hermitian) path returns orthonormal vectors.
+- **A rank-deficient rectangular system is refused, not solved.** `A \ b`
+  with more rows than columns is least squares by QR, with fewer the
+  minimum-norm solution. When a column (or, for a wide matrix, a row) is a
+  combination of the ones before it, `\` says which and stops; `pinv(A) * b`
+  is the minimum-norm least-squares solution. The test is the column's
+  angle to the ones before it, so it does not depend on how the columns
+  are scaled; the line is at `4 max(m, n) eps`. A Hilbert matrix of 11
+  columns (condition 8e14) is answered and one of 12 (3e16) is refused.
+  (Until 0.1.89 the test was for an exact zero, which rounding never
+  leaves: collinear regressors, the dummy-variable trap included, were
+  answered with coefficients of size 1e16.)
+- **A square system that is singular only to rounding may be answered.**
+  `[1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]` has no solution. On the
+  built-in kernels the elimination meets a pivot of 1e-16, not zero, and
+  answers with numbers of size 1e15 and no message (`inv` likewise); on
+  OpenBLAS the same pivot comes out exactly zero and the system is
+  refused as singular. Which one happens depends on the order of the
+  arithmetic. `rcond(A)` (1.5e-18 and 0) says so on both when asked. A
+  matrix whose singularity is exact in binary (`[1, 2; 2, 4]`) is refused
+  everywhere. Whether `\` should refuse below some `rcond` waits for a
+  ruling.
 - **`ksmooth` needs a positive-definite `Q`, constant matrices, and doubles.**
   A deterministic state component (zero variance — the companion form of the
   HP filter or of a local linear trend) is refused: the precision form needs
@@ -407,38 +433,25 @@ compiled.
   a single section cannot reference the same hole twice.
 
 - **The RNG is reproducible by default.** Unlike Octave (which seeds from
-  entropy), Neutrino starts every session from a fixed seed, so `rand`/`randn`/
+  entropy), Cozy starts every session from a fixed seed, so `rand`/`randn`/
   `randi` produce the same stream until you call `rng(seed)`. This is intentional
-  — reproducibility by default — but means you must reseed (e.g. `rng(time)` once
-  a time source exists, or any distinct integer) if you want different runs.
+  — reproducibility by default — but means you must reseed if you want
+  different runs: `rng` takes an integer, and the clock supplies one
+  (`let t = now(); rng(t.h * 3600 + t.mi * 60 + t.s)`).
 - **Plotting: no per-point sizes or colors.** The plot backends draw each
   series in one style; bubble charts and per-point color maps would need
-  backend changes and are deferred to the successor language.
+  backend changes and are not built.
   `packages/scatter.cz` covers plain scatter via `style = "points"`.
-- **Strings: extraction exists (correction of the v2.12.1 entry); only
-  strfind is missing.** The v2.12.1 printing of this entry claimed no
-  substr and no character indexing — wrong, and the error is a lesson:
-  the assessment grepped the builtin table for an extraction *function*
-  while the *grammar* had extraction as indexing all along. Strings
-  index like arrays — s[4], s[4:8], s[end-3:end], even s[[3,2,1]] — all
-  golden-tested since the strings phase; a substr builtin would be
-  redundant, which is why it does not exist. The genuine gap is
-  narrower: no strfind (contains says whether a pattern occurs, nothing
-  reports where), so pattern-directed slicing needs a char-by-char scan.
-  Tokenizers are therefore writable, just laborious — symb.cz's
-  constructor API was a choice made on a false premise, and a parser
-  remains possible under the freeze. Successor: add strfind; character
-  indexing needs nothing.
-- **Records: reflection sees, nothing touches.** fields(r) returns the
-  names, but there is no getfield/setfield/dynamic construction — field
-  access is spelled with literal names only. Consequence: no package can
-  write a generic key=value parser, serializer, record merge, or
-  field-mapped utility; string-to-record conversion is impossible in
-  userland (string-to-array, by contrast, is a strsplit ~> trim ~> num
-  pipeline and needs nothing). Successor design: the record reflection
-  trio — getfield(r, name), setfield(r, name, v) returning a new record,
-  and construction from parallel name/value arrays — the same reflection
-  family as ast(f).
+- **String patterns are literal.** `contains`, `strfind`, `startswith`,
+  `endswith`, `strsplit` and `strrep` match the characters given. There
+  are no regular expressions, no wildcards and no case-insensitive forms
+  (`lower` both sides first).
+- **Nothing holds records but a record.** A record's fields can be read
+  and set by name (`getfield`, `setfield`, which also adds a field; there
+  is no way to remove one), and a record can hold records. But an array
+  holds numbers, strings, dates and Bools: `[{a = 1}, {a = 2}]` is refused,
+  and `map` and `pmap` cannot return a record for each element. A list of
+  fitted models is a record with a field for each, or parallel arrays.
 
 ## Sessions retain every line's parse arena — RESOLVED 0.0.38 (entry 11)
 

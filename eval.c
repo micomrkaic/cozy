@@ -1548,6 +1548,9 @@ static Value sp_lu_record(Interp *I, SpObj *S);
 static Value mrdivide(Interp *I, Value num, Value den);
 static Value mpow(Interp *I, Value base, Value e);
 static Value lstsq(Interp *I, Value A, Value B);   /* non-square \ : least squares via QR */
+/* B / A is solved as A' \ B': while that runs, a refusal by lstsq speaks of
+ * right division and of the rows of A where it would say columns. */
+static bool g_rdiv = false;
 
 /* The sparse promotion law (design entry 1), stated once. Zero-preserving
  * ops stay sparse; zero-breaking ops gate with a teaching error naming the
@@ -1755,9 +1758,11 @@ static Value mrdivide(Interp *I, Value num, Value den)
     Value At = transpose(I, den, false);   /* pre-setjmp: handler releases them */
     Value Bt = transpose(I, num, false);
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
-    if (setjmp(I->jmp)) { value_release(At); value_release(Bt);
+    if (setjmp(I->jmp)) { value_release(At); value_release(Bt); g_rdiv = false;
         memcpy(I->jmp, saved, sizeof(jmp_buf)); longjmp(I->jmp, 1); }
+    g_rdiv = true;
     Value Xt = mldivide(I, At, Bt);        /* may raise: shape mismatch, singular */
+    g_rdiv = false;
     memcpy(I->jmp, saved, sizeof(jmp_buf));
     Value X  = transpose(I, Xt, false);
     value_release(At); value_release(Bt); value_release(Xt);
@@ -8873,6 +8878,34 @@ static Value bi_linspace(Interp *I, Value *args, uint32_t n)
     return out;
 }
 
+/* The rank test of lstsq (0.1.89). After k steps of QR the k-th diagonal of R
+ * is the length of what is left of column k once its part along the columns
+ * before it is removed. Divided by the column's own length that is the sine
+ * of its angle to their span: it does not depend on how the columns are
+ * scaled, and for a column that IS a combination of the others it is
+ * rounding. Measured on 4000 random deficient matrices with columns scaled
+ * from 1e-8 to 1e8, in units of max(m, n) eps: at most 0.5 for the dependent
+ * column, at least 7e12 for the others. The line is drawn at 4: a Hilbert
+ * matrix of 11 columns (condition 8e14) is answered, one of 12 (3e16) refused.
+ * The old test was "exactly zero", which rounding never leaves: collinear
+ * regressors were answered with numbers of size 1e16. */
+static bool lstsq_dependent(double rkk, double colnorm, uint32_t m, uint32_t n)
+{
+    if (!isfinite(rkk) || !isfinite(colnorm)) return false;   /* nan in the data is nan in the answer, as it was */
+    return rkk <= 4.0 * (double)(m > n ? m : n) * 2.220446049250313e-16 * colnorm;
+}
+
+static void lstsq_refuse(Interp *I, uint32_t k, bool rows, bool zero)
+{
+    if (g_rdiv) rows = !rows;
+    const char *who = g_rdiv ? "right" : "left", *fix = g_rdiv ? "b * pinv(A)" : "pinv(A) * b";
+    if (zero)
+        runtime_error(I, "%s division: matrix is rank-deficient: %s %u is zero; %s gives the minimum-norm least-squares solution",
+                      who, rows ? "row" : "column", k + 1, fix);
+    runtime_error(I, "%s division: matrix is rank-deficient: %s %u is a combination of the %s; %s gives the minimum-norm least-squares solution",
+                  who, rows ? "row" : "column", k + 1, rows ? "rows above it" : "columns before it", fix);
+}
+
 /* complex Householder least squares: overdetermined A x ~= b (m>=n) via QR */
 static Value lstsq(Interp *I, Value A, Value B)
 {
@@ -8891,6 +8924,13 @@ static Value lstsq(Interp *I, Value A, Value B)
         Cplx   *vv   = malloc((P ? P : 1) * sizeof *vv);
         for (uint32_t i = 0; i < P; i++)
             for (uint32_t j = 0; j < m; j++) C[(size_t)i*m+j] = c_conj(R[(size_t)j*nn+i]);
+        for (uint32_t j = 0; j < m; j++) {                /* row norms of A, for the rank test */
+            double q = 0; for (uint32_t i = 0; i < P; i++) { double a = c_abs(C[(size_t)i*m+j]); q += a*a; }
+            beta[j] = sqrt(q);                            /* (beta is free until the loop below) */
+        }
+        double *cn0 = malloc((m ? m : 1) * sizeof *cn0);
+        memcpy(cn0, beta, (m ? m : 1) * sizeof *cn0);
+        memset(beta, 0, (m ? m : 1) * sizeof *beta);
         for (uint32_t k = 0; k < m; k++) {                /* Householder QR of C */
             double nrm = 0; for (uint32_t i = k; i < P; i++) { double a = c_abs(C[(size_t)i*m+k]); nrm += a*a; }
             nrm = sqrt(nrm);
@@ -8910,6 +8950,13 @@ static Value lstsq(Interp *I, Value A, Value B)
                 for (uint32_t i = k; i < P; i++) C[(size_t)i*m+j] = c_sub(C[(size_t)i*m+j], c_mul(vv[i], w));
             }
         }
+        for (uint32_t k = 0; k < m; k++)
+            if (lstsq_dependent(c_abs(C[(size_t)k*m+k]), cn0[k], m, nn)) {
+                bool zero = cn0[k] == 0.0;
+                free(C); free(Vv); free(beta); free(vv); free(cn0); free(R); free(Bd);
+                lstsq_refuse(I, k, true, zero);
+            }
+        free(cn0);
         Cplx *X = malloc((size_t)(nn ? nn : 1) * (nrhs ? nrhs : 1) * sizeof *X);
         Cplx *y = malloc((m ? m : 1) * sizeof *y);
         Cplx *xx = malloc((P ? P : 1) * sizeof *xx);
@@ -8917,8 +8964,7 @@ static Value lstsq(Interp *I, Value A, Value B)
             for (uint32_t i = 0; i < m; i++) {            /* forward subst: R1^H y = b */
                 Cplx s = Bd[(size_t)i*nrhs+col];
                 for (uint32_t j = 0; j < i; j++) s = c_sub(s, c_mul(c_conj(C[(size_t)j*m+i]), y[j]));
-                Cplx rii = c_conj(C[(size_t)i*m+i]);
-                if (c_abs(rii) == 0.0) { free(C); free(Vv); free(beta); free(vv); free(X); free(y); free(xx); free(R); free(Bd); runtime_error(I, "left division: matrix is rank-deficient"); }
+                Cplx rii = c_conj(C[(size_t)i*m+i]);      /* not zero: tested above */
                 y[i] = c_div(s, rii);
             }
             for (uint32_t i = 0; i < P; i++) xx[i] = i < m ? y[i] : (Cplx){0,0};
@@ -8936,6 +8982,11 @@ static Value lstsq(Interp *I, Value A, Value B)
         return out;
     }
     Cplx *v = malloc((m ? m : 1) * sizeof *v);
+    double *cn0 = malloc((nn ? nn : 1) * sizeof *cn0);    /* column norms of A, for the rank test */
+    for (uint32_t j = 0; j < nn; j++) {
+        double q = 0; for (uint32_t i = 0; i < m; i++) { double a = c_abs(R[(size_t)i*nn+j]); q += a*a; }
+        cn0[j] = sqrt(q);
+    }
     for (uint32_t k = 0; k < nn; k++) {
         double nrm = 0; for (uint32_t i = k; i < m; i++) { double a = c_abs(R[(size_t)i*nn+k]); nrm += a*a; }
         nrm = sqrt(nrm);
@@ -8959,15 +9010,20 @@ static Value lstsq(Interp *I, Value A, Value B)
             for (uint32_t i = k; i < m; i++) Bd[(size_t)i*nrhs+j] = c_sub(Bd[(size_t)i*nrhs+j], c_mul(v[i], w));
         }
     }
+    for (uint32_t k = 0; k < nn; k++)
+        if (lstsq_dependent(c_abs(R[(size_t)k*nn+k]), cn0[k], m, nn)) {
+            bool zero = cn0[k] == 0.0;
+            free(R); free(Bd); free(v); free(cn0);
+            lstsq_refuse(I, k, false, zero);
+        }
+    free(cn0);
     Cplx *X = malloc((size_t)(nn ? nn : 1) * (nrhs ? nrhs : 1) * sizeof *X);
     for (uint32_t c = 0; c < nrhs; c++)
         for (int64_t ii = (int64_t)nn - 1; ii >= 0; ii--) {
             uint32_t i = (uint32_t)ii;
             Cplx s = Bd[(size_t)i*nrhs+c];
             for (uint32_t j = i+1; j < nn; j++) s = c_sub(s, c_mul(R[(size_t)i*nn+j], X[(size_t)j*nrhs+c]));
-            Cplx rii = R[(size_t)i*nn+i];
-            if (c_abs(rii) == 0.0) { free(R); free(Bd); free(v); free(X); runtime_error(I, "left division: matrix is rank-deficient"); }
-            X[(size_t)i*nrhs+c] = c_div(s, rii);
+            X[(size_t)i*nrhs+c] = c_div(s, R[(size_t)i*nn+i]);   /* not zero: tested above */
         }
     Value out = from_cplx(X, nn, nrhs, ro);
     free(R); free(Bd); free(v); free(X);

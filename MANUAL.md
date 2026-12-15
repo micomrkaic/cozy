@@ -998,6 +998,20 @@ cozy> [1, 1; 1, 2; 1, 3] \ [1; 2; 2]     # regression: intercept, slope
        0.5 ]
 ```
 
+Regressors that are not independent are refused, and the offending column
+is named. Here a constant and a dummy for each of two groups (the
+dummy-variable trap):
+
+```
+cozy> let X = [1, 1, 0; 1, 0, 1; 1, 1, 0; 1, 0, 1; 1, 1, 0];
+cozy> X \ [1; 2; 3; 4; 6]
+error: left division: matrix is rank-deficient: column 3 is a combination of the columns before it; pinv(A) * b gives the minimum-norm least-squares solution
+cozy> pinv(X) * [1; 2; 3; 4; 6]
+[  2.11111
+   1.22222
+  0.888889 ]
+```
+
 The decompositions return records, so the pieces have names:
 
 | Call | Returns | Identity |

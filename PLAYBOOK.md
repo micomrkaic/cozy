@@ -894,3 +894,31 @@ tree made by the PREVIOUS version and read the compile lines. And a
 timing that moves between two binaries is not a difference until the
 same binary has been seen to hold still: sort gave 19.7 and 26.7 ms from
 both builds, run to run.
+
+### Trap: the limitation nobody ran (0.1.89)
+
+KNOWN_LIMITATIONS.md said a rank-deficient system "raises rather than
+returning a pseudoinverse solution". It did not raise. A constant and a
+dummy for each group, five rows, gave coefficients of -3.3e16, 3.3e16,
+3.3e16 and no message: the test for dependence was `r == 0.0`, and a
+column that is exactly a combination of the others leaves 1e-16 after
+elimination, not 0. The sentence described the intention. The same file
+said getfield, setfield and strfind did not exist, six months after all
+three shipped.
+
+Every transcript, docstring and help example in this project is executed.
+The limitations file was the one document that was not, because it is
+prose about what does not work, and that read as nothing to run.
+
+Laws. (1) A test for exact zero on a computed quantity is a test for luck.
+Rank, singularity and dependence are decided against a scale that comes
+from the problem (here the column's own length), with the constant
+measured on generated cases of both kinds and the margin on each side
+written down. (2) "It is refused" and "it is not supported" are claims
+about behaviour like any other: each gets a line in a golden file
+(tests/122_limits.test), so that it fails when it stops being true and
+cannot be written when it never was. (3) A document inherited from another
+project is run against this one before it is believed, entry by entry.
+(4) When a claimed refusal is checked, check it with the input a user
+would bring, not the one the code was written for: `[1, 2; 2, 4] \ b`
+(exact in binary) was refused all along; the dummy-variable trap was not.
