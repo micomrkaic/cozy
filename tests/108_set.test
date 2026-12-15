@@ -1,0 +1,47 @@
+# set.cz (0.1.76): sets over sorted arrays, on the builtin match.
+load("set"); ismember([1, 5, 2], [2, 1])
+=> [true, false, true]
+load("set"); ismember("b", ["a", "b"])
+=> true
+load("set"); ismember([1, 2; 3, 4], [4, 1])
+=> [true, false; false, true]
+load("set"); let a = [10, 20, 30, 40]; a[ismember(a, [40, 10, 99])]
+=> [10, 40]
+load("set"); union([3, 1], [1, 2])
+=> [1, 2, 3]
+load("set"); union(["b"], ["a", "b"])
+=> ["a", "b"]
+load("set"); union([], [2, 1, 2])
+=> [1, 2]
+load("set"); union(3, 1)
+=> [1, 3]
+load("set"); union([1; 2], [2; 3])
+=> [1, 2, 3]
+load("set"); intersect([3, 1, 3, 2], [2, 3, 9])
+=> [2, 3]
+load("set"); numel(intersect([1, 2], [3]))
+=> 0
+load("set"); intersect(["x", "y"], ["y", "z"])
+=> ["y"]
+load("set"); setdiff([3, 1, 3, 2], [2, 9])
+=> [1, 3]
+load("set"); setdiff(["a", "b", "c"], ["b"])
+=> ["a", "c"]
+load("set"); setdiff([1, 2], [])
+=> [1, 2]
+# nan is equal to nothing: never a member, never matched
+load("set"); ismember(nan, [nan, 1])
+=> false
+load("set"); intersect([1, nan], [nan, 1])
+=> [1]
+# numbers and strings do not meet
+load("set"); intersect(["a"], [1])
+=> !match: cannot look for strings among numbers
+load("set"); union([1], ["a"])
+=> !cannot mix strings with numbers in a matrix
+# the package's helper stays in it
+load("set"); names("funcs")'
+=> ["intersect", "ismember", "setdiff", "union"]
+# large enough to matter: 20000 lookups in 20000 keys
+load("set"); rng(1); let k = randi(1000000, 20000, 1); sum(ismember(k, k)) == 20000
+=> true

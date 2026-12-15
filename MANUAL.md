@@ -173,7 +173,7 @@ shell escape: `!ls -la`.
 
 ```
 cozy> ls("packages")
-["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "sparselin.cz"; "symb.cz"; "ts.cz"; "tutor.cz"]
+["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "ts.cz"; "tutor.cz"]
 cozy> cd("packages");
 cozy> load("dist.cz"); norm.cdf(0, 0, 1)
 0.5
@@ -769,7 +769,28 @@ cozy> v[[1, 4]]        # gather
 plain name and indices must be in range (no auto-growing).
 
 `unique(A)` returns the sorted distinct elements — vectors keep their
-orientation, matrices flatten to a row. **Logical arrays** come from comparisons and drive masking and counting:
+orientation, matrices flatten to a row. `sort(A)` sorts ascending and
+`sort(A, "desc")` descending; `order(x)` gives the positions that would
+sort a vector, so `x[order(x)]` is `sort(x)` and `names[order(score,
+"desc")]` ranks one array by another. The order is stable (equal elements
+stay as they came), and nan is last in both directions: a missing value is
+not the largest. `argmax(x)` and `argmin(x)` are the position of the first
+largest or smallest element, and `match(x, table)` the position of each
+element of `x` in `table`, 0 where it is absent — membership and table
+joins are built on it (`load("set")` for `ismember`, `union`, `intersect`
+and `setdiff`).
+
+```
+cozy> let score = [70, 95, 82]; let who = ["ana", "bo", "cy"];
+cozy> who[order(score, "desc")]
+["bo", "cy", "ana"]
+cozy> argmax(score)
+2
+cozy> match(["cy", "dee"], who)
+[3, 0]
+```
+
+**Logical arrays** come from comparisons and drive masking and counting:
 `sum(A > 2)` counts, `any`/`all` test, `find(mask)` gives 1-based positions,
 `pick(mask, a, b)` selects elementwise.
 
@@ -835,6 +856,35 @@ orthonormal vectors) and general ones (from the Schur form; complex
 pairs come out right). All of it is complex-capable — `'` being the conjugate
 transpose is what makes the identities hold. `kron(A, B)` is the Kronecker
 product, `det`, `inv`, `rcond`, `trace`, `norm`, `dot` round out the set.
+
+Four more are readings of those. `pinv(A)` is the Moore-Penrose inverse
+(for any shape: `pinv(A) * b` is the least-squares solution of smallest
+norm), `rank(A)` the number of singular values that are not zero, and
+`nullspace(A)` an orthonormal basis of the vectors `A` sends to zero, one
+per column. The three share one SVD and one rule for what counts as zero
+(a singular value below `max(m, n) * eps` times the largest; a second
+argument sets an absolute tolerance instead), so they cannot disagree.
+`expm(A)` is the matrix exponential — the solution of `x' = A x` at time 1
+— by scaling and squaring.
+
+```
+cozy> let A = [1, 2, 3; 4, 5, 6; 7, 8, 9];
+cozy> rank(A)
+2
+cozy> nullspace(A)'
+[-0.408248, 0.816497, -0.408248]
+cozy> pinv([1, 2; 2, 4])
+[ 0.04  0.08
+  0.08  0.16 ]
+cozy> expm([0, 1; 0, 0])
+[ 1  1
+  0  1 ]
+```
+
+Each column of `nullspace` has its largest entry positive, which fixes
+the sign; when there are several columns, which orthonormal basis of the
+space you get is the backend's choice (any rotation of it is as good), so
+test `A * N` and `N' * N`, not the entries.
 
 The units of a matrix do not matter to any of them: `svd(A * c).S` is
 `c * svd(A).S` and `eig(A * c).values` is `c * eig(A).values` for any
@@ -1918,8 +1968,12 @@ cozy> clear("scatter"); who
 | Signature | Description |
 |---|---|
 | `unique(A)` | sorted distinct elements; vectors keep orientation, matrices flatten to a row; every nan is kept, last |
-| `sort(A)` | ascending sort: a vector as a whole, a matrix by column; nan sorts last |
+| `sort(A) \| sort(A, "desc")` | ascending sort, or descending with "desc": a vector as a whole, a matrix by column; nan sorts last in both directions |
 | `find(mask)` | 1-based positions of nonzero/true elements (row-major) |
+| `order(x) \| order(x, "desc")` | the positions that sort a vector: x[order(x)] is sort(x). Stable (equal elements keep their order); nan last in both directions; numbers or strings |
+| `argmax(x) \| argmax(x, "omit")` | position of the first largest element (row-major, as find counts). A missing element (nan) is an error; "omit" passes over the missing |
+| `argmin(x) \| argmin(x, "omit")` | position of the first smallest element (row-major, as find counts). A missing element (nan) is an error; "omit" passes over the missing |
+| `match(x, table)` | for each element of x, the position of its first occurrence in table, or 0; shaped as x. Numbers among numbers, strings among strings; nan matches nothing. Membership and joins are built on it (load("set") for ismember, union, intersect, setdiff) |
 | `pick(mask, a, b)` | elementwise select: a where the mask is true, else b |
 | `cumsum(A)` | cumulative sum along a vector, or down each column |
 | `cumprod(A)` | cumulative product along a vector, or down each column |
@@ -1979,6 +2033,10 @@ cozy> clear("scatter"); who
 | `schur(A) \| schur(A, "complex")` | Schur decomposition -> {U, T}, A = U*T*U' with U unitary. Real A: T quasi-triangular, a 2x2 block per complex pair of eigenvalues; "complex", or complex A: T triangular |
 | `ordschur(s, select)` | reorder a Schur form s = {U, T} -> {U, T, k}: the selected eigenvalues come first, k of them, and U*T*U' is unchanged. select: a logical vector over the diagonal of T, or "udi" / "udo" (inside / outside the unit disc), "lhp" / "rhp" (negative / positive real part) |
 | `svd(A)` | thin SVD -> {U, S, V}, A = U*diag(S)*V' (S descending) |
+| `pinv(A) \| pinv(A, tol)` | Moore-Penrose inverse of a matrix of any shape, by the SVD: pinv(A) * b is the least-squares solution of smallest norm. Singular values not above tol (default max(m, n) * eps * the largest) are treated as zero |
+| `rank(A) \| rank(A, tol)` | the number of singular values above tol (default max(m, n) * eps * the largest) |
+| `nullspace(A) \| nullspace(A, tol)` | an orthonormal basis of { x : A x = 0 }, one vector per column (n by n - rank; no columns if only 0 is sent to 0). The largest entry of each column is positive; with several columns, which basis of the space is returned depends on the backend |
+| `expm(A)` | the matrix exponential of a square matrix, real or complex (scaling and squaring with the degree-13 Pade approximant); exp(A) is the elementwise one |
 
 ### autodiff
 

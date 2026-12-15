@@ -88,7 +88,9 @@ static void jacobi_rot(double app, double aqq, Cplx apq, double *c_out, Cplx *sp
     double t = (tau >= 0 ? 1.0 : -1.0) / (fabs(tau) + sqrt(tau*tau + 1.0));
     double cc = 1.0 / sqrt(t*t + 1.0), s = t * cc;
     *c_out = cc;
-    *sp_out = c_scale(s / a, apq);          /* s * e^{i arg(apq)} */
+    /* s * e^{i arg(apq)}. The phase is formed first: s / a overflows when a
+     * is denormal, and inf times a zero imaginary part is nan (0.1.76). */
+    *sp_out = c_scale(s, (Cplx){ apq.re / a, apq.im / a });
 }
 
 /* Complex Givens rotation: (c real, s) such that [[c,s],[-conj(s),c]] [a;b] = [r;0]. */
@@ -854,6 +856,18 @@ static int t0_svd(const Cplx *Araw, uint32_t m, uint32_t nc,
         for (size_t q = 0; q < (size_t)M * N; q++) U[q] = (Cplx){ ldexp(U[q].re, -ex), ldexp(U[q].im, -ex) };
     }
     const double tol = DBL_EPSILON * sqrt((double)(M ? M : 1));
+    /* A column that the rotations have annihilated. When two columns of A
+     * are exactly dependent (a matrix of rank r < n; any matrix with rows
+     * of zeros to spare), one of them is rotated to rounding error, then to
+     * the rounding error of that, a factor eps per sweep: it is never
+     * "orthogonal relative to its own length", because it is nothing but
+     * noise, and after a dozen sweeps its squared length is a denormal and
+     * the rotation's arithmetic overflows. svd of a 5x5 of rank 2 returned
+     * nan in every entry (found 0.1.76 by nullspace's reference run; in the
+     * kernel since the relative test went in). The matrix is scaled so its
+     * largest entry is in [0.5, 1): a column shorter than 1e-138 of that is
+     * zero, is left alone, and is made exactly zero below. */
+    const double gone = DBL_MIN / (DBL_EPSILON * DBL_EPSILON);
 
     for (int sweep = 0; sweep < 60; sweep++) {
         bool rotated = false;
@@ -866,6 +880,7 @@ static int t0_svd(const Cplx *Araw, uint32_t m, uint32_t nc,
                     aqq += uq.re*uq.re + uq.im*uq.im;
                     apq = c_add(apq, c_mul(c_conj(up), uq));
                 }
+                if (app < gone || aqq < gone) continue;           /* annihilated: see above */
                 double a = c_abs(apq);
                 if (a <= tol * sqrt(app) * sqrt(aqq)) continue;   /* orthogonal already (or a zero column) */
                 rotated = true;
@@ -886,6 +901,10 @@ static int t0_svd(const Cplx *Araw, uint32_t m, uint32_t nc,
     double *sv = malloc((N ? N : 1) * sizeof *sv);
     for (uint32_t j = 0; j < N; j++) {
         double s = 0; for (uint32_t k = 0; k < M; k++) { Cplx u = U[(size_t)k*N+j]; s += u.re*u.re + u.im*u.im; }
+        if (s < gone) {                                      /* annihilated: exactly zero */
+            s = 0;
+            for (uint32_t k = 0; k < M; k++) U[(size_t)k*N+j] = (Cplx){0, 0};
+        }
         sv[j] = sqrt(s);
         if (sv[j] > 0) for (uint32_t k = 0; k < M; k++) U[(size_t)k*N+j] = c_div(U[(size_t)k*N+j], (Cplx){ sv[j], 0 });
         sv[j] = ldexp(sv[j], ex);                            /* back in the units of A */

@@ -1320,7 +1320,40 @@ In the table, `d` is the full panel (all 120 months, the same names) and `f` its
 | `nowcast.bootstrap(f, opts)` | `nowcast.bootstrap(f, {B = 3}).boot.B` | `3` |
 | `nowcast.transform(Y, codes, d)` | `nowcast.transform([100, 104], ["pct"], [0])` | `[nan, 4.00]` |
 
-## 16. fred.cz — economic data from FRED, into a nowcasting panel
+## 16. set.cz — sets over sorted arrays
+
+A set is an array, of numbers or of strings; Cozy has no set kind and needs
+none. `ismember(x, s)` says of each element of `x` whether it is in `s`,
+and the answer is a mask of `x`'s shape — which is what makes it the
+filter for a table: keep the rows whose key is one of these. `union`,
+`intersect` and `setdiff` return sorted rows without repeats, as `unique`
+does. All four rest on the builtin `match(x, table)`, which orders the
+table once and finds each `x` by bisection, so twenty thousand lookups in
+twenty thousand keys take a few hundredths of a second.
+
+```
+cozy> load("packages/set.cz")
+cozy> let country = ["SI", "US", "DE", "FR", "US"]; let gdp = [70, 28000, 4500, 3100, 28000];
+cozy> gdp[ismember(country, ["DE", "FR", "IT"])]
+[4500, 3100]
+cozy> union(country, ["IT"])
+["DE", "FR", "IT", "SI", "US"]
+cozy> setdiff(["DE", "FR", "IT"], country)
+["IT"]
+```
+
+`nan` is equal to nothing, so it is never a member and never matched; a
+set of numbers and a set of strings do not meet (the call is refused, not
+answered with "no").
+
+| Function | Worked example | Result |
+|---|---|---|
+| `ismember(x, s)` | `ismember([1, 5, 2], [2, 1])` | `[true, false, true]` |
+| `union(a, b)` | `union([3, 1], [1, 2])` | `[1, 2, 3]` |
+| `intersect(a, b)` | `intersect(["x", "y"], ["y", "z"])` | `["y"]` |
+| `setdiff(a, b)` | `setdiff([3, 1, 3, 2], [2, 9])` | `[1, 3]` |
+
+## 17. fred.cz — economic data from FRED, into a nowcasting panel
 
 FRED, the St. Louis Fed's database, holds most of the series a nowcast
 reads. `fred.series(id)` fetches one by its FRED id from the public CSV

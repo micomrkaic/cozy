@@ -78,6 +78,7 @@ power iteration on sparse `S * v`), **dist** (probability distributions, continu
 **poly** (polynomials, fitting, exact calculus), **finance** (TVM, bonds,
 cash flows, dates), **astro** (sun, moon, and places), **rmt** (structured
 random matrices), **phys** (CODATA constants), **scatter** (scatter plots),
+**set** (membership, union, intersection and difference of arrays),
 **symb** (symbolic differentiation — expression trees as records), **ts**
 (time series: lags, growth, HP filter, acf/pacf, AR fits), **dsge** (a mini
 Dynare: models in Dynare's notation, solved to first order with exact

@@ -147,6 +147,12 @@ SPECS = {
     ("nowcast.bootstrap(f, opts)", "nowcast.bootstrap(f, {B = 3}).boot.B"),
     ("nowcast.transform(Y, codes, d)", "nowcast.transform([100, 104], [\"pct\"], [0])"),
   ]),
+  "set": ("load(\"packages/set.cz\")", [
+    ("ismember(x, s)",   "ismember([1, 5, 2], [2, 1])"),
+    ("union(a, b)",      "union([3, 1], [1, 2])"),
+    ("intersect(a, b)",  "intersect([\"x\", \"y\"], [\"y\", \"z\"])"),
+    ("setdiff(a, b)",    "setdiff([3, 1, 3, 2], [2, 9])"),
+  ]),
   "fred": ("load(\"packages/fred.cz\"); let o = {dir = \"tests/data/fred\"}", [
     ("fred.download(id, opts)", "fred.download(\"gdpc1\", o)"),
     ("fred.series(id, opts)",   "fred.series(\"ICSA\", o).freq"),

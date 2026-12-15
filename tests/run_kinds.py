@@ -9,8 +9,9 @@ same way, mod on a record read a pointer, and pick on string arrays freed
 strings still in use. Nothing in 2554 goldens had asked.
 
 This script asks. It runs ./vmtest-asan, which is built with COZY_KIND_TRAP:
-there the two places every such read goes through — as_double's last arm and
-arr_set's kind mismatches — abort with the word KINDTRAP instead of answering.
+there the places every such read goes through — as_double's last arm, arr_set's
+kind mismatches, and (since 0.1.76, when it was found to be a third) as_cplx,
+which now reads through as_double — abort with the word KINDTRAP instead of answering.
 For each builtin in doc/builtins.tsv it forms calls of one, two and three
 arguments from a small set of values of each kind (Bool, String, record,
 date, function, number, arrays and matrices of them, complex, dual, sparse,
