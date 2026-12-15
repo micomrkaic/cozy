@@ -1842,3 +1842,74 @@ ArviZ: 5e-14, as before.
 VERIFIED by tests/ref_fft.py against numpy.fft: every length 1 to 300, real
 and complex, both directions (1.8e-15); 65536, 65537, 99991, 100000, 98304
 (2e-15); a matrix, a column, padding and cutting; round trips.
+
+### 41.4 — interp1; fsolve, jacobian, fdjac; ode.cz — SHIPPED 0.1.79
+(the hole: "No interpolation, no ODE solver, no root finder for systems.")
+DECIDED, interpolation:
+  One builtin, interp1(x, y, xq[, method[, outside]]), kernel in interp.c.
+  Six methods: linear (default), nearest, previous, next, pchip, spline.
+  The two cubics are one evaluator on two sets of knot slopes
+  (Fritsch-Carlson; not-a-knot, by a tridiagonal solve WITH row exchanges,
+  since the not-a-knot rows are not diagonally dominant). spline is
+  not-a-knot because that is what Octave's spline and scipy's CubicSpline
+  return, so a user's old numbers reproduce. A tie of "nearest" goes to the
+  later knot (Octave's rule, not scipy's default).
+  Outside the range: nan. Not an error (one stray query among a million
+  would throw the rest away) and not the end value (numpy's rule, which
+  invents data). The fifth argument overrides: a number, or "extrap".
+  x must be increasing and is not sorted for the user: the refusal says how
+  (order), and says to average repeated points, which sorting cannot do.
+  A query that is a knot returns that knot's y under every method, exactly.
+  REJECTED for now: interp2, natural and clamped splines, complex y, dual
+  numbers through it (KNOWN_LIMITATIONS).
+DECIDED, systems of equations:
+  In Cozy, in optim.cz, on exact Jacobians: jacobian(f) joins grad and hess
+  in autodiff.cz (one dual pass per input). fsolve is Newton inside a trust
+  region with Powell's dogleg step; no Broyden updating, since an exact
+  Jacobian costs n passes and n is small here. The answer is minimize's
+  record, {x, fx, iters, converged}.
+  converged is max |f| <= tol (1e-10), or f zero to 13 digits against
+  abs(J) * abs(x), the size of its own terms. NOT "the Newton step is
+  negligible": that test was in the first draft and reported x = 0 as a
+  root of sqrt(x) + 1, whose derivative there is infinite and whose Newton
+  step is therefore zero (trap almanac, 0.1.79).
+  A trial point where f raises, or is complex or not finite, is outside the
+  domain: the step is refused and the region shrinks. Economics is full of
+  x^0.3; without this the first negative trial price ended the solve with
+  "ordering comparison is undefined for Complex".
+  One unknown: f takes and returns a number (mcmc.metropolis's rule).
+  fdjac(f), central differences, for an f duals cannot enter; opts.jac
+  takes it or any function.
+  OVERRIDE recorded: atan2 and hypot now differentiate (dual and
+  hyper-dual). They refused, by an earlier ruling that a function which
+  cannot carry the derivative must not drop it; the ruling stands, the
+  refusal was simply never replaced by the derivative. Found because the
+  third standard test system (helical valley) has an angle in it.
+DECIDED, differential equations:
+  A package in Cozy, ode.cz: ode45 (Dormand-Prince 5(4)) and ode23s
+  (Shampine-Reichelt Rosenbrock 2(3)) behind one driver. Octave's names,
+  because those are the names its users will type.
+  ode45 is scipy's RK45 rule for rule (first step, error norm, safety
+  factor, growth limits, Shampine's fourth-order interpolant), so that the
+  reference check is "the same steps", not "close": 18 runs, the same step
+  and evaluation counts in each.
+  tspan with more than two entries returns the solution AT those times from
+  the continuous extension; the solver never shortens a step to hit one.
+  A failure (step shrunk to nothing; maxsteps) raises, with where it
+  stopped, and the ode45 message names ode23s. It does not return a partial
+  solution with a flag: a truncated trajectory plots like a finished one.
+  In Cozy and not C: the derivative of a solution by a parameter is then a
+  dual pass (errors and steps are judged on value parts, od_mag, so the
+  steps are the same with and without the derivative), and complex
+  equations work in ode45.
+  ode23s takes its Jacobian by jacobian() and df/dt by a dual in t; one
+  inverse per step, three products. Second order, as Octave's.
+  REJECTED for now: events, a higher-order stiff method, mass matrices.
+VERIFIED: tests/ref_interp.py (scipy; 120 knot sets x 6 methods x 3
+treatments of the outside; steps exact, cubics to 2e-12), tests/ref_solve.py
+(MINPACK's test systems, 22 runs; judged by Python's own copy of each
+system), tests/ref_ode.py (RK45 step for step; Radau to 1e-12 for the stiff
+ones; a parameter derivative against a central difference of DOP853).
+ALSO FOUND: as_dual and as_hdual were not total (as_hdual of a Dual read its
+bits as an integer); map_binary refused strings as "min/max" on behalf of
+fifteen builtins. Both fixed.

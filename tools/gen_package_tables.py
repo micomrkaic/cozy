@@ -153,6 +153,12 @@ SPECS = {
     ("intersect(a, b)",  "intersect([\"x\", \"y\"], [\"y\", \"z\"])"),
     ("setdiff(a, b)",    "setdiff([3, 1, 3, 2], [2, 9])"),
   ]),
+  "ode": ("load(\"packages/ode.cz\"); format(6)", [
+    ("ode45(f, tspan, y0)",       "ode45(fn t, y -> -y, [0, 1, 2], 1).y'"),
+    ("ode45(f, tspan, y0, opts)", "format(9); ode45(fn t, y -> -y, [0, 1, 2], 1, {rtol = 1e-10, atol = 1e-12}).y'"),
+    ("ode23s(f, tspan, y0)",      "format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0).y'"),
+    ("ode23s(f, tspan, y0, opts)", "format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0, {jac = fn t, y -> -1000}).y'"),
+  ]),
   "fred": ("load(\"packages/fred.cz\"); let o = {dir = \"tests/data/fred\"}", [
     ("fred.download(id, opts)", "fred.download(\"gdpc1\", o)"),
     ("fred.series(id, opts)",   "fred.series(\"ICSA\", o).freq"),

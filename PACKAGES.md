@@ -5,7 +5,8 @@
 *The standard packages that ship with Cozy: probability distributions and MCMC,
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,
-symbolic differentiation, time series, DSGE models, nowcasting, FRED data, and a guided tour — all written in Cozy itself.*
+symbolic differentiation, time series, DSGE models, nowcasting, FRED data, systems of equations,
+differential equations, and a guided tour — all written in Cozy itself.*
 
 A package is a file of `let` definitions; `load("packages/name.cz")` runs it
 in the current session and its bindings persist. Records of closures act as
@@ -803,6 +804,16 @@ cozy> hess(fn x -> x[1] * x[2]^2)([2.0; 3.0])
 [0, 6; 6, 4]
 ```
 
+`jacobian(f)` is the same for a function with several outputs: the
+matrix whose entry (i, j) is the derivative of output i by input j, one
+dual pass per input. It is what `fsolve` and `ode23s` run on.
+
+```
+cozy> load("packages/autodiff.cz")
+cozy> jacobian(fn x -> [x[1] * x[2]; x[1] + x[2]^2])([3.0; 2.0])
+[2, 3; 1, 4]
+```
+
 **Discussion.** The Rosenbrock gradient vanishing at `[1; 1]` is the
 textbook minimum, found here without a single hand-written derivative.
 `grad` seeds one coordinate direction per pass with `dual(x, e_i)`, and
@@ -843,7 +854,57 @@ cozy> minimize_newton(fn x -> sum(x .* ([3.0, 1.0; 1.0, 2.0] * x)) - sum([1.0; 1
 1
 ```
 
-**Discussion.** The last transcript is a Cobb-Douglas utility maximum
+### Systems of equations: `fsolve`
+
+`fsolve(f, x0)` solves `f(x) = 0` for as many unknowns as equations,
+starting from `x0`: Newton's method on the exact Jacobian (dual numbers
+through `f`), inside a trust region, so that a start far from the root
+does not throw the iteration away as plain Newton does. It returns
+`{x, fx, iters, converged}`. Two markets whose prices clear each other:
+
+```
+cozy> load("packages/optim.cz")
+cozy> let excess = fn p -> [p[1]^(-0.5) * p[2]^0.2 - 1; p[1]^0.3 * p[2]^(-0.8) - 2]
+cozy> let r = fsolve(excess, [1.0; 1.0]); r.x
+[0.665156; 0.360835]
+cozy> r.converged
+true
+```
+
+`converged` is the field to read first. It is true when every equation is
+within `opts.tol` (1e-10) of zero, and false when the iteration has ended
+somewhere `|f|` cannot be reduced but is not zero, which is what a system
+with no solution gives:
+
+```
+cozy> load("packages/optim.cz")
+cozy> fsolve(fn x -> x^2 + 1, 3).converged
+false
+```
+
+With one unknown `f` takes and returns a number, as above. A step that
+would leave the domain of `f` (a negative price under a fractional power)
+is refused and shortened, so the equations need not be defined everywhere.
+
+An `f` that dual numbers cannot pass through — one that looks a value up in
+a table with `interp1`, or calls `fzero` or `integral` — needs its Jacobian
+from somewhere else: `fdjac(f)` takes it by central differences, and
+`opts.jac` accepts that or any function returning the matrix.
+
+```
+cozy> load("packages/optim.cz")
+cozy> let f = fn x -> interp1([0, 1, 2], [-1, 0.5, 3], x)
+cozy> format(6); fsolve(f, 0.3, {jac = fdjac(f)}).x
+0.666667
+```
+
+Checked on the test systems of Moré, Garbow and Hillstrom against MINPACK
+(`tests/ref_solve.py`): from every start where MINPACK finds a root
+`fsolve` finds one, in 3 to 41 Jacobians, and where it reports no root
+(Freudenstein and Roth's system from its standard start) MINPACK ends at
+the same point.
+
+**Discussion.** The Cobb-Douglas transcript is a utility maximum
 on a budget line — the constrained maximization the design was scoped
 around — and `[1.8; 2.8]` is the analytic answer `(a m / p, b m / q)`
 to the digits shown, with no hand-written derivative or Lagrangian
@@ -1353,7 +1414,104 @@ answered with "no").
 | `intersect(a, b)` | `intersect(["x", "y"], ["y", "z"])` | `["y"]` |
 | `setdiff(a, b)` | `setdiff([3, 1, 3, 2], [2, 9])` | `[1, 3]` |
 
-## 17. fred.cz — economic data from FRED, into a nowcasting panel
+## 17. ode.cz — differential equations
+
+Initial value problems: `y' = f(t, y)` from a known `y(t0)`. Two solvers
+with one calling convention.
+
+- `ode45(f, tspan, y0)` is the one to try first: the explicit
+  Dormand-Prince pair of orders 5 and 4, the method behind Octave's `ode45`
+  and SciPy's `RK45`.
+- `ode23s(f, tspan, y0)` is for **stiff** problems, the ones where `ode45`
+  crawls: some part of the solution decays so fast that an explicit method
+  must take tiny steps to stay stable long after that part has died away.
+  It is a Rosenbrock method (Octave's `ode23s`): every step solves a linear
+  system with the Jacobian of `f`, which Cozy takes exactly by dual
+  numbers.
+
+`f` takes the time and the state, a column, and returns the derivative as
+a column (with one unknown, a number in and a number out). Both solvers
+choose their own steps to keep the error of each within
+`opts.atol + opts.rtol * |y|` (1e-9 and 1e-6), and return
+`{t, y, steps, rejected, evals}`: `t` a column of times and `y` a row for
+each.
+
+```
+cozy> load("packages/ode.cz")
+cozy> let s = ode45(fn t, y -> -y, [0, 1], 1); [s.steps, numel(s.t)]
+[6, 7]
+cozy> format(6); ode45(fn t, y -> [y[2]; -y[1]], [0, 1, 2, 3], [0; 1]).y
+[0.00000, 1.00000; 0.841471, 0.540302; 0.909297, -0.416147; 0.141120, -0.989992]
+```
+
+`tspan = [t0, t1]` returns every step the solver took, which is what a
+plot wants. More than two times returns the solution at exactly those
+times, the sine and cosine at 1, 2 and 3 above. The solver does not stop
+at them: each step carries a formula for the solution inside it, so asking
+for a thousand output times costs no extra steps. Times may also run
+backwards.
+
+Van der Pol's oscillator with a damping of 1000 is the standard stiff
+problem. `ode45` gives up on it and says why; `ode23s` crosses the whole
+interval:
+
+```
+cozy> load("packages/ode.cz")
+cozy> let vdp = fn t, y -> [y[2]; 1000 * (1 - y[1]^2) * y[2] - y[1]]
+cozy> let r = try(fn -> ode45(vdp, [0, 3000], [2; 0])); r.ok
+false
+cozy> contains(r.error, "the problem may be stiff: try ode23s")
+true
+cozy> let s = ode23s(vdp, [0, 3000], [2; 0]); format(4); s.y[numel(s.t), 1]
+-1.511
+```
+
+(`ode45` stops after its 100000 steps with `t` at 99 of the 3000, about a
+second in; `ode23s` takes some 9000 steps and a tenth of a second. The
+value from SciPy's Radau method run to 1e-12 is -1.51060694.)
+
+`ode45` is written on the matrix operations, so dual numbers pass through
+it: the derivative of a solution with respect to a parameter of the
+equation, or to the starting value, is one more solve. Here the decay rate
+`p` of `y' = -p y`; the exact derivative of `y(1) = exp(-p)` is `-exp(-p)`:
+
+```
+cozy> load("packages/ode.cz")
+cozy> let at1 = fn p -> ( let s = ode45(fn t, y -> -p * y, [0, 1], 1); s.y[numel(s.t)] )
+cozy> format(6); at1(dual(0.5, 1))
+0.606531-0.606530eps
+```
+
+Options are a record in the fourth place: `rtol`, `atol` (a number, or one
+per unknown), `hmax`, `h0` (the first step), `maxsteps` (100000), and for
+`ode23s` `jac`, a function of `(t, y)` returning the Jacobian, for an `f`
+that dual numbers cannot pass through. `y` may be complex in `ode45`.
+
+Two things to know about accuracy. The tolerances bound the error of each
+step, not of the answer, and errors add up along the way: over the test
+problems the answer of `ode45` was within 15 times `rtol` at the default
+tolerance, and within 170 times at `rtol = 1e-3`, where an oscillation
+that runs slightly early or late is wrong by much more than a step's
+worth. `ode23s` is a second-order method, and its answer is ten to a
+hundred times `rtol` away at tight tolerances (1e-6 where 1e-8 was
+asked): on a problem that is not stiff `ode45` is both cheaper and more
+accurate.
+
+Checked against SciPy (`tests/ref_ode.py`): `ode45` takes the same steps as
+`RK45`, the same number at the same times, in eighteen runs over six
+problems and three tolerances, and agrees with it to 1e-11 at requested
+times; `ode23s` agrees with Radau run to 1e-12 on Robertson's kinetics and
+a fast linear decay to within the tolerance asked, and on van der Pol at
+1000 to within thirty times it.
+
+| Function | Worked example | Result |
+|---|---|---|
+| `ode45(f, tspan, y0)` | `ode45(fn t, y -> -y, [0, 1, 2], 1).y'` | `[1.00000, 0.367879, 0.135335]` |
+| `ode45(f, tspan, y0, opts)` | `format(9); ode45(fn t, y -> -y, [0, 1, 2], 1, {rtol = 1e-10, atol = 1e-12}).y'` | `[1.00000000, 0.367879441, 0.135335283]` |
+| `ode23s(f, tspan, y0)` | `format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0).y'` | `[0.000, 0.5411, -0.4152]` |
+| `ode23s(f, tspan, y0, opts)` | `format(4); ode23s(fn t, y -> -1000 * (y - cos(t)), [0, 1, 2], 0, {jac = fn t, y -> -1000}).y'` | `[0.000, 0.5411, -0.4152]` |
+
+## 18. fred.cz — economic data from FRED, into a nowcasting panel
 
 FRED, the St. Louis Fed's database, holds most of the series a nowcast
 reads. `fred.series(id)` fetches one by its FRED id from the public CSV

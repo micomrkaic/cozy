@@ -70,10 +70,11 @@ release; its case law lives in LESSONS.md.
 
 ## Packages
 
-Fifteen standard packages, all written in Cozy itself (see PACKAGES.md;
+Eighteen standard packages, all written in Cozy itself (see PACKAGES.md;
 worked problems in BOOK.md): **autodiff** (exact derivatives: `d(f)` and
 `grad(f)` on dual numbers), **optim** (BFGS minimize/maximize, box bounds,
-constrained via augmented Lagrangian), **sparselin** (conjugate gradient and
+constrained via augmented Lagrangian; `fsolve` for systems of equations),
+**ode** (differential equations: `ode45`, and `ode23s` for stiff ones), **sparselin** (conjugate gradient and
 power iteration on sparse `S * v`), **dist** (probability distributions, continuous and discrete, and MCMC),
 **poly** (polynomials, fitting, exact calculus), **finance** (TVM, bonds,
 cash flows, dates), **astro** (sun, moon, and places), **rmt** (structured

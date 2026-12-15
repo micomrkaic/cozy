@@ -152,6 +152,7 @@
     "input"
     "int"
     "integral"
+    "interp1"
     "inv"
     "isfinite"
     "isinf"

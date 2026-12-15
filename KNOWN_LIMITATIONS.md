@@ -88,7 +88,8 @@ compiled.
   exact, and each pass costs about two evaluations of `f` (0.1.69), but k
   parameters are k passes: about 0.5 s for a Poisson likelihood with
   N = 20000 and k = 100, where the gradient written by hand takes 0.03 s.
-  `hess` makes k(k+1)/2 hyper-dual passes. Reverse mode (a tape), which
+  `hess` makes k(k+1)/2 hyper-dual passes, and `jacobian` k passes whatever
+  the number of outputs. Reverse mode (a tape), which
   gives a gradient for a few evaluations whatever k is, is not built
   (design entry 37).
 
@@ -125,6 +126,40 @@ compiled.
   half the spectrum, and no `fftshift`. A length that is not a power of two
   costs about six times as much (Bluestein's algorithm; under 128 the sum is
   taken directly), and needs about eight times the data in working memory.
+- **`interp1` is one-dimensional, real, and outside automatic
+  differentiation.** No interpolation on a grid in two variables; complex
+  `y` is refused (interpolate `real` and `imag`); and dual numbers do not
+  pass through it, so an objective that reads a table needs `fdjac` or a
+  gradient written by hand. `x` must already be increasing, with no
+  repeats. `"spline"` has the not-a-knot ends only (no natural or clamped
+  spline), and there is no smoothing spline.
+- **`fsolve` finds one root, of a square system, on a dense Jacobian.** Which
+  root depends on the start; it does not look for others. As many equations
+  as unknowns only (for more equations, minimize the sum of squares). Each
+  iteration costs one dual pass per unknown and a dense solve: fine for
+  tens of unknowns, slow for thousands. It does not scale the unknowns, so
+  a system whose variables differ by many orders of magnitude should be
+  rescaled by hand. `converged` is a statement about `|f|`: a function
+  that only approaches zero (`1 / x`) satisfies it far out.
+- **`ode45` and `ode23s` are the whole of ode.cz.** No event detection (stop
+  when a function of the solution crosses zero: integrate in pieces and
+  use `fzero` on an interpolant), no boundary value problems, no delay
+  equations, no implicit equations `M y' = f` or `F(t, y, y') = 0`.
+  `ode23s` is second order and its answer is ten to a hundred times `rtol`
+  away at tight tolerances; a stiff problem that needs eight digits needs
+  a higher-order implicit method (Radau, BDF), which is not built. It
+  inverts a dense n x n matrix every step and takes the Jacobian by n dual
+  passes: for hundreds of unknowns (a discretized PDE) it is slow. A
+  solver that fails raises an error and does not return the part of the
+  solution it had.
+- **Step sizes are not portable to the last digit.** An adaptive solver
+  sets each step from an error estimate that is a difference of nearly
+  equal numbers, so the order of a summation shows in it. Measured against
+  SciPy's `RK45` (the same formula, summed in another order): the same
+  number of steps in every run tried, a stiff problem at the stability
+  limit included (9066 steps in both), with step sizes equal to 10 digits
+  at the default tolerance and to between 5 and 10 at `rtol = 1e-10`. The
+  solution at a requested time agreed to 1e-11 throughout.
 - **The distributions take one `x` at a time.** `norm.pdf(x, 0, 1)` wants a
   scalar; over an array, `xs ~> (fn x -> norm.pdf(x, 0, 1))`. Quantiles
   with no closed form are roots of the CDF by `fzero` and are right to about

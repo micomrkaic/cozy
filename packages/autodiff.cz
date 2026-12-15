@@ -42,5 +42,22 @@ let hess = fn f -> fn x -> (
   H
 )
 
+# jacobian(f): the matrix of first derivatives of f: R^n -> R^m as a
+# function of x — entry (i, j) is the derivative of the i-th output by the
+# j-th input; one exact dual pass per input, each filling a column. The
+# engine under fsolve and ode23s.
+# e.g. jacobian(fn x -> [x[1] * x[2]; x[1] + x[2]^2])([3.0; 2.0]) %= [2, 3; 1, 4]
+let jacobian = fn f -> fn x -> (
+  let n = numel(x);
+  let c = dualeps(f(dual(x, ad_seed(x, 1))));
+  let m = numel(c);
+  let J = zeros(m, n);
+  J[:, 1] = reshape(c, m, 1);
+  for i = 2 : n do
+    J[:, i] = reshape(dualeps(f(dual(x, ad_seed(x, i)))), m, 1)
+  end;
+  J
+)
+
 # What the workspace gets; ad_seed stays in the package (design entry 40).
-export("d", "grad", "hess")
+export("d", "grad", "hess", "jacobian")

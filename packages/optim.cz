@@ -233,8 +233,142 @@ let maximize_newton = fn f, x0 -> (
   {x = r.x, fx = f(r.x), iters = r.iters, converged = r.converged}
 )
 
-# What the workspace gets; the op_ helpers stay in the package, and d, grad
-# and hess arrive from autodiff's own export (design entry 40).
+# internal: opts.k if the record has it, else the default.
+let op_opt = fn r, k, dflt -> if any(fields(r) == k) then getfield(r, k) else dflt end
+# internal: a number or an array of any shape as a column of Floats.
+let op_col = fn v -> if numel(v) == 1 then zeros(1, 1) + v else reshape(1.0 * v, numel(v), 1) end
+
+# internal: a user's Jacobian as an n x n matrix of Floats, or a refusal.
+let op_jac = fn M, n -> (
+  assert(numel(M) == n * n, "fsolve: opts.jac returned {} values for {} unknowns: it must be the {} x {} matrix of derivatives", numel(M), n, n, n);
+  if n == 1 then zeros(1, 1) + M else 1.0 * M end
+)
+
+# fdjac(f): the Jacobian of f by central differences, as a function of x —
+# for an f that dual numbers do not flow through (one that calls fzero,
+# integral or interp1, say). Good to about ten digits where jacobian(f) is
+# exact, at two evaluations of f per unknown. With one unknown f takes and
+# returns a number.
+# e.g. format(6); fdjac(fn x -> [x[1] * x[2]; x[1] + x[2]^2])([3.0; 2.0]) %= [2.00000, 3.00000; 1.00000, 4.00000]
+let fdjac = fn f -> fn x -> (
+  let n = numel(x);
+  let s = size(x);
+  let v = op_col(x);
+  let at = if n == 1 then (fn w -> op_col(f(w[1]))) else (fn w -> op_col(f(reshape(w, s[1], s[2])))) end;
+  let h = 6.0555e-6 * max(abs(v), 1);
+  let J = zeros(1, 1);
+  for i = 1 : n do
+    let e = zeros(n, 1);
+    e[i] = h[i];
+    let c = (at(v + e) - at(v - e)) / (2 * h[i]);
+    if i == 1 then (J = zeros(numel(c), n)) end;
+    J[:, i] = c
+  end;
+  J
+)
+
+# internal: are all entries real and finite? (A negative base under a
+# fractional power turns an f complex; a pole makes it inf.)
+let op_realfin = fn v -> all(imag(v) == 0) && all(isfinite(real(v)))
+
+# internal: the dogleg step inside a trust region of radius delta. pn is
+# the Newton step (have says whether there is one), pc the Cauchy step:
+# the minimizer of |F + J p| along the steepest-descent direction.
+let op_dogleg = fn pn, have, pc, delta -> (
+  if have && (op_norm(pn) <= delta) then return pn end;
+  let nc = op_norm(pc);
+  if nc >= delta then return (delta / nc) * pc end;
+  if !have then return pc end;
+  let dd = pn - pc;
+  let a = op_dot(dd, dd);
+  let b = 2 * op_dot(pc, dd);
+  let t = (-b + sqrt(b * b - 4 * a * (nc * nc - delta * delta))) / (2 * a);
+  pc + t * dd
+)
+
+# fsolve(f, x0): solve the n equations f(x) = 0 in n unknowns, from x0, by
+# Newton's method inside a trust region (Powell's dogleg: the Newton step
+# when it can be trusted, shading towards steepest descent on |f|^2 when it
+# cannot). The Jacobian is EXACT (dual numbers through f), so f must flow
+# duals; if it cannot, pass opts.jac = fdjac(f), or your own function of x.
+# x keeps the shape of x0; with one unknown f takes and returns a number.
+# converged is true when max |f(x)| <= opts.tol (1e-10), or f is zero to
+# 13 digits against the size of its own terms (equations in millions cannot
+# reach 1e-10). It is false at a point where |f| cannot be reduced but is
+# not zero: a local minimum of |f|, which a system without a solution
+# nearby will have. A trial point where f raises an error, or is complex or
+# not finite, counts as outside f's domain and the step is shortened. Gives
+# up after opts.maxit (200) Jacobians. Returns {x, fx, iters, converged}.
+# e.g. fsolve(fn x -> [x[1]^2 + x[2]^2 - 4; x[1] - x[2]], [1.0; 2.0]).x' %= [1.41421, 1.41421]
+# e.g. fsolve(fn x -> exp(x) - 2, 0).x %= 0.693147
+# e.g. fsolve(fn x -> x^2 + 1, 3).converged %= false
+let fsolve = fn f, x0, opts = {} -> (
+  let n = numel(x0);
+  let s = size(x0);
+  let tol = op_opt(opts, "tol", 1e-10);
+  let maxit = op_opt(opts, "maxit", 200);
+  assert(n >= 1, "fsolve: no unknowns (an empty starting point)");
+  assert((numel(tol) == 1) && (tol > 0), "fsolve: opts.tol must be a positive number");
+  assert((numel(maxit) == 1) && (maxit >= 1), "fsolve: opts.maxit must be at least 1");
+  let user = if n == 1 then (fn v -> v[1]) else (fn v -> reshape(v, s[1], s[2])) end;
+  let fc = fn v -> op_col(f(user(v)));
+  let given = any(fields(opts) == "jac");
+  let jc = if given then (fn v -> op_jac(opts.jac(user(v)), n)) else jacobian(fc) end;
+  let x = op_col(x0);
+  let F = fc(x);
+  assert(numel(F) == n, "fsolve: {} equations in {} unknowns: it needs as many of one as of the other (a least-squares fit is minimize of sum(f(x).^2))", numel(F), n);
+  assert(op_realfin(F), "fsolve: f is not real and finite at the starting point");
+  let phi = op_dot(F, F) / 2;
+  let delta = max(1, op_norm(x));
+  let iters = 0;
+  let converged = max(abs(F)) <= tol;
+  let stuck = false;
+  while !converged & !stuck & (iters < maxit) do
+    let J = jc(x);
+    let g = J' * F;
+    let gn = op_norm(g);
+    iters = iters + 1;
+    # zero to 13 digits against the size of its own terms: all that
+    # rounding leaves of a system whose equations are large numbers
+    if all(isfinite(J)) && (max(abs(F)) <= 1e-13 * max(abs(J) * abs(x))) then (converged = true) end;
+    if converged then (stuck = false) else (if !(gn > 0) then (stuck = true) else (
+      let Jg = J * g;
+      let pc = -(gn * gn / op_dot(Jg, Jg)) * g;
+      let nt = try(fn -> -(J \ F));
+      let pn = if nt.ok then nt.value else 0 * x end;
+      let have = nt.ok && all(isfinite(pn));
+      let accepted = false;
+      while !accepted & !stuck do
+        let p = op_dogleg(pn, have, pc, delta);
+        let pnorm = op_norm(p);
+        # a trial point where f raises, or is complex or not finite, is
+        # outside f's domain: the step is refused and the region shrinks
+        let ft = try(fn -> fc(x + p));
+        let inside = ft.ok && op_realfin(ft.value);
+        let Fn = if inside then real(ft.value) else F end;
+        let lin = F + J * p;
+        let phin = if inside then op_dot(Fn, Fn) / 2 else inf end;
+        let rho = (phi - phin) / (phi - op_dot(lin, lin) / 2);
+        if !(rho >= 0.25) then (delta = 0.25 * min(pnorm, delta))
+        else (if (rho > 0.75) & (pnorm >= 0.99 * delta) then (delta = 2 * delta) end) end;
+        if rho > 1e-4 then (
+          x = x + p;
+          F = Fn;
+          phi = phin;
+          accepted = true
+        ) else (
+          if delta <= 1e-15 * (1 + op_norm(x)) then (stuck = true) end
+        ) end
+      end;
+      if max(abs(F)) <= tol then (converged = true) end
+    ) end) end
+  end;
+  let xu = user(x);
+  {x = xu, fx = f(xu), iters = iters, converged = converged}
+)
+
+# What the workspace gets; the op_ helpers stay in the package, and d, grad,
+# hess and jacobian arrive from autodiff's own export (design entry 40).
 export("minimize", "maximize", "minimize_box", "maximize_box",
        "minimize_con_al", "minimize_con_nl", "minimize_con", "maximize_con",
-       "minimize_newton", "maximize_newton")
+       "minimize_newton", "maximize_newton", "fsolve", "fdjac")
