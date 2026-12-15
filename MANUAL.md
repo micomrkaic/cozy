@@ -732,6 +732,29 @@ Line numbers are relative to where each function was defined (its file
 line under `load`, its own line at the prompt). Deep recursion shows
 the first eight frames and counts the rest.
 
+**Carrying on after an error.** `try(f)` calls a function of no arguments
+and answers either way: a record `{ok, value, error, trace}`, where `ok`
+says which happened, `value` is what `f` returned, `error` is the message
+and `trace` the frames above. `try(f, default)` is shorter when the
+message is not wanted: the value, or the default. The call to protect is
+written inside the function, so a loop of a thousand fits survives the
+three that fail:
+
+```
+cozy> let fit = fn A -> chol(A)[1, 1];
+cozy> try(fn -> fit([4, 2; 2, 3]), nan)
+2
+cozy> try(fn -> fit([1, 2; 2, 1]), nan)
+nan
+cozy> let r = try(fn -> fit([1, 2; 2, 1])); r.ok
+false
+cozy> r.error
+"chol: matrix is not positive definite"
+```
+
+`error(r.error)` raises it again. An interrupt is not caught: Ctrl-C
+stops a loop of `try` like any other loop.
+
 ## 8. Arrays and matrices
 
 Matrix literals use `,` between columns and `;` between rows; every array is
@@ -1809,6 +1832,7 @@ cozy> clear("scatter"); who
 | `setfield(r, name, v)` | a new record with the field replaced or appended; r is untouched |
 | `error(msg) \| error(tmpl, ...)` | raise a runtime error (fmt-style template) |
 | `assert(cond) \| assert(cond, tmpl, ...)` | error unless cond is true |
+| `try(f) \| try(f, default)` | call f(), a function of no arguments, and answer whether or not it raises: try(f) gives {ok, value, error, trace} (value is null and error the message if it raised); try(f, default) gives the value, or default if it raised. Wrap the call to protect: try(fn -> fit(x)). An interrupt is not caught |
 | `version` | the interpreter version, as a string |
 | `buildinfo()` | build introspection -> {backend, version, built}; backend names the linear-algebra kernels |
 | `now` | current local date and time: {y, m, d, h, mi, s} |

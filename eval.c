@@ -3591,6 +3591,61 @@ static Value bi_save(Interp *I, Value *args, uint32_t n)
  * of the last statement is returned. The parsed program's arena and
  * source are retained for the session (function values may reference
  * them), exactly as load does. */
+static Value record4(const char *k1, Value v1, const char *k2, Value v2,
+                     const char *k3, Value v3, const char *k4, Value v4);
+/* try(f): call f(), and if it raises, answer instead of unwinding.
+ *
+ *   try(f)            {ok, value, error, trace}: ok says which happened;
+ *                     value is what f returned (null if it raised), error
+ *                     the message ("" if it did not), trace the frames the
+ *                     error passed through, as error reports print them.
+ *   try(f, default)   what f returned, or default if it raised.
+ *
+ * So a loop of a thousand fits survives the three that fail. f takes no
+ * arguments: the call to protect is written inside it, try(fn -> fit(d)).
+ * No grammar is involved (design entry 41.2: a builtin, because the syntax
+ * is inherited by contract and a function of a function says it all).
+ *
+ * How it is safe: an error is a longjmp to I->jmp, and every run of the VM
+ * between here and the raise has its own landing that releases its stack
+ * and re-raises to the one before (vm_run), as do the builtins that hold
+ * buffers across a callback. By the time control lands here everything
+ * below has been unwound exactly as if the error were going to the prompt.
+ *
+ * What it does not catch: an interrupt. Ctrl-C in the browser arrives as
+ * the error "interrupted" (natively it is a signal and never comes this
+ * way); a loop of try() that swallowed it could not be stopped. */
+static Value bi_try(Interp *I, Value *args, uint32_t n)
+{
+    Value f = args[0];
+    if (f.kind != VAL_CLOSURE && f.kind != VAL_BUILTIN)
+        runtime_error(I, "try: expected a function of no arguments, got %s — wrap the call: try(fn -> f(x))",
+                      type_name(f.kind));
+    if (f.kind == VAL_CLOSURE && as_clo(f)->chunk->nparams > as_clo(f)->chunk->ndefaults)
+        runtime_error(I, "try: the function takes %u argument(s); try calls it with none — wrap the call: try(fn -> f(x))",
+                      as_clo(f)->chunk->nparams - as_clo(f)->chunk->ndefaults);
+    if (f.kind == VAL_BUILTIN && as_blt(f)->min_arity > 0)
+        runtime_error(I, "try: %s takes arguments; try calls its function with none — wrap the call: try(fn -> %s(x))",
+                      as_blt(f)->name, as_blt(f)->name);
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        if (!strncmp(I->err, "interrupted", 11)) longjmp(I->jmp, 1);    /* not ours to swallow */
+        const char *nl = strchr(I->err, '\n');
+        size_t ml = nl ? (size_t)(nl - I->err) : strlen(I->err);
+        Value msg = val_string(I->err, (uint32_t)ml);
+        const char *tr = nl ? nl + 1 : "";
+        Value trace = val_string(tr, (uint32_t)strlen(tr));
+        I->had_error = false; I->err[0] = '\0';
+        if (n == 2) { value_release(msg); value_release(trace); return value_retain(args[1]); }
+        return record4("ok", val_bool(false), "value", val_null(), "error", msg, "trace", trace);
+    }
+    Value r = call_value(I, f, nullptr, 0);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    if (n == 2) return r;
+    return record4("ok", val_bool(true), "value", r, "error", val_string("", 0), "trace", val_string("", 0));
+}
+
 static EnvObj *pkg_env_named(const char *sel, uint32_t slen);
 static Value bi_eval_str(Interp *I, Value *args, uint32_t n)
 {
@@ -10759,6 +10814,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "load",    bi_load,    1, 1);
     def_builtin(e, "export",  bi_export,  1, UINT32_MAX);
     def_builtin(e, "eval",    bi_eval_str, 1, 2);
+    def_builtin(e, "try",     bi_try,     1, 2);
     def_builtin(e, "names",   bi_names,   0, 1);
     def_builtin(e, "input",   bi_input,   0, 1);
     def_builtin(e, "pause",   bi_pause,   0, 1);

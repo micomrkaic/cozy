@@ -1,0 +1,68 @@
+# try (0.1.77): call a function and answer instead of unwinding. A builtin, no grammar.
+try(fn -> 1 + 1)
+=> {ok = true, value = 2, error = "", trace = ""}
+try(fn -> chol([1, 2; 2, 1]))
+=> {ok = false, value = null, error = "chol: matrix is not positive definite", trace = "    in <fn> (line 1)"}
+# with a default: the value, or the default
+try(fn -> chol([1, 2; 2, 1]), nan)
+=> nan
+try(fn -> 42, nan)
+=> 42
+try(fn -> error("x"), "fallback")
+=> "fallback"
+# the message is error()'s, formatted; the trace is the frames, as an error report prints them
+let f = fn x -> error("bad x = {}", x); try(fn -> f(3)).error
+=> "bad x = 3"
+let f = fn x -> error("bad x = {}", x); strsplit(try(fn -> f(3)).trace, "in ") ~> trim
+=> ["", "f (line 1)", "<fn> (line 1)"]
+# what it is for: a loop that survives the iterations that fail
+let r = zeros(1, 5); for i = 1:5 do r[i] = try(fn -> (if mod(i, 2) == 0 then error("even") else i end), nan) end; r
+=> [1, nan, 3, nan, 5]
+let bad = 0; for i = 1:300 do (let r = try(fn -> (if mod(i, 3) == 0 then chol([1, 2; 2, 1]) else [1, 2] ~> (fn x -> x + nosuch) end)); bad = bad + (if r.ok then 0 else 1 end)) end; bad
+=> 300
+# errors from anywhere: a builtin's refusal, a name, a parse inside eval, a missing file, a reduction, a map, a package
+try(fn -> quantile("ab", [1, 2, 3])).error
+=> "quantile: p must be in [0, 1]"
+try(fn -> undefined_name).error
+=> "undefined name 'undefined_name'"
+try(fn -> eval("1 +")).error
+=> "eval: parse error at 1:4: expected an expression"
+try(fn -> sum[k = 1:10] (if k == 7 then error("seven") else k end)).error
+=> "seven"
+try(fn -> [1, 2, 3] ~> (fn x -> error("in map"))).error
+=> "in map"
+load("dist"); try(fn -> norm.cdf("a", 0, 1)).ok
+=> false
+load("optim"); try(fn -> minimize(fn x -> error("in the objective"), [0.0; 0.0])).error
+=> "in the objective"
+# after a caught error the session is as it was: the next error is the next error
+try(fn -> error("first")); 1 + "a"
+=> !arithmetic on non-numbers (Int, String)
+try(fn -> error("first")); 2 + 2
+=> 4
+# nested: the inner catch is the inner's; a rethrow is error(r.error)
+try(fn -> try(fn -> error("inner")).error).value
+=> "inner"
+try(fn -> error("outer: {}", try(fn -> error("inner")).error)).error
+=> "outer: inner"
+# running out of stack is an error like another
+let g = fn n -> g(n + 1); try(fn -> g(1)).error
+=> "call stack overflow"
+let deep = fn n -> if n == 0 then error("bottom") else deep(n - 1) end; try(fn -> deep(200)).error
+=> "bottom"
+# an interrupt is not an error to swallow (in the browser Ctrl-C arrives as this message)
+try(fn -> error("interrupted"))
+=> !interrupted
+try(fn -> error("interrupted"), 0)
+=> !interrupted
+# a function of no arguments, and try says how to make one
+try(5)
+=> !try: expected a function of no arguments, got Int — wrap the call: try(fn -> f(x))
+try(fn x -> x)
+=> !try: the function takes 1 argument(s); try calls it with none — wrap the call: try(fn -> f(x))
+try(sqrt)
+=> !try: sqrt takes arguments; try calls its function with none — wrap the call: try(fn -> sqrt(x))
+try(tic).ok
+=> true
+let r = try(fn -> 1); fields(r)'
+=> ["ok", "value", "error", "trace"]

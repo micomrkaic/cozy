@@ -179,6 +179,12 @@ compiled.
 
 ## Language features
 
+- **`try` catches; it does not undo.** What the function did before it
+  raised stays done: a variable it assigned keeps the new value, the random
+  stream has moved on, a file it wrote is written. An interrupt is not
+  caught at all. The trace keeps the first eight frames, as an error report
+  does.
+
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
   body, a pipe stage, or anywhere an expression is expected, with `let` bindings

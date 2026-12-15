@@ -1,5 +1,22 @@
 # Cozy changelog
 
+## 0.1.77 — try: carrying on after an error
+
+Piece 2 of design entry 41.
+
+### Added
+- **`try(f)`** calls a function of no arguments and answers whether or not
+  it raises: a record `{ok, value, error, trace}`. **`try(f, default)`**
+  answers the value, or the default if it raised. The call to protect is
+  written inside the function: `try(fn -> fit(draw), nan)`. A loop of a
+  thousand fits survives the three that fail.
+- No new syntax: `try` is a builtin, like `fzero` and `minimize`, which
+  also take your code as a function.
+- An interrupt is not caught, so Ctrl-C stops a loop of `try` as it stops
+  any loop. What the function did before raising is not undone.
+
+2893 goldens (2864); 210 builtins (209).
+
 ## 0.1.76 — pinv, rank, nullspace, expm; order, argmax, match; sets
 
 The first of eleven pieces (design entry 41: owner, "let's beef up the
