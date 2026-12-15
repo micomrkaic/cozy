@@ -1,5 +1,38 @@
 # Cozy changelog
 
+## 0.1.85 — reverse mode: a gradient from one evaluation
+
+Piece 10 of design entry 41.
+
+### Added
+- **`tapegrad(f, x)`**: the gradient of `f` at `x` in reverse mode. `f` is
+  evaluated once on values that record what is done to them, and the
+  record is played backwards: every partial derivative at once, for a few
+  evaluations of `f` however many variables there are.
+- **`grad` (autodiff.cz) uses it from 8 variables up**, and forward mode
+  below that or wherever the tape declines. Nothing that worked stops
+  working; the optimizers in optim.cz gain without a change. A Poisson
+  likelihood, 20000 observations and 100 coefficients: the gradient took
+  0.77 s and takes 0.02 s.
+
+### How it is built
+- No new kind. While a tape records, the eps part of a dual number names
+  a node of the record where it used to hold a number. The derivative
+  rules are not written a second time: each weight is asked of the
+  forward-mode code. An operation the tape was never taught makes a
+  refusal, not a wrong number.
+
+### Limits worth knowing
+- It raises (and `grad` falls back) on a derivative that is not finite,
+  and on `pmap`, `dual()` or another `tapegrad` inside `f`.
+- `hess` and `jacobian` are forward mode still.
+- Only the matrix product is recorded whole; long elementwise
+  computations cost the tape 5 to 50 evaluations of `f`.
+
+Checked against forward mode over every builtin and operator form
+(`tests/ref_tape.py`: 21984 expressions).
+3535 goldens (3482); 223 builtins (222).
+
 ## 0.1.84 — tensors
 
 Piece 9 of design entry 41.

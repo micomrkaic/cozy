@@ -316,6 +316,114 @@ static Arith arith_of(enum TokenKind op)
     }
 }
 
+/* ---- the tape (0.1.85; design entries 37 and 41.10): reverse mode ----------
+ * The eps part of a dual number is a linear functional of the inputs.
+ * Forward mode keeps its VALUE on one direction: a number, one pass for each
+ * input. While a tape is recording, the eps part is instead the NAME of a
+ * node, and every operation on duals records how its result's functional is
+ * made of its operands': a weight and a node for each. Played backwards from
+ * the result, the tape gives the derivative by every input at once.
+ *
+ * Nothing in the dual algebra is restated for this. The weights are asked of
+ * the algebra itself: the operation is run on its operands' values with a
+ * unit seed in each place in turn, in forward mode, and what comes out is
+ * the weight (tape_binary, tape_unary). So every operation that
+ * differentiates forward differentiates on the tape, to the same rule.
+ *
+ * And nothing depends on every operation having been taught about the tape.
+ * A name is a number of a form arithmetic does not produce (node + TAPE_TAG):
+ * code that combines eps parts as numbers, which is right in forward mode,
+ * makes of two names something that is not a name, and the next recorded
+ * operation refuses it. The gradient is then the forward pass's to compute
+ * (autodiff.cz's grad falls back). A missed case costs time, not an answer. */
+#define TAPE_TAG 0.41421356237309503
+#define TAPE_MAX 60000000u                 /* nodes: 1.4 GB of them */
+typedef struct { uint32_t p1, p2; double w1, w2; } TapeNode;
+typedef struct { uint32_t z0, m, k, n; Value a, b; } TapeBlock;      /* a matrix product, recorded whole */
+typedef struct Tape {
+    TapeNode *node; uint32_t count, cap;   /* node 0: no dependence on the inputs */
+    TapeBlock *blk; uint32_t nblk, capblk;
+    bool bad;                              /* a weight or a value that is not finite: forward mode decides those */
+} Tape;
+static Tape *g_tape;                       /* the tape that is recording, or null */
+
+static inline double tape_name(uint32_t id) { return id ? (double)id + TAPE_TAG : 0.0; }
+/* the node an eps part names; raises if it is not a name on this tape */
+static uint32_t tape_id(Interp *I, const Tape *t, double e)
+{
+    if (e == 0.0) return 0;
+    double f = floor(e);
+    if (f >= 1.0 && f < (double)t->count && e == f + TAPE_TAG) return (uint32_t)f;
+    runtime_error(I, "reverse mode: an operation on these values is not recorded on the tape");
+}
+static uint32_t tape_grow(Interp *I, Tape *t, uint32_t more)      /* room for `more` nodes; the first of them */
+{
+    if (more > TAPE_MAX || t->count > TAPE_MAX - more) runtime_error(I, "reverse mode: the tape is full (%u operations)", TAPE_MAX);
+    if (t->count + more > t->cap) {
+        uint32_t nc = t->cap;
+        while (nc < t->count + more) nc = nc < 1u << 30 ? nc * 2 : TAPE_MAX + 1;
+        t->node = realloc(t->node, (size_t)nc * sizeof *t->node);
+        if (!t->node) abort();
+        t->cap = nc;
+    }
+    uint32_t first = t->count;
+    t->count += more;
+    return first;
+}
+/* the functional w1 * e1 + w2 * e2, as a node; a combination of constants is a constant */
+static double tape_lin2(Interp *I, Tape *t, double w1, double e1, double w2, double e2)
+{
+    uint32_t p1 = tape_id(I, t, e1), p2 = tape_id(I, t, e2);
+    if (!p1 && !p2) return 0.0;
+    if ((p1 && !isfinite(w1)) || (p2 && !isfinite(w2))) t->bad = true;
+    uint32_t id = tape_grow(I, t, 1);
+    t->node[id] = (TapeNode){ p1, p2, p1 ? w1 : 0.0, p2 ? w2 : 0.0 };
+    return tape_name(id);
+}
+static void tape_free(Tape *t)
+{
+    for (uint32_t b = 0; b < t->nblk; b++) { value_release(t->blk[b].a); value_release(t->blk[b].b); }
+    free(t->blk); free(t->node); free(t);
+}
+
+static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b);
+/* a (op) b with a dual among them, while recording. The value and the two
+ * weights are the dual algebra's: the same operation, forward, with the seed
+ * in one operand and then the other. (The tape is put aside meanwhile. A
+ * raise in there leaves it aside, and the gradient that owns it notices.) */
+static Value tape_binary(Interp *I, Arith kind, Value a, Value b)
+{
+    Tape *t = g_tape;
+    Dual x = as_dual(a), y = as_dual(b);
+    uint32_t px = tape_id(I, t, x.e), py = tape_id(I, t, y.e);
+    g_tape = nullptr;
+    double v, wx = 0.0, wy = 0.0;
+    if (!px && !py) {                                  /* constants: no node, and the answer is forward mode's */
+        Value r = scalar_arith_k(I, kind, val_dual(x.v, 0.0), val_dual(y.v, 0.0));
+        g_tape = t;
+        return r;
+    }
+    Value r1 = scalar_arith_k(I, kind, val_dual(x.v, px ? 1.0 : 0.0), val_dual(y.v, 0.0));
+    if (r1.kind != VAL_DUAL) { g_tape = t; return r1; }
+    v = r1.as.d.v; wx = r1.as.d.e;
+    if (py) { Value r2 = scalar_arith_k(I, kind, val_dual(x.v, 0.0), val_dual(y.v, 1.0)); wy = r2.as.d.e; }
+    g_tape = t;
+    if (!isfinite(v)) t->bad = true;
+    return val_dual(v, tape_lin2(I, t, wx, x.e, wy, y.e));
+}
+/* f(v) for a function of one number, while recording: f of the value with a unit seed is the weight */
+static Value tape_unary(Interp *I, Value (*f)(Interp *, Value), Value v)
+{
+    Tape *t = g_tape;
+    uint32_t p = tape_id(I, t, v.as.d.e);
+    g_tape = nullptr;
+    Value r = f(I, val_dual(v.as.d.v, p ? 1.0 : 0.0));
+    g_tape = t;
+    if (r.kind != VAL_DUAL) return r;                  /* no derivative comes out of it forward either (floor, sign) */
+    if (!isfinite(r.as.d.v)) t->bad = true;
+    return val_dual(r.as.d.v, tape_lin2(I, t, r.as.d.e, v.as.d.e, 0.0, 0.0));
+}
+
 static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
 {
     /* entry 16: dates carry units. Date +- number -> Date; number + Date
@@ -424,6 +532,7 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
         break;
     }
     case 3: {                                        /* dual: eps^2 = 0 exactly */
+        if (g_tape) return tape_binary(I, kind, a, b);
         Dual x = as_dual(a), y = as_dual(b);
         switch (kind) {
         case AR_ADD: return val_dual(x.v + y.v, x.e + y.e);
@@ -799,6 +908,7 @@ FAST_PATH dual_ew_fast(Arith kind, Value a, Value b, uint32_t rows, uint32_t col
     size_t n = (size_t)rows * cols;
     int nc = dual_width(a, b);
     if (n == 0 || nc == 0) return false;
+    if (g_tape && nc == 2) return false;               /* recording: an element at a time, by the general path */
     if (kind == AR_LDIV) { Value t = a; a = b; b = t; kind = AR_DIV; }        /* a \ b is b / a */
     DualArg x, y;
     if (!dual_arg(a, nc, n, &x)) return false;
@@ -839,6 +949,7 @@ static bool dual_sum(const ArrObj *a, Value *out)
 {
     size_t n = (size_t)a->rows * a->cols;
     if (n == 0) return false;
+    if (g_tape && a->elt == ELT_DUAL) return false;
     if (a->elt == ELT_DUAL) {
         const Dual *d = (const Dual *)a->data;
         Dual s = { 0.0, 0.0 };
@@ -867,6 +978,7 @@ typedef bool (*HDualKernel)(Interp *I, const HDual *in, HDual *out, size_t n);
 {
     size_t nn = (size_t)a->rows * a->cols;
     if (nn == 0 || (a->elt == ELT_DUAL ? dk == nullptr : hk == nullptr)) return false;
+    if (g_tape && a->elt == ELT_DUAL) return false;
     Value out = val_array(a->elt, a->rows, a->cols);  /* pre-setjmp: the handler releases it */
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
     if (setjmp(I->jmp)) { value_release(out);
@@ -1084,6 +1196,7 @@ static const double *real_plane(const ArrObj *a, size_t n, double **own)
     bool xd = x->elt == ELT_DUAL, yd = y->elt == ELT_DUAL, xh = x->elt == ELT_HDUAL, yh = y->elt == ELT_HDUAL;
     int nc = (xd || yd) && !(xh || yh) ? 2 : (xh || yh) && !(xd || yd) ? 4 : 0;
     if (nc == 0 || !(xr || xd || xh) || !(yr || yd || yh)) return false;
+    if (g_tape && nc == 2) return false;               /* recording: planes of names are not planes of numbers */
     uint32_t m = x->rows, k = x->cols, nn = y->cols;
     size_t na = (size_t)m * k, nb = (size_t)k * nn, cells = (size_t)m * nn;
     if (cells == 0 || k == 0) return false;
@@ -1167,6 +1280,195 @@ static const double *real_plane(const ArrObj *a, size_t n, double **own)
     return r;
 }
 
+Value call_value(Interp *I, Value callee, Value *args, uint32_t n);
+/* ---- the tape, continued: the matrix product as one record, the backward
+ * pass, and tapegrad ---------------------------------------------------- */
+
+/* the value plane of a real or dual matrix (*own is to be freed) */
+static const double *tape_plane(const ArrObj *a, size_t n, double **own)
+{
+    *own = nullptr;
+    if (a->elt == ELT_FLOAT) return (const double *)a->data;
+    *own = malloc((n ? n : 1) * sizeof(double));
+    if (!*own) abort();
+    if (a->elt == ELT_INT) for (size_t q = 0; q < n; q++) (*own)[q] = (double)((const int64_t *)a->data)[q];
+    else                   for (size_t q = 0; q < n; q++) (*own)[q] = ((const Dual *)a->data)[q].v;
+    return *own;
+}
+/* A * B while recording, a dual matrix among them: the product of the
+ * values by the real kernel, m x n new nodes in a row, and one record that
+ * keeps the operands. The backward pass does Abar = Zbar B' and Bbar = A'
+ * Zbar, two more real products, where an element at a time would have put
+ * 2 m k n nodes on the tape. False: not this shape; the general path takes it. */
+static bool tape_matmul(Interp *I, Value a, Value b, Value *res)
+{
+    Tape *t = g_tape;
+    const ArrObj *x = as_arr(a), *y = as_arr(b);
+    bool xr = x->elt == ELT_INT || x->elt == ELT_FLOAT, yr = y->elt == ELT_INT || y->elt == ELT_FLOAT;
+    bool xd = x->elt == ELT_DUAL, yd = y->elt == ELT_DUAL;
+    if (!(xd || yd) || !(xr || xd) || !(yr || yd)) return false;
+    uint32_t m = x->rows, k = x->cols, n = y->cols;
+    size_t na = (size_t)m * k, nb = (size_t)k * n, cells = (size_t)m * n;
+    if (cells == 0 || k == 0 || cells > TAPE_MAX) return false;
+    if (xd) for (size_t q = 0; q < na; q++) (void)tape_id(I, t, ((const Dual *)x->data)[q].e);
+    if (yd) for (size_t q = 0; q < nb; q++) (void)tape_id(I, t, ((const Dual *)y->data)[q].e);
+    uint32_t z0 = tape_grow(I, t, (uint32_t)cells);    /* (the last thing here that can raise) */
+    memset(t->node + z0, 0, cells * sizeof *t->node);
+    double *ownx, *owny;
+    const double *A = tape_plane(x, na, &ownx), *B = tape_plane(y, nb, &owny);
+    Value out = val_array(ELT_DUAL, m, n);
+    Dual *o = (Dual *)as_arr(out)->data;
+    double *C = malloc(cells * sizeof *C);
+    if (!C) abort();
+    gemm_real(A, B, C, m, k, n);
+    for (size_t q = 0; q < cells; q++) {
+        if (!isfinite(C[q])) t->bad = true;
+        o[q] = (Dual){ C[q], tape_name(z0 + (uint32_t)q) };
+    }
+    free(C); free(ownx); free(owny);
+    if (t->nblk == t->capblk) {
+        t->capblk = t->capblk ? t->capblk * 2 : 8;
+        t->blk = realloc(t->blk, t->capblk * sizeof *t->blk);
+        if (!t->blk) abort();
+    }
+    t->blk[t->nblk++] = (TapeBlock){ z0, m, k, n, value_retain(a), value_retain(b) };
+    *res = out;
+    return true;
+}
+static void tape_block_back(const TapeBlock *B, double *adj)
+{
+    const ArrObj *x = as_arr(B->a), *y = as_arr(B->b);
+    uint32_t m = B->m, k = B->k, n = B->n;
+    size_t na = (size_t)m * k, nb = (size_t)k * n;
+    const double *zbar = adj + B->z0;
+    double *ownx, *owny;
+    const double *Av = tape_plane(x, na, &ownx), *Bv = tape_plane(y, nb, &owny);
+    if (x->elt == ELT_DUAL) {                          /* Abar = Zbar B' */
+        double *bt = malloc(nb * sizeof *bt), *abar = malloc(na * sizeof *abar);
+        if (!bt || !abar) abort();
+        for (uint32_t i = 0; i < k; i++) for (uint32_t j = 0; j < n; j++) bt[(size_t)j * k + i] = Bv[(size_t)i * n + j];
+        gemm_real(zbar, bt, abar, m, n, k);
+        const Dual *d = (const Dual *)x->data;
+        for (size_t q = 0; q < na; q++) if (d[q].e != 0.0) adj[(uint32_t)d[q].e] += abar[q];
+        free(bt); free(abar);
+    }
+    if (y->elt == ELT_DUAL) {                          /* Bbar = A' Zbar */
+        double *at = malloc(na * sizeof *at), *bbar = malloc(nb * sizeof *bbar);
+        if (!at || !bbar) abort();
+        for (uint32_t i = 0; i < m; i++) for (uint32_t j = 0; j < k; j++) at[(size_t)j * m + i] = Av[(size_t)i * k + j];
+        gemm_real(at, zbar, bbar, k, m, n);
+        const Dual *d = (const Dual *)y->data;
+        for (size_t q = 0; q < nb; q++) if (d[q].e != 0.0) adj[(uint32_t)d[q].e] += bbar[q];
+        free(at); free(bbar);
+    }
+    free(ownx); free(owny);
+}
+/* adj[i] becomes the derivative of node `result` by node i, for every i */
+static void tape_back(const Tape *t, uint32_t result, double *adj)
+{
+    adj[result] = 1.0;
+    uint32_t bi = t->nblk;                             /* blocks lie in the order of their nodes */
+    for (uint32_t i = t->count; i-- > 1; ) {
+        if (bi && i == t->blk[bi - 1].z0 + t->blk[bi - 1].m * t->blk[bi - 1].n - 1) {
+            const TapeBlock *B = &t->blk[--bi];
+            tape_block_back(B, adj);
+            i = B->z0;                                 /* (the loop steps below it) */
+            continue;
+        }
+        double a = adj[i];
+        const TapeNode *nd = &t->node[i];
+        if (nd->p1) adj[nd->p1] += nd->w1 * a;
+        if (nd->p2) adj[nd->p2] += nd->w2 * a;
+    }
+}
+/* the call of f, guarded: whatever it raises, the tape is put away first */
+static Value tape_call(Interp *I, Value f, Value *x, Tape *t)
+{
+    jmp_buf saved;
+    memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        g_tape = nullptr;
+        tape_free(t);
+        value_release(*x);
+        longjmp(I->jmp, 1);
+    }
+    g_tape = t;
+    Value r = call_value(I, f, x, 1);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    return r;
+}
+/* tapegrad(f, x): the gradient of f: R^n -> R at x by one recorded evaluation
+ * of f and one pass back over the record, whatever n is. A column, as
+ * grad's. It raises where reverse mode cannot answer (a derivative that is
+ * not finite, an operation the tape does not reach, a tape already
+ * recording): the forward pass can, and autodiff.cz's grad turns to it. */
+static Value bi_tapegrad(Interp *I, Value *args, uint32_t nargs)
+{
+    (void)nargs;
+    Value f = args[0], x0 = args[1];
+    if (f.kind != VAL_CLOSURE && f.kind != VAL_BUILTIN)
+        runtime_error(I, "tapegrad: the first argument is a function of x, got %s", type_name(f.kind));
+    bool num = x0.kind == VAL_INT || x0.kind == VAL_FLOAT;
+    if (!num && !(is_array(x0) && (as_arr(x0)->elt == ELT_INT || as_arr(x0)->elt == ELT_FLOAT)))
+        runtime_error(I, "tapegrad: x must be a real number or a real array, got %s%s",
+                      is_array(x0) ? "an array of " : "", is_array(x0) ? elt_name(as_arr(x0)->elt) : type_name(x0.kind));
+    size_t n = num ? 1 : (size_t)as_arr(x0)->rows * as_arr(x0)->cols;
+    if (n == 0) runtime_error(I, "tapegrad: x is empty");
+    if (n >= TAPE_MAX) runtime_error(I, "tapegrad: x has too many elements");
+    if (g_tape) runtime_error(I, "reverse mode: a tape is already recording");
+    Tape *t = calloc(1, sizeof *t);
+    if (!t) abort();
+    t->cap = (uint32_t)(n + 1) * 4 > 4096 ? (uint32_t)(n + 1) * 4 : 4096;
+    t->node = calloc(t->cap, sizeof *t->node);
+    if (!t->node) abort();
+    t->count = (uint32_t)n + 1;                        /* nodes 1..n are the elements of x */
+    Value x;
+    if (num) x = val_dual(as_double(x0), tape_name(1));
+    else {
+        const ArrObj *a = as_arr(x0);
+        x = val_array(ELT_DUAL, a->rows, a->cols);
+        for (size_t q = 0; q < n; q++)
+            ((Dual *)as_arr(x)->data)[q] = (Dual){ as_double(arr_get(a, q)), tape_name((uint32_t)q + 1) };
+    }
+    Value r = tape_call(I, f, &x, t);
+    value_release(x);
+    const char *why = nullptr;
+    uint32_t result = 0;
+    char whybuf[160];
+    if (g_tape != t) why = "reverse mode: the recording was interrupted by an error caught inside the function";
+    g_tape = nullptr;
+    if (!why) {
+        if (r.kind == VAL_DUAL) {
+            double f0 = floor(r.as.d.e);
+            if (r.as.d.e == 0.0) result = 0;
+            else if (f0 >= 1.0 && f0 < (double)t->count && r.as.d.e == f0 + TAPE_TAG) result = (uint32_t)f0;
+            else why = "reverse mode: an operation on these values is not recorded on the tape";
+        } else if (r.kind != VAL_INT && r.kind != VAL_FLOAT) {
+            snprintf(whybuf, sizeof whybuf, "tapegrad: the function must return a number, got %s", type_name(r.kind));
+            why = whybuf;
+        }
+        if (!why && t->bad) why = "reverse mode: a value or a derivative along the way is not finite";
+    }
+    value_release(r);
+    Value out = val_null();
+    if (!why) {
+        out = val_array(ELT_FLOAT, (uint32_t)n, 1);
+        double *g = (double *)as_arr(out)->data;
+        if (result) {
+            double *adj = calloc(t->count, sizeof *adj);
+            if (!adj) abort();
+            tape_back(t, result, adj);
+            for (size_t q = 0; q < n; q++) { g[q] = adj[q + 1]; if (!isfinite(g[q])) why = "reverse mode: the gradient is not finite"; }
+            free(adj);
+        }
+    }
+    tape_free(t);
+    if (why) { value_release(out); runtime_error(I, "%s", why); }
+    if (num) { double d = ((const double *)as_arr(out)->data)[0]; value_release(out); return val_float(d); }
+    return out;
+}
+
 static Value matmul(Interp *I, Value a, Value b)
 {
     ArrObj *x = as_arr(a), *y = as_arr(b);
@@ -1212,6 +1514,7 @@ static Value matmul(Interp *I, Value a, Value b)
         return out;
     }
     Value dres;
+    if (g_tape && tape_matmul(I, a, b, &dres)) return dres;
     if (matmul_dual(x, y, &dres)) return dres;
     if ((xa_num || x->elt == ELT_COMPLEX) && (ya_num || y->elt == ELT_COMPLEX)) {
         Cplx *Az = malloc((((size_t)m * k) != 0 ? (size_t)m * k : 1) * sizeof *Az);
@@ -2682,13 +2985,17 @@ static Value map_unary(Interp *I, Value v, Value (*f)(Interp *, Value))
         jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
         volatile size_t done = 0;
         if (setjmp(I->jmp)) array_build_abort(I, tmp, done, saved);   /* an element raised */
-        for (size_t k = 0; k < nn; k++) { Value e = arr_get(a, k); tmp[k] = f(I, e); done = k + 1; }
+        for (size_t k = 0; k < nn; k++) {
+            Value e = arr_get(a, k);
+            tmp[k] = g_tape && e.kind == VAL_DUAL ? tape_unary(I, f, e) : f(I, e);
+            done = k + 1;
+        }
         memcpy(I->jmp, saved, sizeof(jmp_buf));
         Value r = pack_array(tmp, nn, a->rows, a->cols);
         free(tmp);
         return r;
     }
-    return f(I, v);
+    return g_tape && v.kind == VAL_DUAL ? tape_unary(I, f, v) : f(I, v);
 }
 
 static void print_raw(Value v)
@@ -3149,6 +3456,7 @@ static Value sc_dual_make(Interp *I, Value a, Value b)
 static Value bi_dual(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
+    if (g_tape) runtime_error(I, "reverse mode: dual() seeds a forward pass, and a tape is recording");
     return map_binary(I, args[0], args[1], sc_dual_make);
 }
 static Value sc_dualval(Interp *I, Value v)
@@ -3164,7 +3472,12 @@ static Value sc_dualeps(Interp *I, Value v)
     runtime_error(I, "dualeps: expected a dual or real number, got %s", type_name(v.kind));
 }
 static Value bi_dualval(Interp *I, Value *args, uint32_t n) { (void)n; return map_unary(I, args[0], sc_dualval); }
-static Value bi_dualeps(Interp *I, Value *args, uint32_t n) { (void)n; return map_unary(I, args[0], sc_dualeps); }
+static Value bi_dualeps(Interp *I, Value *args, uint32_t n)
+{
+    (void)n;
+    if (g_tape) runtime_error(I, "reverse mode: dualeps reads a forward pass, and a tape is recording");
+    return map_unary(I, args[0], sc_dualeps);
+}
 
 /* ---- hyper-duals (entry 4a, Hessian increment) ---------------------------
  * hdual(x, s1, s2[, s12]) builds x + s1*eps1 + s2*eps2 (+ s12*eps1eps2),
@@ -3839,6 +4152,7 @@ static Value bi_pmap(Interp *I, Value *args, uint32_t nargs)
         W = args[2].as.i;
         if (W < 1 || W > 256) runtime_error(I, "pmap: the number of workers must be from 1 to 256, got %lld", (long long)W);
     }
+    if (g_tape) runtime_error(I, "reverse mode: pmap's workers would record on tapes of their own");
     Collect c;
     Value out;
     collect_begin_array(I, &c, val_null(), nullptr, args[1]);
@@ -10333,6 +10647,7 @@ static Value dual2(Interp *I, Value a, Value b, double g, double ga, double gb, 
                          ga * x.e12 + gb * y.e12 + gaa * x.e1 * x.e2 + gab * (x.e1 * y.e2 + x.e2 * y.e1) + gbb * y.e1 * y.e2);
     }
     Dual x = as_dual(a), y = as_dual(b);
+    if (g_tape) { if (!isfinite(g)) g_tape->bad = true; return val_dual(g, tape_lin2(I, g_tape, ga, x.e, gb, y.e)); }
     return val_dual(g, ga * x.e + gb * y.e);
 }
 static Value sc_atan2(Interp *I, Value y, Value x) {
@@ -12140,6 +12455,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "contract", bi_contract, 3, 4);
     def_builtin(e, "permute",  bi_permute,  2, 2);
     def_builtin(e, "ndims",    bi_ndims,    1, 1);
+    def_builtin(e, "tapegrad", bi_tapegrad, 2, 2);
     def_builtin(e, "coskew",   bi_coskew,   1, 1);
     def_builtin(e, "cokurt",   bi_cokurt,   1, 1);
     def_builtin(e, "linspace",bi_linspace,3, 3);

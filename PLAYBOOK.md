@@ -847,3 +847,17 @@ matrix, a 1x1 matrix as a number, a table of one row as a record), the
 way back in must accept it under the name it left with. Test the chain,
 not the call, and test it at the smallest size: extents of 1 are where
 two readings of one value part company.
+
+### Trap: a difference from zero, divided by zero (0.1.85)
+
+The reverse-mode reference compared two gradients by relative error and
+reported a disagreement of 1e-4 on demean(x). Both gradients were zero to
+rounding (1e-16 and 3e-16): the sum of a demeaned vector does not depend on
+x. A relative error with the reference in the denominator is noise over
+noise when the true answer is nothing.
+
+Law. A comparison of computed numbers needs a scale that comes from the
+problem (the size of the operands), not from the answer. State the measure
+as |a - b| <= rel * scale + abs, with both terms chosen, and include in
+the generated cases some whose true answer is exactly zero: they are the
+ones that test the measure.
