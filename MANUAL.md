@@ -247,8 +247,9 @@ Cozy has thirteen value kinds. The scalar kinds:
 
 And the compound kinds: `Array` (the 2-D numeric matrix — every array is
 rows x cols; a scalar is *not* a 1x1 array — `scalar(x)` crosses over), `Record` (`{x = 1, y = 2}`, fields
-via `.x`), `Function` (builtins and closures), and `Sparse` (CSR sparse
-matrices — see the sparse matrices section).
+via `.x`), `Function` (builtins and closures), `Sparse` (CSR sparse
+matrices — see the sparse matrices section), and `Tensor` (reals on three
+to eight axes — see the tensors section).
 
 The type discipline is strict rather than coercive: `Bool` does not silently
 become a number in arithmetic or comparison (`1 == true` errors), and mixing
@@ -1763,6 +1764,129 @@ cozy> lusolve(F, [1; 2; 3])
    1.44444 ]
 ```
 
+### Tensors
+
+An array has two axes. A `Tensor` has three to eight: real numbers, one
+for each combination of indices. It is a kind of its own, with a small
+algebra — make one, index it, add two of a shape, scale by a number,
+reorder the axes, take outer products, and contract — and one rule that
+keeps it small: **whatever is left with two axes or fewer is an ordinary
+matrix, column or number.** A slice of a tensor is a matrix like any
+other, and every function in this manual applies to it.
+
+```
+cozy> let T = tensor([2, 3, 4], 1 : 24);
+cozy> size(T)
+[2, 3, 4]
+cozy> T[2, 3, 4]
+24
+cozy> T[1, :, :]
+[  1   2   3   4
+   5   6   7   8
+   9  10  11  12 ]
+cozy> T[2, 3, :]'
+[21, 22, 23, 24]
+cozy> T[:, :, 1 : 2]
+2x3x2 tensor
+[1, :, :]
+[  1   2
+   5   6
+   9  10 ]
+[2, :, :]
+[ 13  14
+  17  18
+  21  22 ]
+```
+
+`tensor(dims)` is zeros; `tensor(dims, values)` takes the values row by
+row, the last index running fastest (as a matrix is written). An index is
+given for every axis. An Int takes one position and its axis is gone; a
+colon, a range, a list or a mask keeps the axis with what it selected.
+Two axes left make a matrix, one a column, none a number; three or more,
+a tensor still. Assignment takes a number (for everything selected) or a
+value of the shape the same indexing would return:
+
+```
+cozy> let T = tensor([2, 2, 2]);
+cozy> T[1, :, :] = [1, 2; 3, 4];
+cozy> T[2, :, :] = 10 * T[1, :, :];
+cozy> T[2, 2, 1]
+30
+```
+
+`T + S` and `T - S` want one shape; `T * 2`, `T / 2`, `T + 1` and `-T`
+act on every element. No other operator applies, and nothing broadcasts:
+the three functions below are the rest of the algebra.
+
+- `outer(a, b, ...)` is every product of one element from each argument,
+  on the axes of all of them in turn: two vectors give the matrix
+  `a * b'`, three a tensor of three axes.
+- `contract(A, B, i, j)` sums over axis `i` of `A` against axis `j` of
+  `B`; the result has `A`'s other axes, then `B`'s. A matrix product is
+  `contract(A, B, 2, 1)`. Vectors of Ints for `i` and `j` sum over
+  several pairs at once, and `contract(T, i, j)` is the trace of one
+  tensor over two of its own axes.
+- `permute(T, p)` reorders the axes: axis `k` of the result is axis
+  `p[k]` of `T` (what `'` does for a matrix).
+
+```
+cozy> let x = [1; 2; 3];
+cozy> let M = outer(x, x, x); size(M)
+[3, 3, 3]
+cozy> M[1, 2, 3]
+6
+cozy> let A = [1, 2; 3, 4]; let B = [5, 6; 7, 8];
+cozy> contract(A, B, 2, 1)
+[ 19  22
+  43  50 ]
+cozy> contract(M, [1; 1; 1], 3, 1)
+[  6  12  18
+  12  24  36
+  18  36  54 ]
+cozy> contract(M, 1, 2)'
+[14, 28, 42]
+cozy> size(permute(tensor([2, 3, 4]), [3, 1, 2]))
+[4, 2, 3]
+```
+
+To these functions a row or a column is a vector, with one axis, and a
+matrix has two. (Name axis 2 of a row or column and it is taken as the
+matrix it also is; this matters only where an extent is 1.)
+
+**Where they come from.** Two places, mainly. The third and fourth
+moments of several series are tensors: `coskew(X)` and `cokurt(X)` are
+to skewness and kurtosis what `cov(X)` is to variance, and a portfolio's
+third moment is the co-skewness contracted with the weights three times.
+
+```
+cozy> rng(7); let X = randn(500, 3) .^ 3;
+cozy> let w = [0.5; 0.3; 0.2];
+cozy> let M3 = coskew(X); size(M3)
+[3, 3, 3]
+cozy> let m3 = contract(contract(contract(M3, w, 3, 1), w, 2, 1), w, 1, 1)
+-8.60331
+cozy> let p = X * w; mean((p - mean(p)) .^ 3)
+-8.60331
+```
+
+And differentiation raises rank: the gradient of a function of several
+variables is a vector, its Hessian a matrix, and the next derivative has
+three axes. `third(f)` in autodiff.cz returns it (the exact Hessian,
+differenced once: about nine digits).
+
+```
+cozy> load("autodiff")
+cozy> let f = fn x -> x[1]^2 * x[2] * x[3];
+cozy> let T = third(f)([1.0; 2.0; 3.0]); size(T)
+[3, 3, 3]
+cozy> T[1, 1, 2]
+6
+```
+
+`ndims(x)` is the number of axes (2 for any array), `size(T)` the extent
+of each, `reshape(T, r, c)` the elements laid out as a matrix, and `save`
+writes a tensor as the call that makes it.
+
 ### State space: the Kalman smoother
 
 `ksmooth(Y, model[, opts])` smooths a linear Gaussian state-space model by
@@ -2025,12 +2149,12 @@ cozy> clear("scatter"); who
 | `system(cmd)` | run a shell command string; return its exit status |
 | `dis(f)` | disassemble a function's bytecode (compiler/VM introspection) |
 | `format / format(n) / format(mode, digits)` | number display: format(n) sets SIGNIFICANT digits; format("fixed", d) / format("sci", d) / format("auto", d) set the mode and digits explicitly; format() shows the current setting |
-| `size(x)` | [rows, cols] of x (a scalar is 1x1) |
+| `size(x)` | [rows, cols] of x (a scalar is 1x1); for a tensor, the extent of each of its axes |
 | `scalar(x)` | the element of a 1x1 array as a true scalar (a matrix product is always a matrix: u' * u is 1x1); a scalar passes through |
 | `int(x)` | a whole Float as an Int, a Bool as 1 or 0 (elementwise; an Int passes through). Never rounds: floor, ceil, round or trunc first — they give Floats, and dimensions and indices must be Int |
 | `float(x)` | an Int as a Float, a Bool as 1.0 or 0.0 (elementwise; Float, complex and dual pass through): float(x > 0) is the dummy variable |
 | `length(x)` | longest dimension of x (0 if empty) |
-| `numel(x)` | number of elements (rows*cols) |
+| `numel(x)` | number of elements (rows*cols; for a tensor, the product of its extents) |
 | `save("file.cz")` | write all variables and functions as reloadable source (restore with load) |
 | `body(f)` | print the source of a user-defined function |
 | `load("name" \| "file.cz")` | run a package or a library of definitions in the current session, quietly; bare names search packages/, $COZY_PATH, and beside the binary (a miss names every place tried). A file of plain definitions: its let-bindings persist and who groups them under the file. A package (a file with an export line, as every standard package is): the workspace gets the exported names only, see export. For a script that should show its work, run("file.cz") |
@@ -2131,7 +2255,7 @@ cozy> clear("scatter"); who
 | `eye(n)` | n-by-n identity matrix |
 | `diag(x)` | vector -> diagonal matrix; matrix -> its diagonal as a column |
 | `linspace(a, b, n)` | row of n points evenly spaced from a to b inclusive |
-| `reshape(A, r, c)` | reinterpret A's elements as r-by-c (row-major), element count must match |
+| `reshape(A, r, c)` | reinterpret A's elements as r-by-c (row-major), element count must match. A tensor may be given: its elements laid out as a matrix, the last index running fastest |
 | `repmat(A, m, n)` | A repeated in an m-by-n grid of copies |
 | `tile(v, A)` | v stretched to A's shape: a scalar, a row as wide as A or a column as tall (only scalars broadcast by themselves) |
 
@@ -2217,6 +2341,18 @@ cozy> clear("scatter"); who
 | `besselj(n, x)` | Bessel function of the first kind, integer order n |
 | `bessely(n, x)` | Bessel function of the second kind, integer order n (x > 0) |
 | `lgamma(x)` | log of \|gamma(x)\| (real, elementwise) |
+
+### tensor
+
+| Signature | Description |
+|---|---|
+| `tensor(dims) \| tensor(dims, values)` | a tensor: real numbers on 3 to 8 axes, with the extents in dims. Zeros, or the values (a real array or a tensor with as many elements, taken row by row, the last index running fastest; or one number for all). T[i, j, k] is an element; an Int index drops its axis and a colon or range keeps it, and what is left with two axes is a matrix, with one a column: T[1, :, :] is a matrix like any other. Tensors add to one of their own shape and scale by a number; see contract, outer, permute |
+| `contract(A, B, i, j) \| contract(T, i, j)` | sum over axis i of A against axis j of B (which must have one extent); the result has A's other axes, then B's. i and j may be vectors of Ints, to sum over several pairs at once. A and B are tensors, matrices or vectors: contract(A, B, 2, 1) of two matrices is A * B. With one operand, contract(T, i, j) is its trace over two of its own axes. A result with two axes is a matrix, with one a column, with none a number |
+| `outer(a, b, ...)` | the outer product: every product of one element from each argument, on the axes of all of them in turn. outer(u, v) of two vectors is the matrix u * v'; three vectors make a tensor of three axes. The arguments are vectors, matrices, tensors or numbers (2 to 8 of them, 8 axes at most) |
+| `permute(T, p)` | the axes of a tensor reordered: axis k of the result is axis p[k] of T (for a matrix this is the transpose, A') |
+| `ndims(x)` | how many axes x has: 3 to 8 for a tensor, 2 for an array (a matrix, a vector) or a sparse matrix, 0 for a number or anything else |
+| `coskew(X)` | the co-skewness tensor of the columns of X (rows are observations): element [i, j, k] is the mean of z_i * z_j * z_k, z being X less its column means. Three axes of n for n columns. A moment: divided by the number of rows. The third moment of the portfolio X * w is this contracted with w three times |
+| `cokurt(X)` | the co-kurtosis tensor of the columns of X (rows are observations): element [i, j, k, l] is the mean of z_i * z_j * z_k * z_l, z being X less its column means. Four axes of n for n columns; divided by the number of rows |
 
 ### Linear algebra
 

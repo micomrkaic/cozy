@@ -310,6 +310,40 @@ compiled.
     start. The answer is the same and nothing is faster.
   - *No Windows build*; under WSL it is Linux.
 
+- **A tensor is a small kind, on purpose.** Real numbers on 3 to 8 axes,
+  at most 100 million of them. It can be made, indexed, sliced, added to
+  one of its own shape, scaled by a number, permuted, built by `outer`
+  and contracted. That is all (design entry 6: "a deliberately minimal
+  algebra", and no broadcasting). In particular:
+  - *No elementwise product of two tensors, no comparison, no `abs`,
+    `sum` or `max` of one.* Every builtin not written for tensors refuses
+    one by type. The route to all of them is a slice, which is a matrix
+    (`T[1, :, :]`), or `reshape(T, 1, numel(T))`, which is every element
+    in a row.
+  - *Nothing with two axes is a tensor.* A slice, a contraction or an
+    outer product that leaves two axes returns a matrix, one a column,
+    none a number. So an array with one row or one column is a vector to
+    `outer` and `contract` (one axis), and a result of two axes that
+    happens to have an extent of 1 is read as a vector by the next call.
+    Naming axis 2 of such an operand in `contract` has it read as the
+    matrix it is; `outer` has no such door. It shows only at extents of
+    1.
+  - *Complex, dual and Int tensors do not exist.* The values are
+    doubles. A function cannot be differentiated through a tensor; that
+    is why `third` differences the Hessian (about nine digits) and is not
+    exact as `grad` and `hess` are.
+  - *Speed, measured (0.1.84, two cores).* `coskew` of 5000 x 30: 0.02
+    s; `cokurt` of 2000 x 20: 0.02 s (NumPy's einsum: 0.15 s and 1.0 s).
+    A contraction is two copies and one matrix product, so it is as fast
+    as the backend's product: 60 x 60 x 60 against itself over one pair
+    of axes, a result of 13 million numbers, takes 0.41 s on the
+    built-in kernels and 0.11 s on OpenBLAS (NumPy's tensordot: 0.05 s);
+    against a vector, 0.9 ms (NumPy: 0.04 ms). An element read in a loop
+    costs 60 ns and a write 150 ns: fill a tensor by slices
+    (`T[:, :, k] = A`), not by elements.
+  - *A tensor is not a result of `map` or `pmap`*, nor an element of an
+    array; a record holds one.
+
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
   body, a pipe stage, or anywhere an expression is expected, with `let` bindings

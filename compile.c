@@ -672,7 +672,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
         if (tgt->kind == AST_INDEX) {
             AstNode *name = tgt->as.call.callee;          /* parser guarantees AST_IDENT */
             uint32_t argc = tgt->as.call.args.count;
-            if (argc != 1 && argc != 2) compile_error(I, tgt, "arrays take 1 or 2 indices");
+            if (argc < 1 || argc > 8) compile_error(I, tgt, "arrays take 1 or 2 indices, a tensor up to 8");
             compile_node(I, cc, name);                    /* load the array */
             bool uses_end = false;
             for (uint32_t k = 0; k < argc; k++)
@@ -825,7 +825,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
 
     case AST_INDEX: {
         uint32_t argc = n->as.call.args.count;
-        if (argc != 1 && argc != 2) compile_error(I, n, "arrays take 1 or 2 indices");
+        if (argc < 1 || argc > 8) compile_error(I, n, "arrays take 1 or 2 indices, a tensor up to 8");
         compile_node(I, cc, n->as.call.callee);
         bool uses_end = false;
         for (uint32_t k = 0; k < argc; k++)

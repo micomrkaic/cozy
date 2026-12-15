@@ -15,7 +15,7 @@ which now reads through as_double — abort with the word KINDTRAP instead of an
 For each builtin in doc/builtins.tsv it forms calls of one, two and three
 arguments from a small set of values of each kind (Bool, String, record,
 date, function, number, arrays and matrices of them, complex, dual, sparse,
-empty, nan and inf, numbers too large for an int), and the operator and
+tensor, empty, nan and inf, numbers too large for an int), and the operator and
 assignment forms likewise. An expression may answer or refuse; what it may
 not do is trap, crash, draw a sanitizer report — or LEAK. Most of these calls
 are refused, so the sweep is also the test of the error paths: a builtin
@@ -56,6 +56,7 @@ ODD = [  # one or two values of each kind that is not a number
     '["a", "b"; "c", "d"]', "[date(2026, 1, 1), date(2026, 2, 1); date(2026, 3, 1), date(2026, 4, 1)]",
     "[1+2i, 3]", "[1+2i, 3; 4, 5i]", "[dual(1, 1), dual(2, 0)]", "zeros(0, 1)", "zeros(0, 0)", "[2.5]", "null",
     "[nan, 1.5, inf]", "-1", "0", "1e300", "sparse([1.0, 0; 0, 2])",
+    "tensor([2, 2, 2], 1 : 8)",        # 0.1.84: the tensor kind, which every builtin not written for it must refuse
 ]
 NUM = ["2", "1.5", "[1.5, 2.5, 3.5]", "[1.0, 2; 3, 4]", "[1, 2, 3]"]
 

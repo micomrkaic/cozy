@@ -869,6 +869,20 @@ cozy> jacobian(fn x -> [x[1] * x[2]; x[1] + x[2]^2])([3.0; 2.0])
 [2, 3; 1, 4]
 ```
 
+`third(f)` goes one order up: the tensor of third derivatives, three axes
+of `n`, element `[i, j, k]` the derivative by `x[i]`, `x[j]` and `x[k]`.
+There is no triple-dual number behind it; it is the exact Hessian
+differenced once along each coordinate, good to about nine digits. (The
+manual's tensors section says what can be done with the result.)
+
+```
+cozy> load("packages/autodiff.cz")
+cozy> let T = third(fn x -> x[1]^2 * x[2] * x[3])([1.0; 2.0; 3.0]); size(T)
+[3, 3, 3]
+cozy> T[1, 1, 2]
+6
+```
+
 **Discussion.** The Rosenbrock gradient vanishing at `[1; 1]` is the
 textbook minimum, found here without a single hand-written derivative.
 `grad` seeds one coordinate direction per pass with `dual(x, e_i)`, and

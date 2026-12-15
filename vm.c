@@ -55,7 +55,7 @@ typedef struct {
     Value     *stack;  uint32_t sp, cap;
     CallFrame *frames; uint32_t nframe, fcap;
     EnvObj    *globals;  /* the session's names: every variable that is not a slot */
-    int64_t   *end_dims; uint32_t end_sp, end_cap;  /* 'end' context: 2 dims per frame */
+    int64_t   *end_dims; uint32_t end_sp, end_cap;  /* 'end' context: END_W dims per frame */
     uint32_t  *marks;  uint32_t nmark, mcap;        /* loop-body sp bases (break/continue reset) */
     struct RedSlot *reds; uint32_t nred, cred;      /* inline reductions under way (OP_RED_*)    */
     void      *prev;   /* enclosing VM (nested vm_run), for backtraces */
@@ -285,6 +285,7 @@ static CallFrame *enter_closure(VM *st, Chunk *ch, Value closure, CloObj *clo, c
  * ask each->next for the next arguments, and call it again in this same run
  * (nrt.h); the value returned is then null. */
 /* the browser REPL's interrupt check (wasm_api.c); null elsewhere */
+#define END_W 8                 /* index positions `end` is kept for: TEN_MAX_RANK */
 int (*cozy_interrupt_poll)(void) = nullptr;
 #ifdef __EMSCRIPTEN__
 static uint32_t vm_tick;
@@ -854,27 +855,29 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
         case OP_END_PUSH: {
             uint8_t argc = RD_U8();
             Value tgt = PEEK(0);                       /* the just-compiled target */
-            int64_t d0 = 1, d1 = 1;
+            /* what `end` means at each index position: END_W of them a level (a tensor has up to 8 axes) */
+            int64_t d[END_W] = { 1, 1, 1, 1, 1, 1, 1, 1 };
             if (tgt.kind == VAL_ARRAY) {
                 ArrObj *ta = as_arr(tgt);
-                if (argc == 1) { d0 = d1 = (int64_t)ta->rows * ta->cols; }
-                else           { d0 = ta->rows; d1 = ta->cols; }
+                if (argc == 1) { d[0] = d[1] = (int64_t)ta->rows * ta->cols; }
+                else           { d[0] = ta->rows; d[1] = ta->cols; }
             } else if (tgt.kind == VAL_STRING) {
-                d0 = d1 = (int64_t)((StrObj *)tgt.as.obj)->len;   /* s[end] */
+                d[0] = d[1] = (int64_t)((StrObj *)tgt.as.obj)->len;   /* s[end] */
+            } else if (tgt.kind == VAL_TENSOR) {
+                for (int k = 0; k < END_W; k++) d[k] = ((TenObj *)tgt.as.obj)->dims[k];
             }
             if (st->end_sp == st->end_cap) {
                 st->end_cap = st->end_cap ? st->end_cap * 2 : 8;
-                st->end_dims = realloc(st->end_dims, st->end_cap * 2 * sizeof *st->end_dims);
+                st->end_dims = realloc(st->end_dims, st->end_cap * END_W * sizeof *st->end_dims);
                 if (!st->end_dims) abort();
             }
-            st->end_dims[2 * st->end_sp]     = d0;
-            st->end_dims[2 * st->end_sp + 1] = d1;
+            memcpy(&st->end_dims[END_W * st->end_sp], d, sizeof d);
             st->end_sp++;
             break;
         }
         case OP_END_GET: {
             uint8_t dim = RD_U8();
-            PUSH(val_int(st->end_dims[2 * (st->end_sp - 1) + dim]));
+            PUSH(val_int(st->end_dims[END_W * (st->end_sp - 1) + dim]));
             break;
         }
         case OP_END_POP:

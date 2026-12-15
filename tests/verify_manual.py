@@ -66,6 +66,15 @@ for tag, b in blocks:
             ei += nl
         def canon(s):
             s = s.strip()
+            # a tensor on the screen (its extents, then its matrices under their leading indices) is, on
+            # one line, the call that makes it: the numbers are in the same order in both
+            m = re.match(r'^(\d+(?:x\d+)+) tensor\n', s)
+            if m:
+                nums = []
+                for line in s[m.end():].split('\n'):
+                    if not re.match(r'^\[(?:\d+, )*:, :\]$', line.strip()):
+                        nums += [q for q in re.split(r'[,\s]+', line.strip().strip('[]').strip()) if q]
+                return 'tensor([' + ', '.join(m.group(1).split('x')) + '], [' + ', '.join(nums) + '])'
             if s.startswith('[') and '\n' in s:
                 rows = [q.strip().strip('[]').strip() for q in s.split('\n')]
                 return '[' + '; '.join(', '.join(q.split()) for q in rows) + ']'

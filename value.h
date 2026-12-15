@@ -27,6 +27,7 @@ typedef enum : uint8_t {
     VAL_DATE,                       /* calendar date: days since 1970-01-01 UTC in a
                                        double (fractional part = time of day); entry 16 —
                                        display-typed, strict dimensional algebra */
+    VAL_TENSOR,                     /* N-dimensional array of reals, 3 to 8 axes (entries 6, 41.9) */
 } ValueKind;
 
 /* array element type — the numeric tower plus a logical (Bool) element */
@@ -60,6 +61,15 @@ typedef struct { Obj obj; EltType elt; uint32_t rows, cols; void *data; } ArrObj
  * ascending within each row, no explicit zeros stored. */
 typedef struct { Obj obj; EltType elt; uint32_t rows, cols, nnz;
                  uint32_t *rowptr; uint32_t *colind; void *vals; } SpObj;
+
+/* Tensor (design entries 6 and 41.9): reals on 3 to TEN_MAX_RANK axes,
+ * row-major (the last index runs fastest). A separate kind, never an array
+ * with more extents: every builtin that does not know tensors rejects one by
+ * type, and nothing about a matrix changed when this arrived. Anything of
+ * two axes or fewer is an array or a number: slicing and contraction hand
+ * those back as such, so a tensor never needs to be a matrix. */
+#define TEN_MAX_RANK 8
+typedef struct { Obj obj; uint32_t rank; uint32_t dims[TEN_MAX_RANK]; size_t n; double *data; } TenObj;
 
 typedef struct {
     Obj obj;
@@ -121,7 +131,7 @@ static inline bool kind_is_heap(ValueKind k)
 {
     switch (k) {
     case VAL_STRING: case VAL_ARRAY: case VAL_RECORD:
-    case VAL_CLOSURE: case VAL_BUILTIN: case VAL_SPARSE:
+    case VAL_CLOSURE: case VAL_BUILTIN: case VAL_SPARSE: case VAL_TENSOR:
         return true;
     default:
         return false;                 /* null, bool, int, float, complex, dual */
@@ -219,5 +229,9 @@ bool value_multiline(void);
 static inline bool   is_sparse(Value v) { return v.kind == VAL_SPARSE; }
 static inline SpObj *as_sp(Value v)      { return (SpObj *)v.as.obj; }
 Value val_sparse(EltType elt, uint32_t rows, uint32_t cols, uint32_t nnz);
+
+static inline bool    is_tensor(Value v) { return v.kind == VAL_TENSOR; }
+static inline TenObj *as_ten(Value v)    { return (TenObj *)v.as.obj; }
+Value val_tensor(uint32_t rank, const uint32_t *dims);    /* zeros */
 
 #endif
