@@ -2039,3 +2039,65 @@ wanted SET to 1.3e-11.
 MEASURED and written into KNOWN_LIMITATIONS: grids, a long tridiagonal
 system, and a random matrix that no ordering saves (SuperLU's times beside
 ours).
+
+### 41.8 — pmap: map in forked processes — SHIPPED 0.1.83
+RULED (owner): pmap by forked processes, not threads in the interpreter
+(its values are reference-counted without locks, its state is in statics).
+DECIDED:
+  pmap(f, xs[, workers]) IS map(f, xs). One sentence carries the design:
+  what it accepts, what it returns, what it refuses and in which words,
+  and the order in which a user sees printing, refusals and raises are
+  map's, because the results are put together by map's own Collect, in the
+  order of the elements, as they become complete in that order.
+  A worker is fork(): it has the session for nothing (the function, what it
+  captured, globals, packages), so nothing is serialized TO a worker and no
+  function ever has to be. Only results cross, and a result is what an
+  array holds, so the wire format is a tagged copy of memory between two
+  images of one program. No shared memory, no thread, no lock.
+  Elements are dealt round (k mod W). No queue, no stealing: a worker
+  needs no word from the parent after it starts, which is what makes the
+  parent a plain reader of pipes.
+  Random numbers: one draw from the session's generator, and each call
+  seeded from that draw and the element's POSITION (splitmix64 of base +
+  k * golden ratio). Not per worker: an answer that changed with the number
+  of cores would make every simulation unrepeatable on another machine.
+  What a call prints is captured in the worker and written by the parent in
+  element order: it then reaches the pager and an embedder's buffer, which
+  a worker's own stdout would not, and reads as map's output does.
+  A raise is reported as "pmap: element k: message", k the FIRST in element
+  order; workers past k are killed, workers before it are waited for (an
+  earlier raise would be the one to report).
+  Ctrl-C: SIGINT is blocked in the parent for the length of the job and
+  looked for ten times a second; the workers are killed and reaped, memory
+  freed, and only then is the signal let through.
+OVERRIDE of the plan's own line ("refuse politely in the browser"). Where
+there is nothing to fork (emscripten), and inside a worker, pmap makes the
+calls in sequence, each seeded as it would have been. Reason: a script
+with pmap in it then runs everywhere and gives the same numbers, the
+manual's transcripts and the goldens run in the wasm suite (which is how
+the forked and sequential paths are held to each other: 62 goldens, one
+answer), and a function that uses pmap inside can be handed to pmap. A
+refusal would have bought none of that. Owner's to overrule.
+EXTENSION of map, made because pmap is map: a row or a column returned for
+an element is one row of the answer (n x m). Without it a replication
+could return one number. A reduction (sum[k = ...], (x ~> f) |> r) still
+refuses arrays: sum of that matrix is one number, which is not what the
+line says. Records do not come back (no array of records: entry 41's
+NOT BUILT).
+FIXED IN PASSING, in map (found by reading Collect for the above): a
+complex among duals was stored as a dual (2i became 2eps); a date among
+numbers made dates of the numbers. Both are now refused, as the matrix
+literal refuses them.
+REJECTED:
+  threads                       ruled out above.
+  a worker pool kept between calls   state to go stale; fork is 0.3 ms.
+  dynamic scheduling            needs a channel to each worker; measure a
+                                job that suffers first.
+  sending closures to workers   fork already did.
+  streams per worker            answers would depend on the core count.
+CHECKED: tests/ref_pmap.py, pmap against map on generated cases (950
+comparisons: every kind, shape, raise and refusal; random jobs equal for
+1, 2, 3, 5 and all workers); it found one disagreement, in map (a Record
+among rows was called "a single value"). tests/run_pmap.py: output order,
+Ctrl-C at a terminal, an interrupt to the session alone, a killed worker,
+no worker left. Both validated by breaking the thing they check.

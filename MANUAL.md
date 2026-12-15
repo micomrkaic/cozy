@@ -511,7 +511,16 @@ own name.
 `(_ * _)` takes two arguments.
 
 **map.** `map(f, A)` applies `f` elementwise: `map((_ * 10), [1, 2, 3])` is
-`[10, 20, 30]`.
+`[10, 20, 30]`. The answer has the shape of `A`. When `f` returns a row or
+a column for each element, each becomes one row of the answer — `n`
+elements and `m` values each make an `n` x `m` matrix:
+
+```
+cozy> map(fn x -> [x, x^2], [1, 2, 3])
+[ 1  1
+  2  4
+  3  9 ]
+```
 
 **The pipe.** `x |> rhs` feeds a value forward. If `rhs` mentions `@`, the pipe
 binds `@` to `x` and evaluates `rhs`; if `rhs` is a bare callable, the pipe
@@ -754,6 +763,71 @@ cozy> r.error
 
 `error(r.error)` raises it again. An interrupt is not caught: Ctrl-C
 stops a loop of `try` like any other loop.
+
+### In parallel: `pmap`
+
+`pmap(f, A)` is `map(f, A)` with the calls shared among worker processes
+— one for each core, or as many as a third argument says. The answer is
+`map`'s; it arrives sooner when each call does real work. A simulation is
+the usual case: each replication returns its estimates as a row, and the
+rows come back as a matrix.
+
+```
+cozy> rng(1); let x = randn(200, 1) + 0.5;
+cozy> let boot = fn i -> ( let s = x[randi(200, 200, 1), 1]; [mean(s), std(s)] );
+cozy> let B = pmap(boot, 1 : 2000);
+cozy> size(B)
+[2000, 2]
+cozy> [std(B[:, 1]), std(x) / sqrt(200)]
+[0.0710411, 0.070559]
+cozy> rng(1); let x = randn(200, 1) + 0.5; all(all(pmap(boot, 1 : 2000, 1) == B))
+true
+```
+
+A worker starts as a copy of the session as it stands: `boot` reads `x`
+there exactly as it would in `map`, and so it is with every global, every
+captured value and every loaded package. Nothing has to be handed over.
+Four things follow from the workers being copies, and they are the whole
+of what there is to know.
+
+*What a call changes stays in its worker.* Only its result comes back: a
+number, a string, or a row or column of them. An assignment to a global
+made inside `f` is made to the worker's copy and is gone with it; under
+`map` the same assignment would stay. A function for `pmap` returns what
+it has to say.
+
+*Each call draws from a random stream of its own.* The stream is fixed by
+the session's generator and the element's position, so the answer is the
+same with one worker or sixteen, and the same tomorrow after the same
+`rng(seed)`. (`pmap` itself takes one draw from the session's stream. The
+numbers are not the ones `map` would have drawn: `map` hands the calls
+one stream in turn.) The last line above is the same job from the same
+seed on a single worker.
+
+*A call that raises ends the whole.* The error names the element — the
+first, in the order of the elements, whose call raised — and the workers
+that are past it are stopped. To let the rest go on, protect the call:
+
+```
+cozy> pmap(fn a -> chol([4, 2; 2, a])[2, 2], [3, 1, 0])
+error: pmap: element 2: chol: matrix is not positive definite
+cozy> pmap(fn a -> try(fn -> chol([4, 2; 2, a])[2, 2], nan), [3, 1, 0])
+[1.41421, nan, nan]
+```
+
+*What the calls print appears in the order of the elements*, whichever
+worker finishes first, and Ctrl-C stops them all.
+
+Starting the workers costs about a third of a millisecond, a few
+milliseconds in a session that holds tens of megabytes; each element costs
+about half a microsecond more than in `map`. So `pmap` pays when a call
+takes longer than that — a fit, a simulation, a solve — and loses to `map`
+on `fn x -> x^2`. With the OpenBLAS backend each worker keeps its linear
+algebra to one thread: the workers are the threads.
+
+In the browser there are no processes to start, and inside a worker a
+further `pmap` starts none: there the calls run one after another, each
+on the stream it would have had. The numbers are the same everywhere.
 
 ## 8. Arrays and matrices
 
@@ -2231,7 +2305,8 @@ cozy> clear("scatter"); who
 
 | Signature | Description |
 |---|---|
-| `map(f, A)` | apply f to each element of A, returning an array of results |
+| `map(f, A)` | apply f to each element of A, returning an array of results in the shape of A. If f returns a row or a column for each element, each becomes a row of the answer: n elements and m values each give an n x m matrix |
+| `pmap(f, A) \| pmap(f, A, workers)` | map(f, A) with the calls shared among worker processes (one per core, or as many as workers says): the same answer, sooner when each call does real work. A worker starts as a copy of the session, so f sees everything it would see in map; what a call changes stays in its worker, and only its result comes back (a number, a string, or a row or column of them). Each call draws random numbers from a stream of its own, fixed by rng and the element's position, so the answer does not depend on the number of workers. A call that raises is reported with its element. In the browser, and inside a worker, the calls run in sequence with the same streams |
 
 ### optimization
 

@@ -776,3 +776,37 @@ pass. Charge it. (3) Test matrices with structure the method is blind to:
 repeated eigenvalues, a start vector orthogonal to an eigenvector, a
 spectrum symmetric about zero. Random matrices have none of these, which
 is why the random ones all passed.
+
+### Trap: the pipe somebody else was holding (0.1.83)
+
+pmap stops the workers that are past a raise. It killed them, and then
+waited three seconds: the worker had been inside system("sleep 3"), the
+shell had inherited the worker's end of the result pipe, and the parent
+was reading that pipe to its end. The worker was dead; its end of the pipe
+was not closed until the shell was.
+
+Laws. (1) End-of-file on a pipe means every holder has closed it, not that
+the process you were talking to has gone. Do not wait for end-of-file from
+a process you have killed: close your end. (2) A descriptor a child should
+not hand on is close-on-exec from the moment it exists. (3) "Stopped" is
+tested with a clock: the golden that caught this asked not only for the
+error but that it came in under two seconds.
+
+### Trap: two paths to one answer, and the order they find trouble in (0.1.83)
+
+pmap has a forked path and a sequential one (the browser). On [5, 1] with
+a function whose first result is refused (a matrix) and whose second call
+raises, the forked path reported the raise and the sequential path the
+refusal: the forked parent had every call's outcome before it looked at
+any result. Each message was true. They were different programs.
+
+The native goldens could not see it, there being one path natively; the
+wasm suite ran the same file down the other and did. Then a generated
+comparison against map found a third ordering, in map itself.
+
+Laws. (1) Where one function has two implementations, the same goldens
+run through both, and neither path gets a file of its own except for what
+only it can do. (2) "The same answer" includes which error, when there are
+two to choose from. Take results in the order the simple implementation
+would have met them. (3) The reference for a parallel map is the map:
+generate the cases, compare the transcripts.

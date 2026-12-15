@@ -2697,6 +2697,10 @@ static void collect_begin(Collect *c, Value red, int64_t *small)
     c->typed = true; c->floats = false;
     c->tmp = nullptr;
     c->saw_str = c->saw_bool = c->saw_other = false;
+    c->saw_date = c->saw_cplx = c->saw_dual = c->saw_hd = c->saw_num = false;
+    c->rows_ok = red.kind == VAL_NULL;     /* a reduction is of numbers: sum[k = 1:3] [k, 2] stays refused */
+    c->saw_arr = false; c->row_len = 0;
+    c->who = "map";
     BuiltinFn rfn = red.kind == VAL_BUILTIN ? as_blt(red)->fn : nullptr;
     c->small_fn = (small && (rfn == bi_sum || rfn == bi_prod) && c->nn <= COLLECT_SMALL) ? rfn : nullptr;
     c->out = c->small_fn ? val_null() : val_array(ELT_INT, c->rows, c->cols);
@@ -2718,6 +2722,13 @@ void collect_begin_array(Interp *I, Collect *c, Value red, int64_t *small, Value
     collect_begin(c, red, small);
 }
 
+void collect_refuse(Interp *I, const Collect *c, ValueKind kind)
+{
+    if (c->rows_ok)
+        runtime_error(I, "%s: the function must return a number, a string, or a row or column of them for each element, got %s",
+                      c->who, type_name(kind));
+    runtime_error(I, "%s: the function must return a number or a string for each element, got %s", c->who, type_name(kind));
+}
 void collect_take_slow(Interp *I, Collect *c, Value mapped)
 {
     if (c->typed) {                    /* leave the numbers: box what is there, as the kind it was stored as */
@@ -2729,7 +2740,7 @@ void collect_take_slow(Interp *I, Collect *c, Value mapped)
         c->tmp = tmp;
         c->typed = false;
         c->small_fn = nullptr;
-        if (c->done) c->saw_other = true;
+        if (c->done) c->saw_other = c->saw_num = true;
         value_release(c->out);
         c->out = val_null();
     }
@@ -2741,21 +2752,87 @@ void collect_take_slow(Interp *I, Collect *c, Value mapped)
      * complex -- and printed as noise (found 0.1.39 by the generator
      * that tests scoping; `sum[k = 1:3] [k, 2]` reaches here too).
      * A null is still let through and packed as zero, as it always
-     * was: `map(fn k -> print(k), x);` is somebody's for-each. */
-    if (mapped.kind == VAL_STRING) c->saw_str = true;
-    else if (mapped.kind == VAL_BOOL) c->saw_bool = true;
-    else if (is_num(mapped) || mapped.kind == VAL_DATE || mapped.kind == VAL_NULL) c->saw_other = true;
-    else
-        runtime_error(I, "map: the function must return a number or a string for each element, got %s",
-                      type_name(mapped.kind));
+     * was: `map(fn k -> print(k), x);` is somebody's for-each.
+     *
+     * Since 0.1.83 a plain map takes a row or a column from f and makes
+     * it one row of the answer: n elements, m values each, an n x m
+     * matrix. (pmap needed it -- a replication returns its estimates,
+     * not one of them -- and pmap is map.) A reduction does not: the sum
+     * of that matrix is one number, which is not what sum[k] v_k says. */
+    EltType ee = ELT_INT;
+    bool null = mapped.kind == VAL_NULL;
+    if (is_array(mapped)) {
+        const ArrObj *a = as_arr(mapped);
+        size_t m = (size_t)a->rows * a->cols;
+        if (!c->rows_ok) collect_refuse(I, c, VAL_ARRAY);
+        if (m && a->rows != 1 && a->cols != 1)
+            runtime_error(I, "%s: the function returned a %ux%u matrix — what it returns for an element becomes one row "
+                             "of the answer, so it must be a row or a column", c->who, a->rows, a->cols);
+        if (c->done > 1 && !c->saw_arr)
+            runtime_error(I, "%s: the function returned an array for some elements and a single value for others", c->who);
+        if (c->saw_arr && m != c->row_len)
+            runtime_error(I, "%s: the function returned %zu values for one element and %zu for another — "
+                             "the rows of the answer must be as long as each other", c->who, c->row_len, m);
+        if (c->nn > UINT32_MAX) runtime_error(I, "%s: too many elements for the rows of a matrix", c->who);
+        c->saw_arr = true; c->row_len = m;
+        ee = a->elt;
+    }
+    else if (!(mapped.kind == VAL_STRING || mapped.kind == VAL_BOOL || is_num(mapped) || mapped.kind == VAL_DATE || null))
+        collect_refuse(I, c, mapped.kind);
+    else if (c->saw_arr)
+        runtime_error(I, "%s: the function returned an array for some elements and a single value for others", c->who);
+    else if (!null) ee = vk_elt(mapped.kind);
+    if (null) c->saw_other = true;
+    else switch (ee) {
+    case ELT_STRING:  c->saw_str = true; break;
+    case ELT_BOOL:    c->saw_bool = true; break;
+    case ELT_DATE:    c->saw_date = true; break;
+    case ELT_COMPLEX: c->saw_other = c->saw_num = c->saw_cplx = true; break;
+    case ELT_DUAL:    c->saw_other = c->saw_num = c->saw_dual = true; break;
+    case ELT_HDUAL:   c->saw_other = c->saw_num = c->saw_hd = true; break;
+    default:          c->saw_other = c->saw_num = true; break;
+    }
     if (c->saw_str && c->saw_other)
-        runtime_error(I, "map: the function returned strings for some elements and numbers for others");
+        runtime_error(I, "%s: the function returned strings for some elements and numbers for others", c->who);
     /* Bool with anything else: an array is logical or it is not, as in a
      * matrix literal. (Until 0.1.42 the Bools were stored as if they were
      * numbers -- true read as a Float is 4.94e-324, as an Int 0.) */
     if (c->saw_bool && (c->saw_other || c->saw_str))
-        runtime_error(I, "map: the function returned Bool for some elements and %s for others",
-                      c->saw_str ? "strings" : "numbers");
+        runtime_error(I, "%s: the function returned Bool for some elements and %s for others",
+                      c->who, c->saw_str ? "strings" : "numbers");
+    /* And the rest of the literal's rules (0.1.83): until then a date among
+     * numbers made dates of the numbers, and a complex among duals was
+     * stored as a dual -- 2i became 2eps. (A null among dates is still let
+     * through, as it is among numbers.) */
+    if (c->saw_date && (c->saw_str || c->saw_bool || c->saw_num))
+        runtime_error(I, "%s: the function returned dates for some elements and %s for others",
+                      c->who, c->saw_str ? "strings" : c->saw_bool ? "Bool" : "numbers");
+    if (c->saw_cplx && c->saw_dual)
+        runtime_error(I, "%s: the function returned complex numbers for some elements and duals for others "
+                         "— dual and complex do not mix", c->who);
+    if (c->saw_hd && (c->saw_cplx || c->saw_dual))
+        runtime_error(I, "%s: the function returned hyper-duals for some elements and complex or dual numbers for others", c->who);
+}
+
+/* the rows a plain map was given, as a matrix: n of them, row_len long */
+static Value collect_rows(const Collect *c, Value *tmp)
+{
+    size_t m = c->row_len;
+    EltType elt = ELT_INT;
+    if (c->saw_str) elt = ELT_STRING;
+    else if (c->saw_bool) elt = ELT_BOOL;
+    else if (c->saw_date) elt = ELT_DATE;
+    else for (size_t k = 0; k < c->nn; k++) elt = elt_max(elt, as_arr(tmp[k])->elt);
+    Value out = val_array(elt, (uint32_t)c->nn, (uint32_t)m);
+    ArrObj *o = as_arr(out);
+    size_t es = elt_size(elt);
+    for (size_t k = 0; k < c->nn; k++) {
+        const ArrObj *a = as_arr(tmp[k]);
+        if (a->elt == elt && elt != ELT_STRING) { if (m) memcpy((char *)o->data + k * m * es, a->data, m * es); }
+        else for (size_t j = 0; j < m; j++) arr_set(o, k * m + j, arr_get(a, j));
+        value_release(tmp[k]);
+    }
+    return out;
 }
 
 bool collect_finish(Interp *I, Collect *c, Value red, Value *result)
@@ -2764,7 +2841,7 @@ bool collect_finish(Interp *I, Collect *c, Value red, Value *result)
     if (!c->typed) {                                   /* some result was not a plain number */
         Value *tmp = c->tmp;
         c->tmp = nullptr; c->done = 0;
-        *result = pack_array(tmp, c->nn, c->rows, c->cols);
+        *result = c->saw_arr ? collect_rows(c, tmp) : pack_array(tmp, c->nn, c->rows, c->cols);
         free(tmp);
         return false;
     }
@@ -2829,6 +2906,434 @@ static Value bi_map(Interp *I, Value *args, uint32_t n)
     map_calls(I, args[0], &c, nullptr);
     collect_finish(I, &c, val_null(), &arr);
     return arr;
+}
+
+/* ---- pmap (0.1.83, design entry 41.8): map, in worker processes ----------
+ * pmap(f, xs[, workers]) is map(f, xs) with the calls shared among worker
+ * processes. fork() gives each worker the whole session as it stands (the
+ * function, everything it captured, every global and package) for nothing:
+ * nothing is sent to a worker, and only results come back, through a pipe.
+ * They are put together by map's own Collect, so what pmap accepts and what
+ * it makes of it are map's, to the word.
+ *
+ * Each call draws from a stream of its own, seeded from one draw of the
+ * session's generator and the element's position: the answer does not
+ * depend on how many workers there are, nor on whether there are any.
+ *
+ * Where there are no processes to fork (the browser), and inside a worker,
+ * the calls are made here, one after another, each still on its own stream:
+ * the same numbers, in sequence.
+ *
+ * The frame a worker writes for element k:
+ *     uint64 k | uint8 tag | uint64 length | payload
+ *     tag 0  the call raised: the message
+ *     tag 1  a number, Bool, date or null: the Value itself (it holds no pointer)
+ *     tag 2  a String: its bytes
+ *     tag 3  an array without strings: elt, rows, cols, then the data
+ *     tag 4  an array of strings: elt, rows, cols, then (uint32 length, bytes) each
+ *     tag 5  something an array cannot hold: its kind, for the refusal
+ *     tag 6  what the call printed (sent before its result or its raise)
+ * What a call prints is caught in the worker and written here, in the order
+ * of the elements: pmap prints what map prints, where map prints it -- into
+ * the pager or an embedder's buffer too, which a worker's own stdout is not.
+ * The two ends are one program image, so the bytes need no format. */
+#define PMAP_STREAM(base, k) ((base) + 0x9E3779B97F4A7C15ULL * (uint64_t)(k))    /* k from 1 */
+typedef struct { bool in_call; uint64_t rng[4]; } PmapSeq;
+
+/* The calls, here and in sequence. A raise from a call is reported with its
+ * element; one from Collect (a result that cannot share the array) is
+ * already in map's words and goes on as it is. The function that calls
+ * setjmp keeps nothing of its own across the jump (see map_calls). */
+static void pmap_seq_loop(Interp *I, Value f, Collect *c, uint64_t base, PmapSeq *st)
+{
+    Value arg;
+    while (collect_next(c, &arg)) {
+        rng_seed(I, PMAP_STREAM(base, c->at));
+        st->in_call = true;
+        Value r = call_value(I, f, &arg, 1);
+        st->in_call = false;
+        collect_take(I, c, &r);
+    }
+}
+static void pmap_seq(Interp *I, Value f, Collect *c, uint64_t base, PmapSeq *st)
+{
+    jmp_buf saved;
+    memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        memcpy(I->rng_s, st->rng, sizeof st->rng);
+        size_t at = c->at;
+        collect_abort(c);
+        if (!st->in_call || !strncmp(I->err, "interrupted", 11)) longjmp(I->jmp, 1);
+        char msg[600];
+        const char *nl = strchr(I->err, '\n');
+        snprintf(msg, sizeof msg, "%.*s", (int)(nl ? nl - I->err : (ptrdiff_t)strlen(I->err)), I->err);
+        I->had_error = false; I->err[0] = '\0';
+        runtime_error(I, "pmap: element %zu: %s", at, msg);
+    }
+    pmap_seq_loop(I, f, c, base, st);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    memcpy(I->rng_s, st->rng, sizeof st->rng);
+}
+
+#ifndef __EMSCRIPTEN__
+#include <poll.h>
+#include <signal.h>
+#include <fcntl.h>
+#ifdef COZY_OPENBLAS
+extern void openblas_set_num_threads(int);
+#endif
+
+typedef struct { uint8_t *d; size_t len, cap, at; } PBuf;
+static void pbuf_put(PBuf *b, const void *p, size_t n)
+{
+    if (b->len + n > b->cap) {
+        size_t nc = b->cap ? b->cap * 2 : 4096;
+        while (nc < b->len + n) nc *= 2;
+        b->d = realloc(b->d, nc);
+        if (!b->d) abort();
+        b->cap = nc;
+    }
+    if (n) memcpy(b->d + b->len, p, n);
+    b->len += n;
+}
+static void pbuf_head(PBuf *b, uint64_t k, uint8_t tag, uint64_t len)
+{
+    pbuf_put(b, &k, sizeof k); pbuf_put(b, &tag, 1); pbuf_put(b, &len, sizeof len);
+}
+static bool write_all(int fd, const uint8_t *p, size_t n)
+{
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) { if (errno == EINTR) continue; return false; }
+        p += w; n -= (size_t)w;
+    }
+    return true;
+}
+static bool g_pmap_worker;                /* true in a worker: its own pmaps run in sequence */
+static size_t g_pmap_k;                   /* the element a worker is on, for its report of a raise */
+static int g_pmap_fd;
+static FILE *g_pmap_ms; static char *g_pmap_obuf; static size_t g_pmap_osz;   /* what its call is printing */
+
+/* a worker: end the capture of the call's output and send it */
+static void pmap_send_output(void)
+{
+    if (!g_pmap_ms) return;
+    value_set_out(nullptr);
+    fclose(g_pmap_ms); g_pmap_ms = nullptr;
+    if (g_pmap_osz) {
+        PBuf o = { 0 };
+        pbuf_head(&o, g_pmap_k, 6, g_pmap_osz); pbuf_put(&o, g_pmap_obuf, g_pmap_osz);
+        if (!write_all(g_pmap_fd, o.d, o.len)) _exit(1);
+        free(o.d);
+    }
+    free(g_pmap_obuf); g_pmap_obuf = nullptr; g_pmap_osz = 0;
+}
+
+/* one result, as a frame */
+static void pmap_frame(PBuf *b, uint64_t k, Value r)
+{
+    if (r.kind == VAL_STRING) { pbuf_head(b, k, 2, as_str(r)->len); pbuf_put(b, as_str(r)->data, as_str(r)->len); }
+    else if (is_array(r)) {
+        const ArrObj *a = as_arr(r);
+        size_t cells = (size_t)a->rows * a->cols;
+        uint32_t hdr[3] = { (uint32_t)a->elt, a->rows, a->cols };
+        if (a->elt != ELT_STRING) {
+            size_t bytes = cells * elt_size(a->elt);
+            pbuf_head(b, k, 3, sizeof hdr + bytes);
+            pbuf_put(b, hdr, sizeof hdr); pbuf_put(b, a->data, bytes);
+        } else {
+            uint64_t len = sizeof hdr;
+            for (size_t j = 0; j < cells; j++) len += 4 + as_str(arr_get(a, j))->len;
+            pbuf_head(b, k, 4, len);
+            pbuf_put(b, hdr, sizeof hdr);
+            for (size_t j = 0; j < cells; j++) {
+                const StrObj *s = as_str(arr_get(a, j));
+                pbuf_put(b, &s->len, 4); pbuf_put(b, s->data, s->len);
+            }
+        }
+    }
+    else if (is_num(r) || r.kind == VAL_BOOL || r.kind == VAL_DATE || r.kind == VAL_NULL) {
+        pbuf_head(b, k, 1, sizeof r); pbuf_put(b, &r, sizeof r);
+    }
+    else { uint32_t kind = (uint32_t)r.kind; pbuf_head(b, k, 5, sizeof kind); pbuf_put(b, &kind, sizeof kind); }
+}
+/* A worker: elements w, w + W, w + 2W, ... It ends at the first call that
+ * raises, having said which and why. Never returns. */
+[[noreturn]] static void pmap_work(Interp *I, Value f, const ArrObj *xs, size_t W, size_t w, uint64_t base)
+{
+    size_t n = (size_t)xs->rows * xs->cols;
+    PBuf b = { 0 };
+    for (size_t k = w; k < n; k += W) {
+        g_pmap_k = k;
+        rng_seed(I, PMAP_STREAM(base, k + 1));
+        Value arg = arr_get(xs, k);
+        g_pmap_ms = open_memstream(&g_pmap_obuf, &g_pmap_osz);
+        if (g_pmap_ms) value_set_out(g_pmap_ms);
+        Value r = call_value(I, f, &arg, 1);
+        pmap_send_output();
+        b.len = 0;
+        pmap_frame(&b, k, r);
+        value_release(r);
+        if (!write_all(g_pmap_fd, b.d, b.len)) _exit(1);
+    }
+    fflush(stdout); fflush(stderr);
+    _exit(0);
+}
+[[noreturn]] static void pmap_worker(Interp *I, Value f, const ArrObj *xs, size_t W, size_t w, uint64_t base)
+{
+    if (setjmp(I->jmp)) {
+        pmap_send_output();
+        PBuf e = { 0 };
+        const char *nl = strchr(I->err, '\n');
+        size_t ml = nl ? (size_t)(nl - I->err) : strlen(I->err);
+        pbuf_head(&e, g_pmap_k, 0, ml); pbuf_put(&e, I->err, ml);
+        write_all(g_pmap_fd, e.d, e.len);
+        fflush(stdout); fflush(stderr);
+        _exit(0);
+    }
+    pmap_work(I, f, xs, W, w, base);
+}
+
+/* What the parent keeps of the run. */
+typedef struct {
+    size_t n; int W, started;
+    pid_t *pids; int *fds; PBuf *acc; bool *alive;
+    size_t *next;                          /* per worker: the element it has not yet answered for */
+    Value *res; uint8_t *have;             /* per element: 0 nothing, 1 a value, 2 a kind an array cannot hold */
+    uint32_t *badkind;
+    char **otext; size_t *olen;            /* per element: what its call printed */
+    size_t err_k; char err_msg[600];       /* the first element (in order) whose call raised */
+    Collect *c;                            /* where the results go, in order, as they become complete in order */
+    size_t taken;                          /* how many it has (those are its own now) */
+    bool at_err;                           /* every element before err_k was taken: the raise is the answer */
+    bool refused;                          /* Collect refused a result: its error is in I->err, to be raised again */
+    bool interrupted; int died;            /* a worker ended by a signal that was not ours */
+    bool lost;                             /* a worker ended with its share unfinished and no raise to show for it */
+    int failed_errno;
+} PmapRun;
+
+static void pmap_run_free(PmapRun *R)
+{
+    for (size_t k = R->taken; k < R->n; k++) if (R->have[k] == 1) value_release(R->res[k]);
+    for (int j = 0; j < R->started; j++) free(R->acc[j].d);
+    for (size_t k = 0; k < R->n; k++) free(R->otext[k]);
+    free(R->pids); free(R->fds); free(R->acc); free(R->alive); free(R->next);
+    free(R->res); free(R->have); free(R->badkind); free(R->otext); free(R->olen);
+}
+/* the complete frames in a worker's buffer */
+static void pmap_parse(PmapRun *R, int j)
+{
+    PBuf *b = &R->acc[j];
+    while (b->len - b->at >= 17) {
+        uint64_t k, len; uint8_t tag;
+        memcpy(&k, b->d + b->at, 8); tag = b->d[b->at + 8]; memcpy(&len, b->d + b->at + 9, 8);
+        if (len > b->len - b->at - 17) return;                 /* the rest has not come yet */
+        const uint8_t *pl = b->d + b->at + 17;
+        b->at += 17 + len;
+        if (k >= R->n || R->have[k]) continue;
+        if (tag == 6) {
+            if (!R->otext[k] && len) { R->otext[k] = malloc(len); if (!R->otext[k]) abort(); memcpy(R->otext[k], pl, len); R->olen[k] = len; }
+            continue;
+        }
+        R->next[j] = k + (size_t)R->W;
+        if (tag == 0) {
+            if (k < R->err_k) { R->err_k = k; snprintf(R->err_msg, sizeof R->err_msg, "%.*s", (int)(len < 590 ? len : 590), (const char *)pl); }
+            R->next[j] = R->n;                                  /* it has stopped */
+        }
+        else if (tag == 1 && len == sizeof(Value)) { memcpy(&R->res[k], pl, sizeof(Value)); R->have[k] = 1; }
+        else if (tag == 2) { R->res[k] = val_string((const char *)pl, (uint32_t)len); R->have[k] = 1; }
+        else if ((tag == 3 || tag == 4) && len >= 12) {
+            uint32_t hdr[3]; memcpy(hdr, pl, sizeof hdr);
+            R->res[k] = val_array((EltType)hdr[0], hdr[1], hdr[2]);
+            ArrObj *a = as_arr(R->res[k]);
+            size_t cells = (size_t)hdr[1] * hdr[2];
+            if (tag == 3) { if (len > 12) memcpy(a->data, pl + 12, len - 12); }
+            else {
+                const uint8_t *p = pl + 12;
+                for (size_t c = 0; c < cells; c++) {
+                    uint32_t sl; memcpy(&sl, p, 4);
+                    Value s = val_string((const char *)p + 4, sl);
+                    arr_set(a, c, s); value_release(s);
+                    p += 4 + sl;
+                }
+            }
+            R->have[k] = 1;
+        }
+        else if (tag == 5 && len == 4) { memcpy(&R->badkind[k], pl, 4); R->have[k] = 2; }
+    }
+}
+/* As far as the elements are complete in order: write what each call
+ * printed, then give its result to the Collect -- the order in which map
+ * does the two, so that what is seen before a refusal or a raise is what
+ * map would have shown. A refusal (a result that cannot share the array)
+ * is caught here, since there are workers to see out first; the caller
+ * raises it again. */
+static void pmap_advance_loop(Interp *I, PmapRun *R)
+{
+    Collect *c = R->c;
+    Value arg;
+    while (R->taken < R->n && (R->have[R->taken] || R->taken == R->err_k)) {
+        size_t k = R->taken;
+        if (R->otext[k]) { fwrite(R->otext[k], 1, R->olen[k], vout()); fflush(vout()); free(R->otext[k]); R->otext[k] = nullptr; }
+        if (k == R->err_k) { R->at_err = true; return; }
+        collect_next(c, &arg);
+        if (R->have[k] == 2) collect_refuse(I, c, (ValueKind)R->badkind[k]);
+        R->taken = k + 1;                              /* (it is the Collect's from here, raise or not) */
+        collect_take(I, c, &R->res[k]);
+    }
+}
+static void pmap_advance(Interp *I, PmapRun *R)
+{
+    if (R->refused || R->at_err) return;
+    jmp_buf saved;
+    memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        R->refused = true;
+        collect_abort(R->c);
+        return;
+    }
+    pmap_advance_loop(I, R);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+}
+/* Start the workers, gather what they send, and see them all out. Raises
+ * nothing: what went wrong is left in R for the caller to say. */
+static void pmap_gather(Interp *I, Value f, const ArrObj *xs, uint64_t base, PmapRun *R, sigset_t *oldp)
+{
+    /* Ctrl-C: the workers take it and die; here it waits until they are
+     * gathered up, and so finds nothing half-built */
+    sigset_t block, old, pend;
+    sigemptyset(&block); sigaddset(&block, SIGINT);
+    sigprocmask(SIG_BLOCK, &block, &old);
+    *oldp = old;                                       /* restored by the caller, when the house is clean */
+    fflush(nullptr);
+    for (int w = 0; w < R->W; w++) {
+        int p[2];
+        if (pipe(p) != 0) { R->failed_errno = errno; break; }
+        pid_t pid = fork();
+        if (pid < 0) { R->failed_errno = errno; close(p[0]); close(p[1]); break; }
+        if (pid == 0) {
+            struct sigaction sa;
+            if (sigaction(SIGINT, nullptr, &sa) == 0 && sa.sa_handler != SIG_IGN) signal(SIGINT, SIG_DFL);
+            sigprocmask(SIG_SETMASK, &old, nullptr);
+            close(p[0]);
+            for (int j = 0; j < R->started; j++) close(R->fds[j]);
+            fcntl(p[1], F_SETFD, FD_CLOEXEC);          /* its results are its own: not for the commands it runs */
+#ifdef COZY_OPENBLAS
+            openblas_set_num_threads(1);               /* the workers are the threads */
+#endif
+            g_pmap_worker = true; g_pmap_fd = p[1];
+            pmap_worker(I, f, xs, (size_t)R->W, (size_t)w, base);
+        }
+        close(p[1]);
+        R->fds[R->started] = p[0]; R->pids[R->started] = pid; R->alive[R->started] = true;
+        R->next[R->started] = (size_t)w;
+        R->started++;
+    }
+    struct pollfd *pf = malloc((size_t)(R->started ? R->started : 1) * sizeof *pf);
+    bool *ours = calloc((size_t)(R->started ? R->started : 1), 1);          /* workers this end stopped */
+    if (!pf || !ours) abort();
+    int open_fds = R->started;
+    for (int j = 0; j < R->started; j++) { pf[j].fd = R->fds[j]; pf[j].events = POLLIN; }
+    static uint8_t chunk[65536];
+    bool stop_all = R->failed_errno != 0;
+    while (open_fds > 0) {
+        if (!stop_all && sigpending(&pend) == 0 && sigismember(&pend, SIGINT)) { R->interrupted = true; stop_all = true; }
+        if (R->refused) stop_all = true;
+        for (int j = 0; j < R->started; j++)            /* past the first raise there is nothing to wait for */
+            if (R->alive[j] && !ours[j] && (stop_all || (R->err_k < R->n && R->next[j] > R->err_k))) {
+                kill(R->pids[j], SIGKILL); ours[j] = true;
+                /* and its pipe is not read to the end: something it started (a system() command) may still hold it open */
+                close(pf[j].fd); pf[j].fd = -1; R->alive[j] = false; open_fds--;
+            }
+        if (open_fds == 0) break;
+        int got_any = poll(pf, (nfds_t)R->started, 100);
+        if (got_any < 0) { if (errno == EINTR) continue; break; }
+        for (int j = 0; j < R->started; j++) {
+            if (pf[j].fd < 0 || !(pf[j].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            ssize_t got = read(pf[j].fd, chunk, sizeof chunk);
+            if (got > 0) { pbuf_put(&R->acc[j], chunk, (size_t)got); pmap_parse(R, j); pmap_advance(I, R); }
+            else if (got == 0 || errno != EINTR) {
+                close(pf[j].fd); pf[j].fd = -1; R->alive[j] = false; open_fds--;
+                if (R->next[j] < R->n && !ours[j]) { R->lost = true; stop_all = true; }    /* it died: no use waiting for the rest */
+            }
+        }
+    }
+    for (int j = 0; j < R->started; j++) {
+        if (pf[j].fd >= 0) close(pf[j].fd);
+        int st = 0;
+        while (waitpid(R->pids[j], &st, 0) < 0 && errno == EINTR) { }
+        if (ours[j]) continue;
+        if (WIFSIGNALED(st)) { if (WTERMSIG(st) == SIGINT) R->interrupted = true; else R->died = WTERMSIG(st); }
+        else if (WIFEXITED(st) && WEXITSTATUS(st) != 0 && !R->died) R->died = -1;
+    }
+    free(pf); free(ours);
+    if (sigpending(&pend) == 0 && sigismember(&pend, SIGINT)) R->interrupted = true;
+}
+#endif
+
+static Value bi_pmap(Interp *I, Value *args, uint32_t nargs)
+{
+    Value f = args[0];
+    if (f.kind != VAL_CLOSURE && f.kind != VAL_BUILTIN)
+        runtime_error(I, "pmap: the first argument is a function of one element, got %s", type_name(f.kind));
+    if (!is_array(args[1])) runtime_error(I, "pmap: the second argument must be an Array, got %s", type_name(args[1].kind));
+    const ArrObj *xs = as_arr(args[1]);
+    size_t n = (size_t)xs->rows * xs->cols;
+    int64_t W = 0;
+    if (nargs == 3) {
+        if (args[2].kind != VAL_INT) runtime_error(I, "pmap: the number of workers must be an Int%s", int_hint(args[2].kind));
+        W = args[2].as.i;
+        if (W < 1 || W > 256) runtime_error(I, "pmap: the number of workers must be from 1 to 256, got %lld", (long long)W);
+    }
+    Collect c;
+    Value out;
+    collect_begin_array(I, &c, val_null(), nullptr, args[1]);
+    c.who = "pmap";
+    uint64_t base = rng_next_u64(I);                   /* one draw; every element's stream comes from it */
+#ifndef __EMSCRIPTEN__
+    if (!g_pmap_worker && n > 0) {
+        if (!W) { long cores = sysconf(_SC_NPROCESSORS_ONLN); W = cores > 0 ? cores : 1; if (W > 256) W = 256; }
+        if ((size_t)W > n) W = (int64_t)n;
+        PmapRun R = { .n = n, .W = (int)W, .err_k = n, .c = &c };
+        R.pids = malloc((size_t)W * sizeof *R.pids); R.fds = malloc((size_t)W * sizeof *R.fds);
+        R.acc = calloc((size_t)W, sizeof *R.acc);    R.alive = calloc((size_t)W, sizeof *R.alive);
+        R.next = calloc((size_t)W, sizeof *R.next);
+        R.res = calloc(n, sizeof *R.res); R.have = calloc(n, 1); R.badkind = calloc(n, sizeof *R.badkind);
+        R.otext = calloc(n, sizeof *R.otext); R.olen = calloc(n, sizeof *R.olen);
+        if (!R.pids || !R.fds || !R.acc || !R.alive || !R.next || !R.res || !R.have || !R.badkind || !R.otext || !R.olen) abort();
+        sigset_t old;
+        pmap_gather(I, f, xs, base, &R, &old);
+        /* What to say, in the order map would have met it: a refusal or a
+         * raise is of the first element that has one; a worker that died
+         * left no element to name. */
+        char why[700] = "";
+        bool done = R.taken == n && !R.refused;
+        if (R.interrupted) snprintf(why, sizeof why, "interrupted");
+        else if (R.refused || done) { }
+        else if (R.failed_errno) snprintf(why, sizeof why, "pmap: could not start a worker process (%s)", strerror(R.failed_errno));
+        else if (R.at_err) snprintf(why, sizeof why, "pmap: element %zu: %s", R.err_k + 1, R.err_msg);
+        else if (R.died > 0) snprintf(why, sizeof why, "pmap: a worker process was killed (signal %d) before it finished", R.died);
+        else snprintf(why, sizeof why, "pmap: a worker process ended without finishing its share");
+        bool refused = R.refused && !R.interrupted;
+        if (!R.refused && !done) collect_abort(&c);     /* (a refusal has aborted it already) */
+        if (R.refused && R.interrupted) { I->had_error = false; I->err[0] = '\0'; }
+        pmap_run_free(&R);
+        sigprocmask(SIG_SETMASK, &old, nullptr);       /* a Ctrl-C that came meanwhile is delivered here, with nothing held */
+        if (refused) longjmp(I->jmp, 1);               /* Collect's own words, as it raised them */
+        if (why[0]) runtime_error(I, "%s", why);
+        collect_finish(I, &c, val_null(), &out);
+        return out;
+    }
+#else
+    (void)W;
+#endif
+    PmapSeq st = { .in_call = false };
+    memcpy(st.rng, I->rng_s, sizeof st.rng);
+    pmap_seq(I, f, &c, base, &st);
+    collect_finish(I, &c, val_null(), &out);
+    return out;
 }
 
 /* Call fn(I, &arg, 1), or callee(arg); release `arg` whichever way that ends. */
@@ -11034,6 +11539,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "sprand", bi_sprand, 3, 3);
     def_builtin(e, "sprandn", bi_sprandn, 3, 3);
     def_builtin(e, "map",   bi_map,   2, 2);
+    def_builtin(e, "pmap",    bi_pmap,    2, 3);
     def_builtin(e, "abs",   bi_abs,   1, 1);
     def_builtin(e, "sqrt",  bi_sqrt,  1, 1);
     def_builtin(e, "zeros", bi_zeros, 2, 2);

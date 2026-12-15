@@ -1,5 +1,47 @@
 # Cozy changelog
 
+## 0.1.83 — pmap: map on all the cores
+
+Piece 8 of design entry 41.
+
+### Added
+- **`pmap(f, A)`**: `map(f, A)` with the calls shared among worker
+  processes, one per core (`pmap(f, A, workers)` to say how many). Each
+  worker starts as a copy of the session, so `f` sees every global,
+  captured value and loaded package it would see in `map`; only results
+  come back. Eight calls of a 3-million-step loop: 1.10 s in `map`,
+  0.56 s on two cores.
+- **Random numbers by position.** Each call draws from a stream fixed by
+  `rng` and the element's place in `A`: the answer is the same on one
+  worker or sixteen, and on another machine.
+- **A row or a column from `f` is a row of the answer**, in `map` and in
+  `pmap`: `map(fn x -> [x, x^2], [1, 2, 3])` is a 3 x 2 matrix. A
+  replication returns its estimates and the simulation comes back as a
+  matrix. (A reduction, `sum[k = 1:n] ...`, still wants numbers.)
+- A call that raises is reported with its element (`pmap: element 4:
+  ...`), the first in the order of the elements, and the other workers
+  are stopped. What the calls print appears in the order of the elements.
+  Ctrl-C stops the job and leaves no worker behind.
+- In the browser, and inside a worker, `pmap` makes the calls in
+  sequence on the same streams: the same numbers, no faster.
+
+### Fixed
+- `map` stored a complex result among duals as a dual (`2i` became
+  `2eps`), and made dates of numbers returned among dates. Both are
+  refused now, as a matrix literal refuses them.
+
+### Limits worth knowing
+- What a call changes (a global it assigns) stays in its worker. Results
+  are numbers, strings, or rows of them; not Records.
+- Starting costs 0.3 ms and each element half a microsecond: `pmap` is
+  for calls that do real work.
+- No Windows build (WSL is Linux).
+
+Checked against `map` itself on 950 generated cases
+(`tests/ref_pmap.py`), and from outside the session for interrupts and
+killed workers (`tests/run_pmap.py`). 3329 goldens (3224); 215 builtins
+(214).
+
 ## 0.1.82 — the sparse direct solve; a few eigenvalues
 
 Piece 7 of design entry 41.

@@ -1,0 +1,32 @@
+# native-only
+# pmap where there are processes to fork (0.1.83): what the browser, which runs the calls in sequence, cannot show.
+# --- what a call changes stays in its worker: a worker is a copy of the session, and only its results come back ---
+let g = 0; let f = fn x -> ( g = g + 1; x ); let r = pmap(f, [1, 2, 3, 4], 2); g
+=> 0
+let g = 0; let f = fn x -> ( g = g + 1; x ); let r = map(f, [1, 2, 3, 4]); g
+=> 4
+let g = 0; let f = fn x -> ( g = g + 1; g ); pmap(f, [1, 2, 3, 4], 2)
+=> [1, 1, 2, 2]
+let g = 0; let f = fn x -> ( g = g + 1; g ); pmap(f, [1, 2, 3, 4], 4)
+=> [1, 1, 1, 1]
+# --- the calls run at the same time: four that wait 0.4 s each are done in well under 1.6 s, on any number of cores ---
+tic(); let r = pmap(fn x -> ( system("sleep 0.4"); x ), [1, 2, 3, 4], 4); let t = toc(); [all(r == [1, 2, 3, 4]), t < 1.2]
+=> [true, true]
+tic(); let r = pmap(fn x -> ( system("sleep 0.4"); x ), [1, 2, 3, 4], 1); let t = toc(); [all(r == [1, 2, 3, 4]), t > 1.5]
+=> [true, true]
+# --- a worker that dies is reported, and the others are not waited for ---
+pmap(fn x -> system("kill -9 $PPID"), [1, 2])
+=> !pmap: a worker process was killed (signal 9) before it finished
+tic(); let r = try(fn -> pmap(fn x -> if x == 1 then system("kill -9 $PPID") else system("sleep 3") end, [1, 2], 2)); let t = toc(); r.error + (if t < 2 then " (not waited for)" else " (WAITED)" end)
+=> "pmap: a worker process was killed (signal 9) before it finished (not waited for)"
+# a raise stops the workers that are past it: the three-second call is not waited for
+tic(); let r = try(fn -> pmap(fn x -> if x == 1 then error("first") else system("sleep 3") end, [1, 2], 2)); let t = toc(); r.error + (if t < 2 then " (not waited for)" else " (WAITED)" end)
+=> "pmap: element 1: first (not waited for)"
+# ... but an earlier element still running is waited for: its raise, if it comes, is the one to report
+pmap(fn x -> if x == 1 then ( system("sleep 0.5"); error("slow and first") ) else error("fast and second") end, [1, 2], 2)
+=> !pmap: element 1: slow and first
+# --- no worker is left behind, and none of their descriptors ---
+let r = 0; for i = 1 : 300 do r = r + sum(pmap(fn x -> x, [1, 2, 3], 3)) end; r
+=> 1800
+system("test $(ps -A -o ppid= | grep -cw $PPID) -le 1")
+=> 0

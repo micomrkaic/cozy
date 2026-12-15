@@ -186,6 +186,7 @@ test: vmtest $(BIN)
 	@sh tests/run_packeur.sh ./vmtest 2>/dev/null || sh tests/run_packeur.sh ./cozy
 	@bash tests/run_io.sh
 	@python3 tests/run_pager.py
+	@timeout 300 python3 tests/run_pmap.py
 	@CC="$(CC)" STD=$(STD) BACKEND=$(BACKEND) OPTIM=$(OPTIM) EMBED_LIBS="$(LINALG_LIBS) $(OPTIM_LIBS)" bash tests/run_embed.sh
 	@python3 tests/run_doclint.py
 	@python3 tools/check_release.py

@@ -270,6 +270,46 @@ compiled.
   caught at all. The trace keeps the first eight frames, as an error report
   does.
 
+- **`pmap` is `map` in copies of the session, and the copies do not talk.**
+  A worker returns its results and nothing else: an assignment to a
+  global made inside the function is made to the worker's copy and is
+  lost with it (under `map`, and in the browser, the same assignment
+  stays). A result is what `map` accepts: a number, a string, or a row or
+  column of them. A Record, a table or a function does not come back; a
+  worker that has more to say writes a file. What follows is measured on
+  a two-core Linux machine, 0.1.83.
+  - *It costs something to start.* 0.3 ms for two workers in a fresh
+    session, 2 to 4 ms in one holding 72 MB, and half a microsecond for each
+    element beyond what `map` takes (100000 trivial calls: 3 ms in `map`,
+    48 ms in `pmap`). Results come back at about half a gigabyte a
+    second. Eight calls of a 3-million-step loop: 1.10 s in `map`, 0.56 s
+    on two workers.
+  - *The elements are dealt round, not balanced.* Worker `w` of `W` takes
+    elements `w`, `w + W`, `w + 2W`, ...; a worker that finishes early
+    does not take over another's. Costs that rise steadily along the array
+    are shared fairly; one that repeats with period `W` falls on one
+    worker.
+  - *One raise ends the job*, and what the other workers had finished is
+    discarded. Wrap the call in `try` to keep it.
+  - *A worker's linear algebra runs on one thread* with the OpenBLAS
+    backend (six inversions of a 500 x 500 matrix: 0.13 s in `map` on two
+    BLAS threads, 0.07 s on two workers). With Accelerate nothing is
+    set, and what it does in a worker has not been measured: the project
+    has no Apple hardware, and CI runs the goldens there, not timings.
+  - *A `pmap` inside a worker runs in sequence there*, on the same random
+    streams: the answer is unchanged, and nothing more is started.
+  - *A command a worker started with `system()` outlives it* if the job is
+    stopped by a raise or an interrupt; the worker itself does not.
+    `input()` and `pause()` in a worker read the session's terminal, all
+    of them at once: do not.
+  - *Random numbers are by position, so they are not `map`'s.* `pmap(f,
+    xs)` and `map(f, xs)` agree for a function that draws nothing; for one
+    that draws, `pmap` agrees with itself for every number of workers,
+    and in the browser.
+  - *In the browser the calls run in sequence*: there are no processes to
+    start. The answer is the same and nothing is faster.
+  - *No Windows build*; under WSL it is Linux.
+
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
   body, a pipe stage, or anywhere an expression is expected, with `let` bindings

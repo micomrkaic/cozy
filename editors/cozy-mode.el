@@ -206,6 +206,7 @@
     "pick"
     "pinv"
     "plot"
+    "pmap"
     "pretty"
     "print"
     "prod"

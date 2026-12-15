@@ -180,7 +180,7 @@ cozy --ast file.cz   # dump the AST; --tokens for the token stream
 In the REPL: **Ctrl-D** exits, **Ctrl-C** cancels the current entry, **Tab**
 completes keywords and defined names; unbalanced brackets continue on a
 `...>` prompt; history persists in `~/.cozy_history`. `help` prints the
-grouped catalogue of all 171 builtins, `help(f)` describes one, `who` lists
+grouped catalogue of the builtins, `help(f)` describes one, `who` lists
 your variables. A line beginning with `!` runs a shell command with session
 state intact.
 

@@ -186,7 +186,7 @@ let s = "let g = fn x -> (let t = 0; "; for k = 1:120 do s = s + "for i" + str(k
 # An Array, a Record or a function returned for an element used to be
 # packed as if it were a number, and printed as noise.
 map(fn k -> [k, 2], 1:3)
-=> !map: the function must return a number or a string for each element, got Array
+=> [1, 2; 2, 2; 3, 2]
 sum[k = 1:3] [k, 2 * k]
 => !must return a number or a string for each element, got Array
 map(fn k -> {a = k}, 1:2)
