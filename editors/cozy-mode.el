@@ -257,6 +257,7 @@
     "trace"
     "trim"
     "trunc"
+    "try"
     "tutor"
     "unique"
     "upper"

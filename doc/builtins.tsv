@@ -15,6 +15,7 @@ getfield	getfield(r, name)	dynamic field read; error if the record has no such f
 setfield	setfield(r, name, v)	a new record with the field replaced or appended; r is untouched	core	fields(setfield({a = 1}, "b", 2))' %= ["a", "b"]
 error	error(msg) | error(tmpl, ...)	raise a runtime error (fmt-style template)	core	error("p must be in (0,1), got {}", 1.5)   % raises that message
 assert	assert(cond) | assert(cond, tmpl, ...)	error unless cond is true	core	assert(2 > 1)                     % passes silently
+try	try(f) | try(f, default)	call f(), a function of no arguments, and answer whether or not it raises: try(f) gives {ok, value, error, trace} (value is null and error the message if it raised); try(f, default) gives the value, or default if it raised. Wrap the call to protect: try(fn -> fit(x)). An interrupt is not caught	core	try(fn -> chol([1, 2; 2, 1]), nan)   %= nan\ntry(fn -> 6 * 7).value               %= 42\ntry(fn -> error("no")).error         %= "no"
 strsplit	strsplit(s, sep)	split a string on a separator, giving a string row vector	string	strsplit("a-b-c", "-")          %= ["a", "b", "c"]
 strfind	strfind(s, pat)	1-based start positions of every occurrence of pat in s (overlapping), [] if none	string	strfind("banana", "an")'         %= [2, 4]
 strjoin	strjoin(a, sep)	join a string array with a separator	string	strjoin(["x", "y", "z"], ", ")  %= "x, y, z"

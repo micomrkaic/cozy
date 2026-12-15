@@ -1774,3 +1774,39 @@ the projector N N' against scipy's; expm on 76 matrices (real and complex,
 n to 12, norms 1e-3 to 60, and Moler and Van Loan's example) to 2e-13;
 order, sort desc, argmax, argmin and match on 40 trials with repeats and
 nan, exactly.
+
+### 41.2 — try: carrying on after an error — SHIPPED 0.1.77
+(the hole: "No way to catch an error. A loop of 1,000 bootstrap fits dies on
+the first failure.")
+DECIDED:
+  A builtin, try(f), and no syntax. The grammar is inherited by contract
+  (CHARTER: new surface goes through the additive-syntax rite), and a
+  function of a function says everything a try/catch block would: the code
+  to protect is a lambda, the handler is what the caller does with the
+  answer. fzero, integral and minimize already take the user's code this
+  way.
+  Two forms, for the two things people do. try(f) answers a record of four
+  fields, always the same four (ok, value, error, trace), so that r.value
+  after a failure is null and not a second error about a missing field.
+  try(f, default) answers the value or the default, for the loop that wants
+  nan in the slot and no ceremony.
+  error is the message alone; trace is the frames, as an error report
+  prints them. Rethrowing is error(r.error).
+  f takes no arguments, and try checks that BEFORE the guarded call: a
+  function of one argument handed to try is a mistake in the try, not a
+  failure to catch, and the message says how to wrap the call.
+  An interrupt is not caught. In the browser Ctrl-C arrives as the error
+  "interrupted" (natively it is a signal and never passes through try); a
+  loop of try that swallowed it could not be stopped. try re-raises it.
+WHY IT IS SAFE TO LAND MID-COMPUTATION: an error is a longjmp to I->jmp,
+and every run of the VM between the raise and here has a landing of its
+own that releases its stack and collectors and re-raises to the one before
+(vm_run), as does every builtin that holds a buffer across a callback
+(array_build_abort and its kin, the 0.1.73 law). When control lands in try,
+everything below has been unwound exactly as if the error were on its way
+to the prompt. Verified: 300 caught errors of three kinds, errors inside
+minimize, mcmc.metropolis, a reduction and a map, and a 200-deep recursion,
+under ASan with leak detection: clean.
+WHAT try DOES NOT UNDO, by design: it is not a transaction. An assignment
+made before the raise stays made, the random stream has advanced, a file
+written is written. Recorded in KNOWN_LIMITATIONS.
