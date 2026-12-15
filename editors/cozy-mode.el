@@ -261,6 +261,7 @@
     "system"
     "tan"
     "tanh"
+    "tapegrad"
     "tensor"
     "tic"
     "tile"

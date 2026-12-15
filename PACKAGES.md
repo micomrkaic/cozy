@@ -869,6 +869,26 @@ cozy> jacobian(fn x -> [x[1] * x[2]; x[1] + x[2]^2])([3.0; 2.0])
 [2, 3; 1, 4]
 ```
 
+**Many variables.** Forward mode makes one pass for each variable; from
+eight variables up `grad` records one evaluation of `f` on a tape and
+plays it backwards instead (the builtin `tapegrad`), which costs a few
+evaluations of `f` however many variables there are. A Poisson
+likelihood with 20000 observations and 100 coefficients: 0.77 s in
+forward mode, 0.02 s on the tape (the built-in kernels; 0.25 s and 0.014
+s on OpenBLAS). Where the tape cannot answer, `grad` takes the forward
+pass as before, so nothing that worked stops working. The optimizers in
+optim.cz call `grad` and gain with it.
+
+```
+cozy> load("packages/autodiff.cz")
+cozy> rng(4); let X = randn(500, 40) / 6; let y = floor(exp(X * ones(40, 1) / 3) + rand(500, 1));
+cozy> let loglik = fn b -> ( let e = X * b; sum(y .* e - exp(e)) );
+cozy> let g = grad(loglik)(zeros(40, 1)); size(g)
+[40, 1]
+cozy> max(abs(g - X' * (y - 1)))
+0
+```
+
 `third(f)` goes one order up: the tensor of third derivatives, three axes
 of `n`, element `[i, j, k]` the derivative by `x[i]`, `x[j]` and `x[k]`.
 There is no triple-dual number behind it; it is the exact Hessian

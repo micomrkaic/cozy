@@ -344,6 +344,41 @@ compiled.
   - *A tensor is not a result of `map` or `pmap`*, nor an element of an
     array; a record holds one.
 
+- **Reverse mode answers or declines; it does not answer differently.**
+  `tapegrad(f, x)` records one evaluation of `f` and plays it back. Where
+  it answers, the gradient is forward mode's to rounding (the additions
+  are made in another order). It raises, and `grad` then takes the
+  forward pass, when:
+  - a value or a derivative along the way is not finite (forward mode
+    decides what `inf * 0` is; the tape does not try);
+  - `f` uses `pmap`, `dual()` or `dualeps`, hyper-duals, or another
+    `tapegrad` (a tape inside a tape): so `hess` is still hyper-duals,
+    one pass for each pair of variables, and there is no Hessian by
+    reverse mode;
+  - an operation combines derivative parts somewhere the tape was not
+    taught. None is known: every builtin and operator form is run both
+    ways by `tests/ref_tape.py`, and the only declines are the ones above.
+    If one appears the answer is still right, and slower.
+  - an error raised inside `f` is caught by a `try` inside `f` while a
+    derivative was being worked out.
+  What it does not do:
+  - *Linear algebra does not differentiate*, in either mode: `A \ b`,
+    `inv`, `det`, `chol` of a matrix that depends on `x` are refused, as
+    they are for duals.
+  - *Only a matrix product is recorded whole.* Everything else is
+    recorded an element at a time, 24 bytes an operation, so a likelihood
+    over 20000 observations costs the tape about as much as 5 to 50
+    evaluations of `f`, not the 3 a tape of whole arrays would. Measured,
+    Poisson, 20000 x 100: `f` 3.9 ms, the tape 21 ms, forward mode 0.77 s
+    (built-in kernels); 1.1 ms, 14 ms and 0.25 s on OpenBLAS. Below about
+    8 variables forward mode is the faster, which is where `grad` draws
+    its line. The tape is limited to 60 million operations (1.4 GB).
+  - *A value that escapes* (`f` assigns an intermediate to a global) is a
+    dual number whose eps part means nothing once the gradient is done.
+  - `f` is evaluated once by the tape and once for each variable by
+    forward mode; a function that prints, or draws random numbers, shows
+    the difference.
+
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
   body, a pipe stage, or anywhere an expression is expected, with `let` bindings

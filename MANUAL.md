@@ -1148,8 +1148,32 @@ hyper-dual mixes with neither complex nor dual. `gamma`/`lgamma` refuse
 hyper-duals (their second derivative needs trigamma — a recorded
 residue).
 
+**Reverse mode: the whole gradient from one evaluation.** A dual pass
+gives the derivative in one direction, so a gradient in forward mode costs
+one pass for each variable. `tapegrad(f, x)` evaluates `f` once, on values
+that record every operation done to them (a tape), and plays the record
+backwards: the derivative by every element of `x` at once, for the price
+of a few evaluations of `f` whatever the size of `x`. The numbers are
+forward mode's, to rounding.
+
+```
+cozy> let A = [1, 2; 3, 4; 5, 6];
+cozy> tapegrad(fn b -> sum((A * b) .^ 2), [1.0; -1.0])'
+[-18, -24]
+cozy> (2 * A' * (A * [1.0; -1.0]))'
+[-18, -24]
+```
+
+A matrix product is one entry on the tape however large it is, so a
+likelihood built on `X * b` differentiates at the cost of two more such
+products. Where reverse mode cannot answer it raises, and forward mode
+still can: a value or derivative that is not finite, `pmap` or `dual()`
+inside `f`, hyper-duals, a tape inside a tape.
+
 `load("packages/autodiff.cz")` turns all of this into `d(f)`, `grad(f)`,
-and `hess(f)` — see the packages guide.
+and `hess(f)` — see the packages guide. `grad` chooses for itself:
+forward mode up to seven variables, the tape from eight, and forward
+mode again wherever the tape declines.
 
 ## 11. Special functions and statistics
 
@@ -2354,6 +2378,18 @@ cozy> clear("scatter"); who
 | `coskew(X)` | the co-skewness tensor of the columns of X (rows are observations): element [i, j, k] is the mean of z_i * z_j * z_k, z being X less its column means. Three axes of n for n columns. A moment: divided by the number of rows. The third moment of the portfolio X * w is this contracted with w three times |
 | `cokurt(X)` | the co-kurtosis tensor of the columns of X (rows are observations): element [i, j, k, l] is the mean of z_i * z_j * z_k * z_l, z being X less its column means. Four axes of n for n columns; divided by the number of rows |
 
+### autodiff
+
+| Signature | Description |
+|---|---|
+| `tapegrad(f, x)` | the gradient of f at x in reverse mode: f is evaluated once on values that record every operation done to them (a tape), and the record is played backwards, which gives the derivative by every element of x at once. A column, one entry for each element of x (a number for a number). The cost is a few evaluations of f whatever the size of x, where forward mode (dual) costs one pass for each element. It raises where reverse mode cannot answer: a value or derivative that is not finite, pmap or dual() inside f, an operation the tape does not reach. grad in autodiff.cz uses it from 8 variables up and falls back to forward mode when it raises |
+| `dual(a, b)` | the dual number a + b*eps with eps^2 = 0 (elementwise; dual(x, seed) seeds a derivative direction) |
+| `dualval(x)` | the value part of a dual; a plain number passes through (total, so constant branches differentiate) |
+| `dualeps(x)` | the eps (derivative) part of a dual; 0 for a plain number |
+| `hdual(x, s1, s2)` | the hyper-dual x + s1*eps1 + s2*eps2 (optional 4th arg seeds eps1*eps2); one pass carries an exact mixed second partial |
+| `hdualval(x)` | the value part of a hyper-dual; plain numbers pass through |
+| `hdual12(x)` | the eps1*eps2 (second-derivative) part; 0 for a plain number |
+
 ### Linear algebra
 
 | Signature | Description |
@@ -2378,17 +2414,6 @@ cozy> clear("scatter"); who
 | `rank(A) \| rank(A, tol)` | the number of singular values above tol (default max(m, n) * eps * the largest) |
 | `nullspace(A) \| nullspace(A, tol)` | an orthonormal basis of { x : A x = 0 }, one vector per column (n by n - rank; no columns if only 0 is sent to 0). The largest entry of each column is positive; with several columns, which basis of the space is returned depends on the backend |
 | `expm(A)` | the matrix exponential of a square matrix, real or complex (scaling and squaring with the degree-13 Pade approximant); exp(A) is the elementwise one |
-
-### autodiff
-
-| Signature | Description |
-|---|---|
-| `dual(a, b)` | the dual number a + b*eps with eps^2 = 0 (elementwise; dual(x, seed) seeds a derivative direction) |
-| `dualval(x)` | the value part of a dual; a plain number passes through (total, so constant branches differentiate) |
-| `dualeps(x)` | the eps (derivative) part of a dual; 0 for a plain number |
-| `hdual(x, s1, s2)` | the hyper-dual x + s1*eps1 + s2*eps2 (optional 4th arg seeds eps1*eps2); one pass carries an exact mixed second partial |
-| `hdualval(x)` | the value part of a hyper-dual; plain numbers pass through |
-| `hdual12(x)` | the eps1*eps2 (second-derivative) part; 0 for a plain number |
 
 ### Trigonometric & hyperbolic
 

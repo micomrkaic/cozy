@@ -1,0 +1,121 @@
+# Reverse mode (0.1.85; design entries 37 and 41.10): tapegrad(f, x), and grad in autodiff.cz from 8 variables up.
+# Checked against forward mode over every builtin and operator form by tests/ref_tape.py.
+# --- the gradient by one recorded evaluation of f ---
+tapegrad(fn x -> x[1]^2 + 3 * x[2], [2.0; 1.0])'
+=> [4, 3]
+tapegrad(fn x -> sum(x .^ 2), [1.0; 2.0; 3.0])'
+=> [2, 4, 6]
+tapegrad(fn x -> x^3, 2.0)
+=> 12
+tapegrad(fn x -> x[1] * x[2] * x[3], [2, 3, 4])'
+=> [12, 8, 6]
+tapegrad(fn x -> 5, [1.0; 2.0])'
+=> [0, 0]
+tapegrad(fn x -> sum(sum(x .* x)), [1.0, 2; 3, 4])'
+=> [2, 4, 6, 8]
+# the functions of one number, and of two
+round(1e6 * tapegrad(fn x -> exp(x[1]) * sin(x[2]) + log(x[3]) / x[1], [1.0; 2.0; 3.0]))'
+=> [1.37311e+06, -1.1312e+06, 333333]
+tapegrad(fn x -> atan2(x[1], x[2]) + hypot(x[1], x[2]), [3.0; 4.0])'
+=> [0.76, 0.68]
+tapegrad(fn x -> sqrt(sum(x .* x)), [3.0; 4.0])'
+=> [0.6, 0.8]
+tapegrad(fn x -> x[1]^x[2], [2.0; 3.0])' - [12, 8 * log(2)]
+=> [0, 0]
+# what has no derivative has none here either
+tapegrad(fn x -> floor(x[1]) + x[1], [2.5])
+=> [1]
+tapegrad(fn x -> if x[1] > 0 then x[1]^2 else -x[1] end, [3.0])
+=> [6]
+tapegrad(fn x -> max(x) + min(x) + sum(abs(x)) + prod(x), [3.0; -4.0; 2.0])'
+=> [-6, 6, -11]
+tapegrad(fn x -> sum(sort(x) .* [1; 10; 100]), [3.0; 1.0; 2.0])'
+=> [100, 1, 10]
+tapegrad(fn x -> sum(cumsum(x) .* x), [1.0; 2.0; 3.0])'
+=> [7, 8, 9]
+tapegrad(fn x -> sum(pick(x > 1.5, x .^ 2, 3 * x)), [1.0; 2.0; 3.0])'
+=> [3, 4, 6]
+tapegrad(fn x -> dualval(x[1]) * x[2], [3.0; 4.0])'
+=> [0, 3]
+# loops, indexing, assignment, concatenation: whatever moves the values about
+tapegrad(fn x -> ( let s = 0; for i = 1 : 3 do s = s + i * x[i]^2 end; s ), [1.0; 1.0; 1.0])'
+=> [2, 4, 6]
+tapegrad(fn x -> ( let y = [x; 2 * x]; let z = y[end : -1 : 1]; z[1] * z[4] + sum(y') ), [1.0; 2.0])'
+=> [7, 5]
+tapegrad(fn x -> ( let w = zeros(2, 1) + x; w[1] = w[2] * w[2]; sum(w) ), [3.0; 5.0])'
+=> [0, 11]
+tapegrad(fn x -> sum(map(fn v -> v^3, x)), [1.0; 2.0])'
+=> [3, 12]
+tapegrad(fn x -> sum[k = 1:3] x[k]^k, [2.0; 2.0; 2.0])'
+=> [1, 4, 12]
+# --- the matrix product is one record, however large ---
+let A = [1, 2; 3, 4; 5, 6]; tapegrad(fn b -> sum((A * b) .^ 2), [1.0; -1.0])'
+=> [-18, -24]
+let A = [1, 2; 3, 4; 5, 6]; let b = [1.0; -1.0]; all(tapegrad(fn b -> sum((A * b) .^ 2), b) == 2 * A' * (A * b))
+=> true
+tapegrad(fn x -> (x' * x)[1, 1], [1.0; 2.0; 3.0])'
+=> [2, 4, 6]
+let W = [2, 1; 1, 3]; tapegrad(fn x -> (x' * W * x)[1, 1], [1.0; 2.0])'
+=> [8, 14]
+tapegrad(fn x -> trace(reshape(x, 2, 2) * reshape(x, 2, 2)), [1.0; 2.0; 3.0; 4.0])'
+=> [2, 6, 4, 8]
+rng(4); let X = randn(500, 40) / 6; let b = randn(40, 1) / 3; let y = floor(exp(X * b) + rand(500, 1)); max(abs(tapegrad(fn b -> ( let e = X * b; sum(y .* e - exp(e)) ), b) - X' * (y - exp(X * b)))) < 1e-12
+=> true
+# --- grad (autodiff.cz) turns to it from 8 variables up; below that, and where the tape cannot answer, forward mode ---
+load("autodiff"); let x = (1 : 10)' / 10; max(abs(grad(fn x -> sum(x .^ 3))(x) - 3 * x .^ 2)) < 1e-15
+=> true
+load("autodiff"); let x = (1 : 10)' / 10; max(abs(grad(fn x -> sum(exp(x) .* x))(x) - tapegrad(fn x -> sum(exp(x) .* x), x)))
+=> 0
+load("autodiff"); grad(fn x -> x[1]^2 + 3 * x[2])([2.0; 1.0])'
+=> [4, 3]
+# pmap inside f: the tape refuses, grad answers
+load("autodiff"); let x = ones(10, 1); grad(fn x -> sum(pmap(fn i -> i * x[i]^2, 1 : 10)))(x)'
+=> [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+load("autodiff"); let x = ones(10, 1); try(fn -> tapegrad(fn x -> sum(pmap(fn i -> i * x[i]^2, 1 : 10)), x)).error
+=> "reverse mode: pmap's workers would record on tapes of their own"
+# an error of f's own is f's error, from either
+load("autodiff"); grad(fn x -> error("mine"))(ones(10, 1))
+=> !mine
+tapegrad(fn x -> error("mine"), [1.0])
+=> !mine
+# an optimizer running on it: 30 variables
+load("optim"); rng(2); let X = randn(200, 30) / 5; let bt = randn(30, 1); let y = X * bt + 0.01 * randn(200, 1); let r = minimize(fn b -> sum((y - X * b) .^ 2), zeros(30, 1)); max(abs(r.x - X \ y)) < 1e-5
+=> true
+# --- where reverse mode does not answer, it says so ---
+tapegrad(fn x -> log(x[1] - 3), [3.0])
+=> !reverse mode: a value or a derivative along the way is not finite
+tapegrad(fn x -> dualeps(x[1]), [3.0])
+=> !reverse mode: dualeps reads a forward pass, and a tape is recording
+tapegrad(fn x -> x[1] + dual(1, 1), [3.0])
+=> !reverse mode: dual() seeds a forward pass, and a tape is recording
+tapegrad(fn x -> tapegrad(fn y -> y[1]^2, [1.0])[1] * x[1], [3.0])
+=> !reverse mode: a tape is already recording
+tapegrad(fn x -> [x[1], 2], [3.0])
+=> !tapegrad: the function must return a number, got Array
+tapegrad(fn x -> "a", [3.0])
+=> !tapegrad: the function must return a number, got String
+tapegrad(fn x -> try(fn -> (x[1] - 5)^0.5, 1) + x[1], [3.0])
+=> !reverse mode: the recording was interrupted by an error caught inside the function
+tapegrad(fn x -> x[1], [1i])
+=> !tapegrad: x must be a real number or a real array, got an array of Complex
+tapegrad(fn x -> x[1], [])
+=> !tapegrad: x is empty
+tapegrad(fn x -> x[1], "a")
+=> !tapegrad: x must be a real number or a real array, got String
+tapegrad(3, [1.0])
+=> !tapegrad: the first argument is a function of x, got Int
+tapegrad(fn x -> x[1] * 1i, [1.0])
+=> !dual and complex do not mix — dualval(x) to take the value part first
+tapegrad(fn x -> x[1] * hdual(1, 1, 1), [1.0])
+=> !dual and hyper-dual do not mix — seed one kind: hdual(x, s1, s2) carries both directions
+# a try inside f that catches an error of its own is no obstacle
+tapegrad(fn x -> try(fn -> error("caught"), 2) * x[1], [1.0])
+=> [2]
+# the tape is put away after an error: the next gradient is a new one
+let r = try(fn -> tapegrad(fn x -> error("first"), [1.0])); tapegrad(fn x -> x[1] * 3, [1.0])
+=> [3]
+let r = try(fn -> tapegrad(fn x -> log(x[1] - 3), [3.0])); dual(2, 1)^2
+=> 4+4eps
+# forward mode is what it was
+load("autodiff"); [d(fn x -> x^3)(2.0), hess(fn x -> x[1]^2 * x[2])([1.0; 2.0])[1, 2]]
+=> [12, 2]

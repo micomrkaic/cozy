@@ -2164,3 +2164,71 @@ reads the table now, refuses a count under 100, and found one example
 that had never run (today's). And A' of a tensor returned the tensor:
 transpose returns anything that is not an array unchanged. A tensor is
 now refused there; the rest of that looseness is recorded, not changed.
+
+### 41.10 — reverse mode: the tape — SHIPPED 0.1.85
+OVERRIDE of entry 37's parking ("PARKED, for the owner: reverse mode";
+trigger: an estimation whose time is the gradient's with k in the
+hundreds), on the owner's instruction.
+Entry 37 named three ways to build it: "a new value kind, a recording VM
+mode or operator overloading on a taped array type". NONE WAS TAKEN, and
+this is the decision to read:
+  The eps part of a dual number is a linear functional of the inputs.
+  Forward mode keeps the VALUE of that functional on one direction. While
+  a tape records, the eps part is instead the NAME of a node, and each
+  operation on duals records what its result's functional is made of: a
+  weight and a node for each operand. Played backwards from the result,
+  that is the gradient.
+So the tape is a second reading of the kind that exists. No new kind, no
+new element type, no change to the VM, and every place that already moves
+duals about (indexing, assignment, concatenation, transpose, sort, pick,
+map, loops, closures, records) moves names exactly as it moved numbers.
+TWO PROPERTIES carry the design.
+  (1) The algebra is not restated. A weight is obtained by running the
+  same operation, forward, on the operands' values with a unit seed in one
+  place: tape_binary asks scalar_arith_k, tape_unary asks the scalar
+  function, dual2 already has its two partials. Whatever differentiates
+  forward differentiates on the tape by the same rule, including every
+  function added later. There are three hooks, not sixty.
+  (2) A miss is loud. A name is the node's number plus a fixed fraction
+  (TAPE_TAG): code that adds or scales eps parts as numbers, which is
+  correct in forward mode, makes of names something that is not a name,
+  and the next recorded operation refuses it. (Adding a constant's zero,
+  or multiplying by one, leaves a name intact, and is also correct.) The
+  gradient is then forward mode's to compute: autodiff.cz's grad is
+  try(tapegrad) or else the forward pass. So an operation the tape was
+  never taught costs time and not an answer. Demonstrated by removing two
+  of the hooks: the reference script got refusals, no wrong number.
+DECIDED:
+  tapegrad(f, x): builtin. x real (a number or an array); f returns a
+  number. A column back, as grad's.
+  grad(f)(x): forward below 8 variables, the tape from 8, forward again
+  wherever the tape raises. The line is measured: the tape costs 5 to 50
+  evaluations of f, forward mode about 2 for each variable.
+  The matrix product is recorded as ONE entry (the operands are kept, the
+  result's m n nodes are a run): backward it is Abar = Zbar B' and Bbar =
+  A' Zbar by the real kernel. Element by element it would have been 2 m k
+  n nodes; this is what makes a likelihood on X * b cost two more products.
+  The typed dual loops of entry 37 stand aside while a tape records (they
+  add planes of numbers): everything but the product is recorded an
+  element at a time. Slower than it could be, and written down as such.
+  Not finite: any weight or value that is not finite marks the tape, and
+  tapegrad raises. inf * 0 is forward mode's to define (entry 37's law).
+  Refused while recording: dual() and dualeps (forward seeds have no
+  meaning there), pmap (workers would write to copies of the tape),
+  another tapegrad. Hyper-duals do not mix with duals already.
+NOT BUILT: reverse mode for jacobian (m outputs: m backward passes);
+a Hessian as k dual passes over a taped gradient (entry 37's sketch: it
+needs names AND forward eps in one value, which is a new kind after all);
+whole-array records for elementwise operations (the remaining factor of
+about 5 on a long likelihood); linear algebra's adjoints.
+MEASURED (two cores, built-in kernels; OpenBLAS in brackets), Poisson
+likelihood, N = 20000:  k = 100: f 3.9 ms, tape 21 ms, forward 767 ms
+[1.1, 14, 250];  k = 1000: f 54 ms, tape 216 ms [20, 151];  k = 10: tape
+8.4 ms, forward 6.8 ms. Elementwise functions of n variables: the tape
+passes forward mode between n = 4 and n = 8.
+CHECKED: tests/ref_tape.py runs every builtin and every operator form of
+the kind sweep on values made from x, both ways (21984 expressions, 1817
+answered by both, 1407 with a gradient that is not zero), 250 generated
+composites, and six likelihoods against their formulas. Agreement 1e-12;
+the tape answered nowhere that forward mode refused; its only declines
+were dualeps. Validated: a wrong weight gave 1286 failures.

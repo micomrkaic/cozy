@@ -18,11 +18,23 @@ let d = fn f -> fn x -> dualeps(f(dual(x, 1)))
 # e.g. ad_seed([5.0; 6.0; 7.0], 2)'         %= [0, 1, 0]
 let ad_seed = fn x, i -> ( let z = 0.0 * x; z[i] = 1; z )
 
-# grad(f): the gradient of f: R^n -> R as a function of the column x —
-# one exact dual pass per coordinate, returned as a column.
+# internal: the gradient in forward mode, one dual pass for each variable.
+let ad_forward = fn f, x -> map(fn i -> dualeps(f(dual(x, ad_seed(x, i)))), (1:numel(x))')
+
+# grad(f): the gradient of f: R^n -> R as a function of the column x,
+# exact, returned as a column. Up to 7 variables: forward mode, one dual
+# pass for each. From 8: reverse mode (tapegrad), one recorded evaluation of
+# f and one pass back over the record whatever the number of variables —
+# and where that cannot answer (see tapegrad), forward as before. The
+# numbers agree to rounding. f is called once or n times, or both.
 # e.g. grad(fn x -> x[1]^2 + 3 * x[2])([2.0; 1.0])' %= [4, 3]
+# e.g. let x = (1:10)' / 10; max(abs(grad(fn x -> sum(x .^ 3))(x) - 3 * x .^ 2)) < 1e-15 %= true
 let grad = fn f -> fn x -> (
-  map(fn i -> dualeps(f(dual(x, ad_seed(x, i)))), (1:numel(x))')
+  if numel(x) < 8 then ad_forward(f, x)
+  else (
+    let r = try(fn -> tapegrad(f, x));
+    if r.ok then r.value else ad_forward(f, x) end
+  ) end
 )
 
 # hess(f): the Hessian of f: R^n -> R as a function of x — one hyper-dual
