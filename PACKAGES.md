@@ -774,6 +774,8 @@ Rayleigh-quotient estimate (deterministic start; `powerit_from(A, x0)`
 to choose your own). Both also accept dense matrices — anything with `*`
 and a column vector works. The dense-only kernels gate with pointers
 here: `eig(S)` and friends name `sparselin.cz` in their error messages.
+(Since 0.1.82 `S \ b` is also a builtin, a direct sparse solve; `cg` is
+for the systems too large to factor.)
 
 ```
 cozy> load("packages/sparselin.cz")
@@ -790,6 +792,37 @@ true
 CG's finite-termination property is visible above: a 3x3 system converges
 in exactly 3 iterations. The 200x200 line is the trigger workload the
 sparse design waited for, solved without ever forming a dense matrix.
+
+**A few eigenvalues: `eigs`.** `eigs(A, k)` returns the `k` eigenvalues of
+largest magnitude and their eigenvectors, `{values, vectors, iters,
+converged}`, by the Krylov-Schur method (the restarted Arnoldi iteration of
+ARPACK in its modern form), for a sparse or a dense matrix, symmetric or
+not. `eigs(A, k, sigma)` returns the `k` eigenvalues nearest the number
+`sigma` instead (0 for the smallest), by factoring `A - sigma I` once with
+the sparse `lu` and solving at each step.
+
+```
+cozy> load("packages/sparselin.cz")
+cozy> let n = 400; let i = (1 : n)'; let j = (1 : n - 1)';
+cozy> let T = sparse([i; j; j + 1], [i; j + 1; j], [2 * ones(n, 1); -ones(n - 1, 1); -ones(n - 1, 1)], n, n);
+cozy> format(8); eigs(T, 3).values'
+[3.9999386, 3.9997545, 3.9994476]
+cozy> eigs(T, 3, 0).values'
+[6.1377441e-05, 0.00024550600, 0.00055237437]
+cozy> let r = eigs(sparse([0, -2, 0; 2, 0, 0; 0, 0, 1]), 2); abs(r.values)'
+[2.0000000, 2.0000000]
+```
+
+The first two lines are the ends of the spectrum of the second-difference
+matrix, `2 - 2 cos(j pi / 401)`; the third is the pair `2i`, `-2i` of a
+rotation. An eigenvalue that occurs twice is returned twice: a Krylov
+space grown from one vector holds one vector of each eigenspace, so the
+iteration is not believed when it first settles, only once a fresh
+direction mixed in beside the answer has failed to change it. When the
+wanted eigenvalues lie close together (the outer rim of a random matrix)
+thousands of products are needed, here as in ARPACK; a larger search space
+(`opts.m`) needs far fewer restarts. Checked against SuperLU, ARPACK and
+dense `eig` by `tests/ref_sparse.py`.
 
 ## 11. autodiff.cz — forward-mode automatic differentiation
 

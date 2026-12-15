@@ -143,6 +143,7 @@ static const struct { const char *name, *pkg; } pkg_hints[] = {
     { "cg", "packages/sparselin.cz" },
     { "powerit_from", "packages/sparselin.cz" },
     { "powerit", "packages/sparselin.cz" },
+    { "eigs", "packages/sparselin.cz" },
     { "C", "packages/symb.cz" },
     { "X", "packages/symb.cz" },
     { "add", "packages/symb.cz" },

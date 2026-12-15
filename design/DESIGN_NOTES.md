@@ -1996,3 +1996,46 @@ old scalar function); poisson.logpmf 0.2 microseconds an element; binom.cdf
 0.65; student.inv 5.6.
 NOT DONE: betainc and gammainc with dual numbers (derivatives of the
 gamma- and beta-family distribution functions by their parameters).
+
+### 41.7 — the sparse direct solve; eigs — SHIPPED 0.1.82
+OVERRIDE of entry 1 and of the decline recorded at 0.1.5x ("sparse \ is not
+in the founding kernel set": solvers are packages on S * v). The decline was
+right about cost and wrong about need: cg solves symmetric positive
+definite systems only, and a user with a banded unsymmetric system had
+dense(S) \ b or nothing.
+DECIDED, the solve:
+  S \ B for a real square sparse S: splu.c, the left-looking LU of Gilbert
+  and Peierls (CSparse's algorithm) with threshold partial pivoting (the
+  diagonal is kept if within a tenth of the largest candidate), on a
+  reverse Cuthill-McKee ordering of A + A'. Own code, no library, as every
+  kernel here. RCM and not minimum degree: seventy lines against four
+  hundred, never bad, and the honest limit is written down with numbers.
+  lu(S) returns the factors as VALUES, {L, U, p, q} with sparse L and U,
+  and lusolve(F, B) solves from them: "factor once, solve many" without an
+  opaque handle kind. lusolve checks the record (triangular with a full
+  diagonal, p and q permutations) before it substitutes, because a record
+  is something a user can build.
+  Refused: complex sparse, rectangular, a sparse right-hand side.
+DECIDED, eigenvalues:
+  eigs(A, k[, sigma[, opts]]) in sparselin.cz, IN COZY: Krylov-Schur on
+  S * v (or on lusolve for a shift), the dense work by eig, schur and
+  ordschur. sigma = inf, the default, reads "nearest infinity": largest.
+  A symmetric matrix stays real (eigenvectors of the projection); any
+  other goes through the complex Schur form.
+  A restart keeps the wanted k and half of the rest (Stewart); the search
+  space is 20 or 2k + 2 for a symmetric matrix, 40 or 4k otherwise
+  (measured: on a hard unsymmetric case 20 took 627 restarts and 18 s, 40
+  took 54 and 7 s).
+  The start vector is deterministic noise, not ones or a sine (which are
+  orthogonal to many eigenvectors of structured matrices), and not rand
+  (the session's stream is the user's).
+  A SETTLED ANSWER IS CONFIRMED before it is returned: see the trap almanac
+  (0.1.82). Cost: an easy problem takes two passes instead of one.
+VERIFIED by tests/ref_sparse.py: the solve against SuperLU on eight
+structures (to 0.015 of 100 cond eps), backward error 7e-16, L U = A[p, q]
+to 1.5e-15, singular matrices refused; eigs against dense eig on eight
+jobs (largest, smallest, shifted, complex shift; sparse and dense), the
+wanted SET to 1.3e-11.
+MEASURED and written into KNOWN_LIMITATIONS: grids, a long tridiagonal
+system, and a random matrix that no ordering saves (SuperLU's times beside
+ours).

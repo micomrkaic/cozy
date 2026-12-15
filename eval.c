@@ -18,6 +18,7 @@
 #include "chunk.h"
 #include "fft.h"
 #include "interp.h"
+#include "splu.h"
 #include "linalg.h"
 #include "sparse.h"
 #include "kalman.h"
@@ -1237,6 +1238,8 @@ static Value matmul(Interp *I, Value a, Value b)
 }
 
 static Value mldivide(Interp *I, Value A, Value B);
+static Value sp_solve(Interp *I, SpObj *S, Value B);
+static Value sp_lu_record(Interp *I, SpObj *S);
 static Value mrdivide(Interp *I, Value num, Value den);
 static Value mpow(Interp *I, Value base, Value e);
 static Value lstsq(Interp *I, Value A, Value B);   /* non-square \ : least squares via QR */
@@ -1317,8 +1320,9 @@ static Value sparse_binop(Interp *I, enum TokenKind op, Value a, Value b)
         runtime_error(I, "this sparse / form is not supported — dense(S) if intended");
     }
     case TOK_BACKSLASH:
-        runtime_error(I, "sparse \\ is not in the founding kernel set — "
-                         "dense(A) \\ b, or an iterative solver built on S * v");
+        if (sa && is_array(b)) return sp_solve(I, as_sp(a), b);      /* 0.1.82: the direct solve */
+        runtime_error(I, "sparse \\ solves S x = b for a dense b (a column, or a matrix of right-hand sides)%s",
+                      sa ? "" : " — the sparse matrix goes on the left");
     default:
         runtime_error(I, "this operation on sparse is not supported — dense(S) if intended");
     }
@@ -7555,6 +7559,7 @@ static Value lstsq(Interp *I, Value A, Value B)
 static Value bi_lu(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
+    if (is_sparse(args[0])) return sp_lu_record(I, as_sp(args[0]));
     uint32_t N, c; Cplx *M = to_cplx(I, args[0], &N, &c, "lu");
     bool ro = arr_real(args[0]);
     if (c != N) { free(M); runtime_error(I, "lu: matrix must be square (got %ux%u)", N, c); }
@@ -8338,6 +8343,147 @@ static Value bi_interp1(Interp *I, Value *args, uint32_t nargs)
     free(x); free(y); free(q);
     if (!ok) { value_release(out); runtime_error(I, "interp1: out of memory"); }
     return (!yvec || is_array(qv)) ? out : val_float(one);
+}
+
+/* ---- the sparse direct solve (0.1.82, design entry 41.7) -----------------
+ * S \ B, lu(S) and lusolve(F, B). The factorization is splu.c; here are the
+ * refusals, all before anything is allocated, and the shapes. */
+static void sp_square_real(Interp *I, SpObj *S, const char *who)
+{
+    if (S->rows != S->cols) runtime_error(I, "%s: the sparse matrix must be square (got %ux%u)", who, S->rows, S->cols);
+    if (S->elt != ELT_FLOAT) runtime_error(I, "%s: a complex sparse matrix is not supported — dense(S) if it fits in memory", who);
+    for (uint32_t k = 0; k < S->nnz; k++)
+        if (!isfinite(((double *)S->vals)[k])) runtime_error(I, "%s: the sparse matrix has a nan or inf entry", who);
+}
+/* The right-hand sides: a dense real array with n rows. Checked, not read. */
+static void sp_rhs(Interp *I, Value B, uint32_t n, const char *who)
+{
+    ip_real(I, B, who, "the right-hand side");
+    if (!is_array(B)) runtime_error(I, "%s: the right-hand side must be a column or a matrix with %u rows", who, n);
+    if (as_arr(B)->rows != n)
+        runtime_error(I, "%s: dimensions disagree: the matrix is %ux%u and the right-hand side has %u rows",
+                      who, n, n, as_arr(B)->rows);
+}
+static Value sp_solve(Interp *I, SpObj *S, Value B)
+{
+    sp_square_real(I, S, "left division");
+    uint32_t n = S->rows;
+    sp_rhs(I, B, n, "left division");
+    uint32_t C = as_arr(B)->cols;
+    SpLU F;
+    int rc = splu_factor(n, S->rowptr, S->colind, (const double *)S->vals, &F);
+    if (rc == 1) runtime_error(I, "left division: matrix is singular");
+    if (rc) runtime_error(I, "left division: out of memory");
+    Value out = val_array(ELT_FLOAT, n, C);
+    double *o = (double *)as_arr(out)->data;
+    double *col = malloc(((size_t)n + 1) * sizeof *col), *w = malloc(((size_t)n + 1) * sizeof *w);
+    if (!col || !w) abort();
+    for (uint32_t c = 0; c < C; c++) {
+        for (uint32_t i = 0; i < n; i++) col[i] = real_at(B, (size_t)i * C + c);
+        splu_solve(&F, col, w);
+        for (uint32_t i = 0; i < n; i++) o[(size_t)i * C + c] = col[i];
+    }
+    free(col); free(w); splu_free(&F);
+    return out;
+}
+/* A triangular factor stored by columns, as a sparse value (CSR). */
+static Value sp_from_csc(uint32_t n, const uint32_t *Xp, const uint32_t *Xi, const double *Xx)
+{
+    uint32_t cnt = Xp[n];
+    uint32_t *cj = malloc(((size_t)cnt + 1) * sizeof *cj);
+    if (!cj) abort();
+    for (uint32_t j = 0; j < n; j++) for (uint32_t p = Xp[j]; p < Xp[j + 1]; p++) cj[p] = j;
+    Value v = sp_from_triplets(ELT_FLOAT, n, n, cnt, Xi, cj, Xx);
+    free(cj);
+    return v;
+}
+static Value sp_lu_record(Interp *I, SpObj *S)
+{
+    sp_square_real(I, S, "lu");
+    uint32_t n = S->rows;
+    SpLU F;
+    int rc = splu_factor(n, S->rowptr, S->colind, (const double *)S->vals, &F);
+    if (rc == 1) runtime_error(I, "lu: the sparse matrix is singular");
+    if (rc) runtime_error(I, "lu: out of memory");
+    Value L = sp_from_csc(n, F.Lp, F.Li, F.Lx), U = sp_from_csc(n, F.Up, F.Ui, F.Ux);
+    Value p = val_array(ELT_INT, n, 1), q = val_array(ELT_INT, n, 1);
+    for (uint32_t k = 0; k < n; k++) {
+        ((int64_t *)as_arr(p)->data)[k] = (int64_t)F.p[k] + 1;
+        ((int64_t *)as_arr(q)->data)[k] = (int64_t)F.q[k] + 1;
+    }
+    splu_free(&F);
+    return record4("L", L, "U", U, "p", p, "q", q);
+}
+/* Is v a column of n Ints that is a permutation of 1..n? mark has n zeros. */
+static bool is_perm(Value v, uint32_t n, uint8_t *mark)
+{
+    if (!is_array(v) || as_arr(v)->elt != ELT_INT || (size_t)as_arr(v)->rows * as_arr(v)->cols != n) return false;
+    const int64_t *d = (const int64_t *)as_arr(v)->data;
+    bool ok = true;
+    for (uint32_t k = 0; k < n && ok; k++) {
+        if (d[k] < 1 || d[k] > (int64_t)n || mark[d[k] - 1]) ok = false; else mark[d[k] - 1] = 1;
+    }
+    memset(mark, 0, n);
+    return ok;
+}
+/* lusolve(F, B): solve A x = B with F = lu(A) of a sparse A, as often as
+ * wanted for one factorization. F is a record the user holds and could have
+ * built by hand, so everything the substitution relies on is checked first:
+ * that L and U are triangular with a full diagonal, and p and q
+ * permutations. */
+static Value bi_lusolve(Interp *I, Value *args, uint32_t nargs)
+{
+    (void)nargs;
+    static const char *shape = "lusolve: the first argument is the record lu(S) returns for a sparse S: {L, U, p, q}";
+    if (args[0].kind != VAL_RECORD) runtime_error(I, "%s", shape);
+    RecObj *r = as_rec(args[0]);
+    Value Lv = rec_field(r, "L"), Uv = rec_field(r, "U"), pv = rec_field(r, "p"), qv = rec_field(r, "q");
+    if (is_array(Lv) && is_array(Uv))
+        runtime_error(I, "lusolve: this is the factorization of a dense matrix — solve with A \\ b");
+    if (!is_sparse(Lv) || !is_sparse(Uv)) runtime_error(I, "%s", shape);
+    SpObj *L = as_sp(Lv), *U = as_sp(Uv);
+    uint32_t n = L->rows;
+    if (L->cols != n || U->rows != n || U->cols != n || L->elt != ELT_FLOAT || U->elt != ELT_FLOAT)
+        runtime_error(I, "%s", shape);
+    sp_rhs(I, args[1], n, "lusolve");
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t a = L->rowptr[i], b = L->rowptr[i + 1];
+        if (b == a || L->colind[b - 1] != i || ((double *)L->vals)[b - 1] == 0.0)
+            runtime_error(I, "lusolve: L is not lower triangular with a nonzero diagonal (row %u)", i + 1);
+        a = U->rowptr[i]; b = U->rowptr[i + 1];
+        if (b == a || U->colind[a] != i || ((double *)U->vals)[a] == 0.0)
+            runtime_error(I, "lusolve: U is not upper triangular with a nonzero diagonal (row %u)", i + 1);
+    }
+    uint8_t *mark = calloc((size_t)n + 1, 1);
+    if (!mark) abort();
+    bool pok = is_perm(pv, n, mark), qok = is_perm(qv, n, mark);
+    free(mark);
+    if (!pok || !qok) runtime_error(I, "lusolve: p and q must each be a permutation of 1..%u", n);
+    const int64_t *p = (const int64_t *)as_arr(pv)->data, *q = (const int64_t *)as_arr(qv)->data;
+    const double *Lx = (const double *)L->vals, *Ux = (const double *)U->vals;
+    uint32_t C = as_arr(args[1])->cols;
+    Value out = val_array(ELT_FLOAT, n, C);
+    double *o = (double *)as_arr(out)->data;
+    double *w = malloc(((size_t)n + 1) * sizeof *w);
+    if (!w) abort();
+    for (uint32_t c = 0; c < C; c++) {
+        for (uint32_t k = 0; k < n; k++) w[k] = real_at(args[1], (size_t)(p[k] - 1) * C + c);
+        for (uint32_t i = 0; i < n; i++) {                       /* L y = P b, a row at a time */
+            uint32_t a = L->rowptr[i], b = L->rowptr[i + 1];
+            double t = w[i];
+            for (uint32_t k = a; k + 1 < b; k++) t -= Lx[k] * w[L->colind[k]];
+            w[i] = t / Lx[b - 1];
+        }
+        for (uint32_t i = n; i-- > 0; ) {                        /* U z = y */
+            uint32_t a = U->rowptr[i], b = U->rowptr[i + 1];
+            double t = w[i];
+            for (uint32_t k = a + 1; k < b; k++) t -= Ux[k] * w[U->colind[k]];
+            w[i] = t / Ux[a];
+        }
+        for (uint32_t k = 0; k < n; k++) o[(size_t)(q[k] - 1) * C + c] = w[k];
+    }
+    free(w);
+    return out;
 }
 
 /* ---- pinv, rank, nullspace, expm (0.1.76) ------------------------------
@@ -10906,6 +11052,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "reshape", bi_reshape, 3, 3);
     def_builtin(e, "linspace",bi_linspace,3, 3);
     def_builtin(e, "lu",      bi_lu,      1, 1);
+    def_builtin(e, "lusolve", bi_lusolve, 2, 2);
     def_builtin(e, "qr",      bi_qr,      1, 1);
     def_builtin(e, "chol",    bi_chol,    1, 1);
     def_builtin(e, "ksmooth", bi_ksmooth, 2, 3);

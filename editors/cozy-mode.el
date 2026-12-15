@@ -174,6 +174,7 @@
     "lower"
     "ls"
     "lu"
+    "lusolve"
     "manual"
     "map"
     "match"

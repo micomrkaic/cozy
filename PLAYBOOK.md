@@ -748,3 +748,31 @@ still answers: can one more element of that kind be concatenated under it
 Law. A property test built from "this operation does not fail" is
 vacuously true on empty input. Every such predicate gets a zero-length case
 in its goldens, of each kind, before it is used for a decision.
+
+### Trap: converged, on the wrong set (0.1.82)
+
+eigs of a 22 x 22 grid Laplacian returned five eigenvalues with residuals
+of 1e-11 and converged = true, and one of the five largest was missing: a
+smaller one stood in its place. Every pair returned was an eigenpair. The
+grid's eigenvalues come in equal pairs, a Krylov space grown from one
+vector contains one vector of each eigenspace, and the iteration had
+converged, honestly, on what that space could see.
+
+The first reference check did not catch it: it compared each returned
+value with the nearest true eigenvalue. The second did: it compared the
+SETS, each way. 0.1.79's trap was "converged, at a point that was not a
+root". This is its sibling: every element of the answer is right and the
+answer is wrong.
+
+Laws. (1) Check what was asked for, not what was returned. "Are these
+eigenvalues?" passes; "are these the five largest?" fails. A reference
+comparison of a selection problem is two-sided: nothing returned that
+should not be, and nothing missing that should be. (2) An iteration's
+convergence test sees only the subspace the iteration has explored. Before
+"converged" is reported for a problem whose answer is a SELECTION (the
+largest, the nearest, the first), give the method a direction it has not
+seen and require that the selection does not change. It costs a second
+pass. Charge it. (3) Test matrices with structure the method is blind to:
+repeated eigenvalues, a start vector orthogonal to an eigenvector, a
+spectrum symmetric about zero. Random matrices have none of these, which
+is why the random ones all passed.

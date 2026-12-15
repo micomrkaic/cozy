@@ -1650,10 +1650,17 @@ reproducible RNG). `dense(S)` crosses back; `nnz` counts stored entries;
 `who` shows `sparse RxC, nnz = N`. The promotion law is stated once:
 zero-preserving operations stay sparse (`S + S`, `S .* S`, `k * S`, `-S`,
 `S'`), the founding kernel is sparse-matrix × dense-column (`S * v`), and
-anything that would silently densify — `S + 1`, `S == S`, `S \ b` — is an
-error that names the way through (`dense(S)` if you meant it). Iterative
-solvers built on `S * v` are the intended path for large systems. Indexing
+anything that would silently densify — `S + 1`, `S == S` — is an
+error that names the way through (`dense(S)` if you meant it). Indexing
 reads are scalar for now: `S[i, j]`.
+
+`S \ b` solves a sparse system directly, by a sparse LU factorization
+with pivoting; `b` is a dense column, or a matrix of right-hand sides, and
+the answer is dense. To solve with the same matrix many times (the steps
+of a simulation), factor once with `lu(S)` and call `lusolve(F, b)`. The
+iterative solvers of `sparselin.cz` (`cg`, and `eigs` for a few
+eigenvalues) need only `S * v` and are the path for systems too large or
+too scattered to factor.
 
 ```
 cozy> let S = sparse([0, 5; 3, 0]); S
@@ -1666,6 +1673,20 @@ cozy> let T = sparse([1; 2; 2], [1; 1; 2], [4; 7; 9], 3, 3); nnz(T)
 3
 cozy> nnz(sprand(100, 100, 0.05))
 500
+```
+
+```
+cozy> let S = sparse([4, 1, 0; 1, 3, 1; 0, 1, 2]);
+cozy> S \ [1; 2; 3]
+[ 0.222222
+  0.111111
+   1.44444 ]
+cozy> let F = lu(S); fields(F)'
+["L", "U", "p", "q"]
+cozy> lusolve(F, [1; 2; 3])
+[ 0.222222
+  0.111111
+   1.44444 ]
 ```
 
 ### State space: the Kalman smoother
@@ -2134,7 +2155,8 @@ cozy> clear("scatter"); who
 | `det(A)` | determinant via LU |
 | `inv(A)` | matrix inverse (solves A \ I) |
 | `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular |
-| `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U |
+| `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U. A sparse A gives {L, U, p, q} with sparse triangular factors and A[p, q] = L*U (the columns are reordered too, to keep the factors sparse); lusolve uses it |
+| `lusolve(F, B)` | solve A x = B from F = lu(A) of a sparse A: the factorization is done once and each call is two triangular solves. B is a column, or a matrix of right-hand sides |
 | `qr(A)` | Householder QR -> {Q, R} (real or complex) |
 | `chol(A)` | Cholesky factor L (lower), L*L' = A (SPD / Hermitian PD) |
 | `ksmooth(Y, model[, opts])` | simultaneous Kalman smoother: solves J X = h for the state path of {F, Q, H = [H0, ..., Hp], R[, a0, P0, c, d]}; NaN in Y is missing -> {x, sd, P, P1.., loglik, logdetJ, nobs, lags}; opts {cov, wy, wx, stats (EM sums), fit (yhat, ysd)} |

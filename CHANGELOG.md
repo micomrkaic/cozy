@@ -1,5 +1,32 @@
 # Cozy changelog
 
+## 0.1.82 — the sparse direct solve; a few eigenvalues
+
+Piece 7 of design entry 41.
+
+### Added
+- **`S \ b` for a sparse `S`**: a direct solve by sparse LU with pivoting
+  (it used to be refused). `b` is a dense column or a matrix of right-hand
+  sides. A tridiagonal system of 200000 unknowns takes 0.02 s; a 200 x 200
+  grid, 40000 unknowns, one second.
+- **`lu(S)`** of a sparse matrix returns `{L, U, p, q}` with sparse factors,
+  and **`lusolve(F, B)`** solves from them, so one factorization serves
+  many right-hand sides.
+- **`eigs(A, k)`** in sparselin.cz: the `k` eigenvalues of largest
+  magnitude, and their eigenvectors, of a sparse or dense matrix;
+  **`eigs(A, k, sigma)`** the `k` nearest `sigma` (0 for the smallest).
+  An eigenvalue that occurs twice is returned twice.
+
+### Limits worth knowing
+- Real square sparse matrices. The ordering keeps fill inside a band, so
+  banded and grid problems are fast and a matrix with nonzeros scattered at
+  random is not (nor is it in SuperLU): use `cg` there.
+- `eigs` on a matrix that is not symmetric, with eigenvalues close
+  together, can take seconds where ARPACK takes tenths.
+
+Checked against SuperLU and ARPACK (SciPy) by `tests/ref_sparse.py`.
+3224 goldens (3175); 214 builtins (213).
+
 ## 0.1.81 — the distributions take arrays
 
 Piece 6 of design entry 41.

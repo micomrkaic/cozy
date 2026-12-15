@@ -31,8 +31,8 @@ endif
 # tests/run_kinds.py, in test-asan, calls every builtin with every kind.
 ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DCOZY_KIND_TRAP
 LDFLAGS ?=
-SRCS     = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c repl.c lineedit.c main.c sparse.c kalman.c fft.c interp.c linalg_tier0.c serve.c
-HDRS     = lexer.h arena.h ast.h parser.h value.h eval.h repl.h chunk.h compile.h vm.h nrt.h linalg.h sparse.h kalman.h fft.h interp.h lineedit.h
+SRCS     = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c repl.c lineedit.c main.c sparse.c kalman.c fft.c interp.c splu.c linalg_tier0.c serve.c
+HDRS     = lexer.h arena.h ast.h parser.h value.h eval.h repl.h chunk.h compile.h vm.h nrt.h linalg.h sparse.h kalman.h fft.h interp.h splu.h lineedit.h
 BIN      = cozy
 LIBS     = -lm $(LINALG_LIBS) $(OPTIM_LIBS)
 
@@ -126,7 +126,7 @@ ifeq ($(filter clean wasm% install,$(MAKECMDGOALS)),)
   endif
   LINK_STAMP  := $(call stamp,build/link-config,$(CC) $(CFLAGS) $(LDFLAGS) $(LIBS) $(OBJDIR))
 endif
-CORE     = lexer arena ast parser value eval chunk compile vm sparse kalman fft interp $(LINALG)
+CORE     = lexer arena ast parser value eval chunk compile vm sparse kalman fft interp splu $(LINALG)
 CORE_O   = $(CORE:%=$(OBJDIR)/%.o)
 ASAN_O   = $(CORE:%=$(ASANDIR)/%.o) $(ASANDIR)/vmtest.o
 ASANFLAGS = $(ASANFLAGS_BASE)
@@ -328,7 +328,7 @@ uninstall:
 # build with:  make wasm EMCC_C23="-Dnullptr=NULL '-Dalignof(x)=_Alignof(x)' -Dstatic_assert=_Static_assert"
 EMCC       ?= emcc
 EMCC_C23   ?=
-WASM_SRCS   = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c wasm_api.c sparse.c kalman.c fft.c interp.c linalg_tier0.c \
+WASM_SRCS   = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c wasm_api.c sparse.c kalman.c fft.c interp.c splu.c linalg_tier0.c \
               repl.c lineedit.c third_party/isocline/src/isocline.c
 WASM_FLAGS  = -sMODULARIZE=1 -sEXPORT_NAME=Cozy -sALLOW_MEMORY_GROWTH=1 \
               -sSUPPORT_LONGJMP=1 -sENVIRONMENT=web,worker -sSINGLE_FILE=1 -sASYNCIFY=1 \
@@ -378,7 +378,7 @@ else
   WASM_OPTIM_FLAGS =
   WASM_OPTIM_SRCS  =
 endif
-WASM_TEST_SRCS = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c sparse.c kalman.c fft.c interp.c linalg_tier0.c wasm_test_stub.c vmtest.c
+WASM_TEST_SRCS = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c sparse.c kalman.c fft.c interp.c splu.c linalg_tier0.c wasm_test_stub.c vmtest.c
 build/vmtest-wasm.js: $(WASM_TEST_SRCS) $(HDRS) version.h
 	@mkdir -p build
 	$(EMCC) -std=gnu2x -O2 $(EMCC_C23) $(WASM_OPTIM_FLAGS) -sSUPPORT_LONGJMP=1 -sALLOW_MEMORY_GROWTH=1 \

@@ -141,6 +141,29 @@ compiled.
   a system whose variables differ by many orders of magnitude should be
   rescaled by hand. `converged` is a statement about `|f|`: a function
   that only approaches zero (`1 / x`) satisfies it far out.
+- **The sparse direct solve is real, square and banded in spirit.** `S \ b`
+  and `lu(S)` take a real square sparse matrix (a complex one is refused;
+  a rectangular one has no sparse least squares). The columns are ordered
+  by reverse Cuthill-McKee, which keeps fill inside a band: a tridiagonal
+  system of 200000 unknowns takes 0.02 s and a 200 x 200 grid (40000
+  unknowns) one second, but a 300 x 300 grid takes five, with 36 million
+  entries in the factors; SuperLU with a minimum-degree ordering needs 5
+  million and 0.2 s (measured). A matrix whose
+  nonzeros are scattered at random fills in under ANY ordering: 20000
+  unknowns with three entries a row took 145 s here and 37 to 104 s in
+  SuperLU; that is `cg` territory. `lu(S)` costs about twice `S \ b`
+  (it builds the factors as values). There is no sparse Cholesky, no
+  condition estimate, and the right-hand side is dense.
+- **`eigs` finds a few eigenvalues at the edge of the spectrum, or near a
+  shift.** Interior eigenvalues need the shift (which factors `A - sigma
+  I`; a complex shift needs a dense matrix). A matrix that is not symmetric
+  is handled in complex arithmetic, about four times the work. When the
+  wanted eigenvalues are close together convergence takes thousands of
+  products (a random 3000 x 3000 matrix: 7 s for six eigenvalues, where
+  ARPACK takes 0.2 s for as many products): raise `opts.m`. Every answer
+  is confirmed by a second pass from a fresh direction, which doubles the
+  cost of an easy problem; an eigenvalue of multiplicity above two costs
+  another pass for each further copy.
 - **table.cz is nine functions on records of columns, not a data-frame
   library.** No reshaping between long and wide (pivot), no rolling or
   lagged operations within groups (group, then use ts.cz on each), no
