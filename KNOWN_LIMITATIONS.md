@@ -353,7 +353,7 @@ compiled.
 - **dist's `norm` record still covers the builtin `norm` in the workspace**
   after `load("dist")`. Inside other packages the builtin is the builtin.
 
-## Estimation (est.cz, 0.2.0)
+## Estimation (est.cz, 0.2.0; Stata's conventions from 0.2.1)
 
 - **What is there is ols, iv (two-stage least squares) and mle.** No GMM,
   no VAR, no panel estimators (fixed effects are dummies you add, or
@@ -368,12 +368,29 @@ compiled.
   `delta` brings the standard error back. A likelihood that is flat in
   some direction is refused ("does not identify parameter k"), by the
   same test that refuses a singular matrix.
-- **The standard errors of `iv` use `n - k`.** Stata's `ivregress` and
-  linearmodels use `n` unless asked (`small`, `debiased = True`).
-  "hac" is for `ols` only, and has no small-sample factor.
+- **The conventions are Stata's, taken from its manuals and not yet from
+  Stata.** `ols` is `regress` and `newey`, `iv` is `ivregress 2sls` (with
+  `small = true` for its `small`), `mle`'s "robust" is `ml`'s
+  `vce(robust)`. `tests/ref_est.py` checks every one against the manuals'
+  formulas written out in numpy, and against statsmodels and linearmodels
+  where they follow the same convention. No session of this project has
+  Stata: `tests/stata/est_check.do` runs the same 16 regressions there
+  and writes a file the reference script compares with once it is
+  committed. Until then two things rest on the manual's wording alone:
+  the factor for `iv` with clusters and `small`, `n / (n - k) * G / (G -
+  1)` (the current [R] ivregress; `regress` uses `(n - 1) / (n - k)`),
+  and the same factor `n / (n - k)` for "hac" with `small` (the manual
+  does not say).
+- **Where est.cz and Stata differ on purpose.** `lags` for "hac" has a
+  default, `floor(4 (n / 100)^(2/9))`; `newey` requires `lag()` and
+  `ivregress`'s hac uses `n - 2` lags when given none. The first-stage F
+  is the classical one whatever `cov` is. There is no LIML or GMM.
 - **p-values below about 1e-300 are 0, and `wald`'s below 1e-16 are.**
   The t and normal tails are computed directly; the chi-squared and F
-  tails are one minus the distribution function.
+  tails are one minus the distribution function, which is 0 once the
+  true p is under 1e-16. Ruled at 0.2.1 as fine: a p that small is
+  reported as 0 by every package's display. After `iv` without `small`,
+  `wald` gives the chi-squared test only, as Stata's `test` does.
 - **`qr(A, "thin")` is the built-in Householder code on every backend**,
   in complex arithmetic: 0.9 s for a 100,000 x 20 matrix. `ols` on that
   matrix takes about that long.

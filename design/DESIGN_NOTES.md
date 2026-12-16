@@ -2629,3 +2629,44 @@ second design, for a ruling). Dropping rows with nan (silent loss of
 observations; refused with a count). GMM, VAR, panel estimators (not
 asked). Fixing optim.cz's line searches here (they are pinned by goldens
 of their own; reported).
+
+## 47. est.cz on Stata's conventions — SHIPPED 0.2.1
+
+RULING (owner, 2026-12-16, on 0.2.0's two conventions): "make compatible
+with stata", twice; and of `wald`'s p-values under 1e-16 being 0,
+"nothing wrong with that, just document it".
+WHAT CHANGED.
+  iv          was n - k and t throughout (linearmodels, debiased). Now
+              ivregress 2sls: e'e / n, z, no factor on robust, cluster or
+              hac; opts.small = true gives n - k, t, n / (n - k) on robust
+              and hac, n / (n - k) G / (G - 1) and t on G - 1 with
+              clusters. "hc0" and "hc1" stay literal. r.df is inf without
+              small, and wald then gives chi-squared only.
+  ols hac     was without a factor (statsmodels' default). Now n / (n - k),
+              as newey; statsmodels agrees with use_correction = True.
+  iv hac      new, as vce(hac bartlett #): the Bartlett sum over the
+              scores of the first-stage fits.
+  mle robust  was the bare sandwich. Now times n / (n - 1), as ml's
+              vce(robust) ([P] _robust). Not asked for by name; done
+              because it is the same ruling, and reported.
+  es_meat takes a mode (ols, iv, iv with small); nothing else moved.
+WHERE THE CONVENTIONS COME FROM. The manuals ([R] ivregress, [TS] newey,
+[P] _robust), read in this session, not Stata: no session has it, and
+stata-press.com (the example data whose printed output could have been
+pinned) is not reachable from here. So tests/ref_est.py carries the
+manuals' formulas written out in numpy (ivregress(), newey_se()), checks
+all eight iv covariances against them, and checks linearmodels and
+statsmodels wherever they share the convention (they do for classical,
+robust, hac and their small variants; linearmodels' debiased cluster
+factor is regress's, not ivregress's). Eleven planted defects, one for
+each branch touched: all fail the reference.
+THE DO-FILE. tests/stata/est_check.do runs 16 regressions on a committed
+60-row data set and writes 101 numbers; est_check.cz prints the same
+lines; compare.py diffs them, and ref_est.py does so by itself once
+est_check_stata.txt is committed. Two conventions rest on the manual's
+wording until then (KNOWN_LIMITATIONS, "Estimation"): the cluster factor
+with small, where the 2013 manual is silent and the current one gives
+N G / ((N - k)(G - 1)), and hac with small, where both are silent.
+SET ASIDE. Making lags required for hac (newey requires it): a default
+that Stata lacks cannot disagree with a Stata command, so it stays.
+ivregress's n - 2 default lags for hac: not copied; documented.

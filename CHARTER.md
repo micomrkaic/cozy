@@ -133,7 +133,7 @@ projects' files: the repository is the only memory the code has. The first sessi
 project advances.
 
 **Current task** (rewritten 2026-12-15, at 0.1.89, and kept current
-since, last at 0.2.0; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
+since, last at 0.2.1; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
 (the 2026-08-13 baton below), and design entry 41 added to them `try`,
 tables, `pmap`, tensors and reverse-mode differentiation (0.1.76 to
 0.1.86); `kind` and `elt` followed at 0.1.88, and derivatives through
@@ -153,7 +153,14 @@ with `wald` and `delta`. 0.2.0 was defined as that package shipping.
 VAR, panel estimators and limited-dependent-variable models as functions
 of their own are not here (a probit is five lines with `mle`).
 
-Nothing is in hand: the next task is the owner's to name. What is parked,
+The owner's rulings of 2026-12-16 on what 0.2.0 left open: est.cz
+follows Stata's conventions (0.2.1, entry 47); the line searches of
+optim.cz are to be fixed; a table form and `missing = "drop"` for the
+estimators, a reference check of `inf` inside a matrix, and the singular
+test for the sparse solver are approved ("yes, build"), each its own pull
+request. The singular line stays where it is.
+
+Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in
 KNOWN_LIMITATIONS.md.
 

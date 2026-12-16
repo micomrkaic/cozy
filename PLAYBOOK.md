@@ -1206,3 +1206,21 @@ for the normal erfc is.
 Law. A small probability is never one minus a large one. (wald's
 chi-squared and F tails still are, for want of an upper incomplete gamma
 and beta: said in KNOWN_LIMITATIONS.)
+
+### Trap: the convention of the library that happened to be installed (0.2.1)
+
+est.cz 0.2.0 was checked against statsmodels and linearmodels to 1e-10,
+and its conventions were whatever made those checks pass: `iv` on n - k
+because the reference script set debiased = True, "hac" without a factor
+because that is statsmodels' default. The owner compares with Stata. Each
+choice was reported, and each was changed the same day.
+
+Laws. (1) A reference library settles arithmetic, not convention. Which
+divisor, which factor and which distribution are decisions about whose
+output the user will hold the result against: ask that first, then find a
+reference that can be set to it. (2) When the program to match cannot be
+run, write its documented formula out independently in the reference
+script, say in the limitations file that it came from the manual, and
+ship the file that lets someone who has the program close the gap
+(tests/stata/est_check.do). Two manuals for one command disagreed on
+what they stated; only the program settles that.
