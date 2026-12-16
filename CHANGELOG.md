@@ -1,5 +1,46 @@
 # Cozy changelog
 
+## 0.1.89 — the limitations file, executed; collinear regressors refused
+
+KNOWN_LIMITATIONS.md carried entries inherited from Neutrino. Each was run
+against Cozy. Four were false, and one of the four was false because the
+code was wrong, not the sentence.
+
+### Fixed
+- **`A \ b` with collinear columns returned coefficients of size 1e16.**
+  The file said a rank-deficient rectangular system is refused. The test
+  behind that was "a diagonal entry of R is exactly zero", which rounding
+  never leaves: a constant with a dummy for every group (the
+  dummy-variable trap), a duplicated regressor, a wide system with a
+  repeated row were all answered, with numbers like `-3.3e16`. The test
+  is now the angle between each column and the ones before it, which does
+  not depend on how the columns are scaled. The refusal names the column
+  (for a wide matrix, the row) and points to `pinv(A) * b`. `/` says "right
+  division" and names rows. nan in the data is still nan in the answer.
+  Checked by tests/ref_lstsq.py: 600 deficient matrices of four kinds, all
+  refused with the right column named (on 0.1.88: none of the 600); 330 of
+  full rank, polynomial regressors and Hilbert matrices among them, all
+  answered and right.
+
+### Documents
+- KNOWN_LIMITATIONS.md: the title said Neutrino. Removed: "there is no
+  getfield/setfield" and "only strfind is missing" (all three exist, and
+  `setfield` adds a field). Rewritten to what the code does: `eig`'s
+  eigenvectors (from the Schur form, not inverse iteration; a defective
+  matrix gets parallel vectors), rectangular `\` (above), the plotting
+  entry ("deferred to the successor language": this is the successor),
+  reseeding (`now()` exists). Added, each one run: string patterns are
+  literal; nothing holds records but a record; a square system singular
+  only to rounding is answered with numbers of size 1e15 and no message by
+  the built-in kernels, and refused on OpenBLAS.
+- **tests/122_limits.test** executes the sentences of that file that can
+  be written as a line of code, 39 of them, so the next one to go stale
+  fails a golden.
+- CHARTER.md: "Current task" still described 0.0.5. Rewritten.
+- MANUAL: collinear regressors under "Linear algebra".
+
+3664 goldens; 225 builtins.
+
 ## 0.1.88 — kind, elt, and the kernels at -O3
 
 Design entry 42.

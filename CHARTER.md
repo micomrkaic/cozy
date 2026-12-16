@@ -132,12 +132,17 @@ sessions hold no storage between conversations and no access to other
 projects' files: the repository is the only memory the code has. The first session's task is written below and replaced as the
 project advances.
 
-**Current task:** 0.0.5 shipped the dispatch seam (entry 2): the
-LinalgKernels table, BACKEND=tier0, buildinfo, and the reference
-generator's missing --check (ledgered). Next: the sparse design (entry 1)
-to review, then the first tier-1 backend when its trigger fires. strfind and
-the reflection pair shipped in 0.0.6; the docket holds the ratified
-sparse design awaiting its trigger.
+**Current task** (rewritten 2026-12-15, at 0.1.89; the paragraph it
+replaces still described 0.0.5): the four founding capabilities are real
+(the 2026-08-13 baton below), and design entry 41 added to them `try`,
+tables, `pmap`, tensors and reverse-mode differentiation (0.1.76 to
+0.1.86); `kind` and `elt` followed at 0.1.88. In hand, by the owner's
+ruling of 2026-12-15: derivative rules for `\`, `inv`, `det` and `chol`
+in forward and reverse mode. What is parked, and on what trigger, is in
+design/DESIGN_NOTES.md; what is missing is in KNOWN_LIMITATIONS.md.
+Econometrics proper (regression with standard errors, IV, GMM, VAR) is
+deliberately light for now, by the same owner's ruling that started
+entry 41. What 0.2.0 is has not been defined.
 
 ---
 
