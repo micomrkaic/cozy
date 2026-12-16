@@ -1020,6 +1020,11 @@ parameter of the reference, ten lines deleted from a golden file, a
 reader that finds no literals, a literal off in the sixth digit, and the
 tolerance narrowed to nothing. Each fails.
 
+The job's own first run failed, usefully: `make && make refs` built
+./cozy, and ref_pmap drives ./vmtest, which only `make test` had ever
+built for it. On the machine where the target was written both binaries
+were always there. `refs` now depends on both.
+
 Laws. (1) Before a script goes into CI, ask what would make it fail. If
 the answer is "an exception", it is not yet a check. (2) A number typed
 into a test from another program's output needs a machine that can find

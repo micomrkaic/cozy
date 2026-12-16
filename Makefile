@@ -220,8 +220,9 @@ test: vmtest $(BIN)
 # sympy, ArviZ and Dynare. Not part of `make test`, which needs nothing but a
 # C compiler. A script whose needs this machine lacks is skipped and named;
 # with COZY_REQUIRE_REFS=1 (CI) a skip is a failure. tests/requirements-refs.txt
-# holds the Python versions the scripts were last run with.
-refs: $(BIN)
+# holds the Python versions the scripts were last run with. (vmtest: ref_pmap
+# drives it, and `make` alone builds only cozy. CI found that on its first run.)
+refs: $(BIN) vmtest
 	@python3 tests/run_refs.py
 
 # Timings (tools/bench.py, bench/cases.txt): `make bench` times every case and
