@@ -4,9 +4,12 @@
     python3 tests/ref_dsge2.py            print the numbers the test pins
     python3 tests/ref_dsge2.py DIR        also write DIR/NAME.json for each model
 
-Not part of `make test` (it needs Octave and Dynare 6: apt install dynare).
-It is the independent reference for dsge.solve2 and dsge.mean2: the same
-models in Dynare's language, solved with stoch_simul(order = 2).
+Not part of `make test` (it needs Octave and Dynare 6: apt install dynare);
+`make refs` runs it. It is the independent reference for dsge.solve2 and
+dsge.mean2: the same models in Dynare's language, solved with
+stoch_simul(order = 2). The last thing it does is check that every literal
+tests/78_dsge2.test pins is a number Dynare produced here (tests/refpins.py);
+the verdict is the exit code.
 
   rbc     the stochastic growth model of dsge.rbc()
   twoshk  Collard's growth model with labour and two shocks (Dynare's
@@ -14,6 +17,9 @@ models in Dynare's language, solved with stoch_simul(order = 2).
   twocorr the same model with correlated shocks of different sizes, for
           the covariance that dg_second and dg_mean2 take
   hours   a growth model with a labour choice, wage and rental rate
+  nk_baseline  Fernandez-Villaverde's medium-scale New Keynesian model: the
+          fixture tests/data/nk_baseline.cz written out in Dynare's language
+          (same equations, parameters and starting point; the solver is Dynare's)
 
 The JSON holds, with rows in the order the variables are declared and the
 state variables in the order they are declared: ghx, ghu, ghxx, ghxu, ghuu
@@ -22,9 +28,12 @@ a pruned simulation of 40 periods for the shocks sd * sin(1.3 t + j).
 """
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
 
 MODELS = {
     "rbc": r"""
@@ -143,14 +152,35 @@ def run(name, text):
         return json.loads(out.read_text())
 
 
+def fixture_mod(path):
+    """A dsge spec written as a Cozy record, in Dynare's language."""
+    t = pathlib.Path(path).read_text()
+    names = lambda key: re.search(key + r'\s*=\s*"([^"]*)"', t).group(1)
+
+    def pairs(key):
+        inside = re.search(r"\b" + key + r"\s*=\s*\{([^}]*)\}", t).group(1)
+        return [tuple(x.strip() for x in item.split("=")) for item in inside.split(",")]
+
+    eqs = re.findall(r'"([^"]*)"', re.search(r"model\s*=\s*\[(.*?)\]\s*[,}]", t, re.S).group(1))
+    return (f"var {names('vars')};\nvarexo {names('shocks')};\n"
+            f"parameters {' '.join(a for a, _ in pairs('params'))};\n"
+            + "".join(f"{a} = {b};\n" for a, b in pairs("params"))
+            + "model;\n" + "".join(e + ";\n" for e in eqs) + "end;\n"
+            + "initval;\n" + "".join(f"{a} = {b};\n" for a, b in pairs("init")) + "end;\n"
+            + "shocks;\n" + "".join(f"var {a}; stderr {b};\n" for a, b in pairs("sd")) + "end;\n")
+
+
 def flat(x):
     return [v for row in x for v in row] if x and isinstance(x[0], list) else list(x)
 
 
 def main():
     outdir = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
-    for name, text in MODELS.items():
+    models = dict(MODELS, nk_baseline=fixture_mod(HERE / "data" / "nk_baseline.cz"))
+    everything = []
+    for name, text in models.items():
         r = run(name, text)
+        everything.append(json.dumps(r))
         if outdir:
             (outdir / f"{name}.json").write_text(json.dumps(r))
         states = r["states"] if isinstance(r["states"], list) else [r["states"]]
@@ -158,11 +188,21 @@ def main():
         for key in ("ghxx", "ghxu", "ghuu"):
             m = r[key]
             rows = m if isinstance(m[0], list) else [[v] for v in m]
+            if len(rows) * len(rows[0]) > 200:
+                # too many to read: the sum of the entries and of their squares, which is what the test pins
+                every = [v for row in rows for v in row]
+                print(f"   {key}: {len(rows)} x {len(rows[0])}; sum {sum(every):.13g}; sum of squares {sum(v * v for v in every):.13g}")
+                continue
             for nm, row in zip(r["endo"], rows):
                 print(f"   {key}[{nm}]:", " ".join(f"{v:.12g}" for v in row))
         print("   ghs2:", " ".join(f"{v:.12g}" for v in r["ghs2"]))
         print("   mean:", " ".join(f"{v:.12g}" for v in r["mean"]))
+    return "\n".join(everything)
 
 
 if __name__ == "__main__":
-    main()
+    sys.path.insert(0, str(HERE))
+    import refpins
+    with refpins.Tee() as shown:
+        written = main()
+    sys.exit(refpins.check(HERE / "78_dsge2.test", shown.text + "\n" + written, 332))

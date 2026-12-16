@@ -133,16 +133,24 @@ projects' files: the repository is the only memory the code has. The first sessi
 project advances.
 
 **Current task** (rewritten 2026-12-15, at 0.1.89, and kept current
-since; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
+since, last at 0.1.91; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
 (the 2026-08-13 baton below), and design entry 41 added to them `try`,
 tables, `pmap`, tensors and reverse-mode differentiation (0.1.76 to
 0.1.86); `kind` and `elt` followed at 0.1.88, and derivatives through
-`\`, `inv`, `det` and `chol` at 0.1.90 (entry 43). Nothing is in hand:
-the next task is the owner's to name. What is parked, and on what trigger, is in
+`\`, `inv`, `det` and `chol` at 0.1.90 (entry 43).
+
+In hand, by the owner's ruling of 2026-12-16 ("yes, proceed. i agree with
+your recommendations"), three pieces in this order. (1) Test
+infrastructure, shipped 0.1.91 (entry 44): `make refs` runs the eighteen
+reference scripts and CI runs them on both Linux backends; `make bench`
+compares 35 timings with a recorded baseline. (2) Two rulings on `\` and
+`inv`: a square system that is singular only to rounding is refused on
+every backend, and nan inside the matrix gives nan on every backend.
+(3) An estimation package: `ols`, `iv` and `mle`, each returning
+coefficients, standard errors and a covariance matrix. **0.2.0 is that
+package shipping.** It lifts "light econometrics for now" in part: GMM and
+VAR stay out until asked for. What is parked, and on what trigger, is in
 design/DESIGN_NOTES.md; what is missing is in KNOWN_LIMITATIONS.md.
-Econometrics proper (regression with standard errors, IV, GMM, VAR) is
-deliberately light for now, by the same owner's ruling that started
-entry 41. What 0.2.0 is has not been defined.
 
 ---
 

@@ -4,7 +4,10 @@
     python3 tests/ref_occbin.py            print the numbers the test pins
     python3 tests/ref_occbin.py DIR        also write DIR/zlb.json, DIR/irr.json
 
-Not part of `make test` (it needs Octave and Dynare 6: apt install dynare).
+Not part of `make test` (it needs Octave and Dynare 6: apt install dynare);
+`make refs` runs it, and the last thing it does is check that every literal
+tests/77_occbin.test pins is a number Dynare produced here (tests/refpins.py).
+The verdict is the exit code.
 It is the independent reference for dsge.occbin, as ref_dsge.py is for
 dsge.solve: the same two models, written in Dynare's language with its
 occbin_constraints block, the same surprise shocks, solved by Dynare's
@@ -115,8 +118,10 @@ def run(name, text):
 
 def main():
     outdir = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    everything = []
     for name, text in (("zlb", ZLB), ("irr", IRR)):
         r = run(name, text)
+        everything.append(json.dumps(r))
         if outdir:
             (outdir / f"{name}.json").write_text(json.dumps(r))
         print(f"== {name}: Dynare {r['dynare']}, error_flag {r['error_flag']}")
@@ -127,7 +132,13 @@ def main():
         for t in (0, 1, 4, 9, 30, 35):
             if t < len(r["piecewise"]):
                 print(f"   t={t + 1:2d}:", " ".join(f"{v:.12g}" for v in r["piecewise"][t]))
+    return "\n".join(everything)
 
 
 if __name__ == "__main__":
-    main()
+    here = pathlib.Path(__file__).resolve().parent
+    sys.path.insert(0, str(here))
+    import refpins
+    with refpins.Tee() as shown:
+        written = main()
+    sys.exit(refpins.check(here / "77_occbin.test", shown.text + "\n" + written, 55))

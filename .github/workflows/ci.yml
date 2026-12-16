@@ -1,6 +1,8 @@
 # Cozy CI — the release rite, mechanized (quality-audit item 5).
 # Every push runs the full golden suite on Linux (tier0, openblas+nlopt,
-# ASan) and macOS (accelerate+nlopt). There is no Apple hardware in the
+# ASan) and macOS (accelerate+nlopt), and the reference scripts on Linux
+# (the refs job: both backends, against numpy, scipy, pandas, sympy, ArviZ
+# and Dynare). There is no Apple hardware in the
 # project any more: the macos job IS the macOS acceptance run. The Linux
 # job also installs Playwright, so the browser tests (the playground on
 # both engines, the browser/terminal parity screen, the nowcast page) are
@@ -52,6 +54,42 @@ jobs:
           make BACKEND=openblas OPTIM=nlopt install PREFIX="$HOME/.local"
           cd /tmp && printf 'load("ts")\nlength(ls("packages")) > 10\n' | "$HOME/.local/bin/cozy" | grep -q true
           printf 'manual book\n' | "$HOME/.local/bin/cozy" | grep -q -i 'problem'
+
+  refs:
+    # The reference scripts: Cozy against numpy, scipy, pandas, sympy, ArviZ
+    # and Dynare, on both Linux backends. COZY_REQUIRE_REFS turns "skipped,
+    # something was missing" into a failure, as COZY_REQUIRE_BROWSER does for
+    # the browser tests. The benchmark runs last and cannot fail the job on
+    # speed: a shared runner is not a place to judge that, but its table is
+    # in the log, and a case that no longer runs does fail.
+    runs-on: ubuntu-24.04
+    env:
+      COZY_REQUIRE_REFS: 1
+      REFS_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: deps (Dynare brings Octave)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libopenblas-dev libnlopt-dev libreadline-dev dynare
+          python3 -m pip install -r tests/requirements-refs.txt
+      - name: references, tier0
+        run: make clean && make -j4 && make refs
+      - name: benchmark, tier0 (informational)
+        run: make bench
+      - name: references, openblas+nlopt
+        run: make clean && make BACKEND=openblas OPTIM=nlopt -j4 && make BACKEND=openblas OPTIM=nlopt refs
+      - name: benchmark, openblas+nlopt (informational)
+        run: make BACKEND=openblas OPTIM=nlopt bench
+      - name: keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: refs-logs
+          path: build/refs/
+          if-no-files-found: ignore
 
   gcc-latest:
     # The newest GCC there is (the official image follows the releases). The

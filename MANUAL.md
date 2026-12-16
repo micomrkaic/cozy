@@ -1818,7 +1818,8 @@ matches `version()`, and `built` embeds the compile date and time. A
 production tool whose user cannot tell an accelerated backend from the
 fallback kernels is not verifiable; this is the introspection that makes
 the difference visible. Build with `make BACKEND=openblas` for LAPACK-backed kernels
-(`eig(rand(300))` measured ~158x faster than the hand-rolled tier0);
+(measured at 0.1.91: `eig(rand(300))` eight times faster than on tier0,
+`svd` of a 150 x 150 matrix 27 times; `bench/baseline.json` has the list);
 `make` alone keeps the zero-dependency tier0. Either way the language is
 identical — the conformance suite passes byte-for-byte under both.
 

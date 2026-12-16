@@ -1,0 +1,175 @@
+# bench/cases.txt — what `make bench` times.
+#
+#   == name
+#   setup, any number of lines (run once, not timed)
+#   time: one expression (timed; evaluated as the body of a function)
+#
+# A case is one thing a user waits for: a kernel at a size where it matters,
+# a pass of the interpreter, a package doing its job. Keep each under about
+# a second on the reference backend, and name it for what it measures. A
+# case added here has no baseline until `make bench-record` is run.
+
+# ---- dense kernels ----------------------------------------------------
+== matmul 300
+rng(1); let A = rand(300, 300); let B = rand(300, 300)
+time: A * B
+
+== solve general 300
+rng(1); let A = rand(300, 300) + 300 * eye(300); let b = rand(300, 1)
+time: A \ b
+
+== solve spd 300, 300 right-hand sides
+rng(1); let X = rand(300, 300); let S = X' * X + 300 * eye(300); let B = rand(300, 300)
+time: S \ B
+
+== inv 300
+rng(1); let A = rand(300, 300) + 300 * eye(300)
+time: inv(A)
+
+== chol 300
+rng(1); let X = rand(300, 300); let S = X' * X + 300 * eye(300)
+time: chol(S)
+
+== det 300
+rng(1); let A = rand(300, 300) + 300 * eye(300)
+time: det(A)
+
+== eig symmetric 200
+rng(1); let X = rand(200, 200); let S = X + X'
+time: eig(S)
+
+== eig general 300
+rng(1); let A = rand(300, 300)
+time: eig(A)
+
+== svd 150
+rng(1); let A = rand(150, 150)
+time: svd(A)
+
+== least squares 2000 x 20
+rng(1); let X = rand(2000, 20); let y = rand(2000, 1)
+time: X \ y
+
+# ---- whole-array arithmetic -------------------------------------------
+# 20,000 elements, not a million: these are to time Cozy's loops, and at a
+# million (8 MB an array) they timed the machine's memory traffic instead.
+# Measured on the shared two-core machine the baselines come from: the
+# million-element version of the first case read 4.2, 5.3 or 6.7 ms for
+# stretches of ten seconds and more, with the same 11,950 page faults in
+# each; every other case stayed within 1.15.
+== vector arithmetic 2e4
+rng(1); let a = rand(20000, 1); let b = rand(20000, 1)
+time: a .* b + 2 * a - b
+
+== elementwise functions 2e4
+rng(1); let a = rand(20000, 1); let b = rand(20000, 1)
+time: exp(-a) .* sin(b)
+
+== reductions 2e4
+rng(1); let a = rand(20000, 1)
+time: sum(a) + max(a) + mean(a)
+
+== sort 2e5
+rng(1); let a = rand(200000, 1)
+time: sort(a)
+
+== gather and compare 2e4
+rng(1); let a = rand(20000, 1)
+time: sum(a[a > 0.5])
+
+# ---- the interpreter --------------------------------------------------
+== scalar loop 2e5
+let loop = fn n -> (let s = 0.0; for i = 1 : n do s = s + i * 0.5 end; s)
+time: loop(200000)
+
+== recursive calls, fib(22)
+let fib = fn n -> if n < 2 then n else fib(n - 1) + fib(n - 2) end
+time: fib(22)
+
+== map a closure over 1e5
+rng(1); let v = rand(100000, 1); let k = 3.0
+time: map(fn x -> x * x + k, v)
+
+== indexed writes 1e5
+let fill = fn n -> (let v = zeros(n, 1); for i = 1 : n do v[i] = i * 2 end; v)
+time: fill(100000)
+
+== strings: split and join 2e4 words
+let words = strjoin(map(fn i -> "w" + str(i), (1 : 20000)'), " ")
+time: strjoin(strsplit(words, " "), ",")
+
+== record fields in a loop 5e4
+let walk = fn n -> (let r = {a = 0.0, b = 1.0}; for i = 1 : n do r = setfield(r, "a", r.a + r.b) end; r.a)
+time: walk(50000)
+
+# ---- derivatives ------------------------------------------------------
+== likelihood, n = 100: value
+load("autodiff"); rng(7); let n = 100; let idx = (1 : n)' * ones(1, n); let D = abs(idx - idx'); let r = randn(n, 1)
+let f = fn th -> (let S = th[1] ^ 2 * (th[2] .^ D) + th[3] ^ 2 * eye(n); let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z))
+let th = [1.3; 0.6; 0.5]
+time: f(th)
+
+== likelihood, n = 100: forward gradient
+load("autodiff"); rng(7); let n = 100; let idx = (1 : n)' * ones(1, n); let D = abs(idx - idx'); let r = randn(n, 1)
+let f = fn th -> (let S = th[1] ^ 2 * (th[2] .^ D) + th[3] ^ 2 * eye(n); let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z))
+let th = [1.3; 0.6; 0.5]
+time: grad(f)(th)
+
+== likelihood, n = 100: tape gradient
+load("autodiff"); rng(7); let n = 100; let idx = (1 : n)' * ones(1, n); let D = abs(idx - idx'); let r = randn(n, 1)
+let f = fn th -> (let S = th[1] ^ 2 * (th[2] .^ D) + th[3] ^ 2 * eye(n); let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z))
+let th = [1.3; 0.6; 0.5]
+time: tapegrad(f, th)
+
+== likelihood, n = 100: Hessian
+load("autodiff"); rng(7); let n = 100; let idx = (1 : n)' * ones(1, n); let D = abs(idx - idx'); let r = randn(n, 1)
+let f = fn th -> (let S = th[1] ^ 2 * (th[2] .^ D) + th[3] ^ 2 * eye(n); let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z))
+let th = [1.3; 0.6; 0.5]
+time: hess(f)(th)
+
+== tape gradient of 2000 scalar operations
+let chain = fn x -> (let s = 0.0; for i = 1 : 500 do s = s + sin(x[1] * i) * x[2] end; s)
+time: tapegrad(chain, [0.3; 0.7])
+
+# ---- packages ---------------------------------------------------------
+== optim: minimize Rosenbrock
+load("optim")
+let rosen = fn x -> 100 * (x[2] - x[1] ^ 2) ^ 2 + (1 - x[1]) ^ 2
+time: minimize(rosen, [-1.2; 1.0])
+
+== dsge: solve the growth model
+load("dsge"); let m = dsge.model(dsge.rbc())
+time: dsge.solve(m)
+
+== dsge: second order, 28 variables
+load("dsge"); load("tests/data/nk_baseline.cz")
+time: dsge.solve2(nk_baseline)
+
+== ksmooth: 400 periods, 2 states
+rng(3); let y = randn(1, 400)
+let M = {F = [0.7, 0.2; 0.0, 0.5], Q = eye(2), H = [1, 1], R = 0.5, P0 = eye(2)}
+time: ksmooth(y, M)
+
+== table: groupby 2e4 rows, 50 groups
+load("table"); rng(5); let n = 20000
+let t = {g = floor(50 * rand(n, 1)), v = rand(n, 1)}
+time: groupby(t, "g", {total = fn q -> sum(q.v), n = fn q -> nrows(q)})
+
+== sparse: tridiagonal solve 2e4
+let n = 20000; let i = (1 : n)'; let up = (2 : n)'; let dn = (1 : n - 1)'
+let T = sparse([i; up; dn], [i; dn; up], [4 * ones(n, 1); -ones(2 * n - 2, 1)], n, n); let b = ones(n, 1)
+time: T \ b
+
+== fft 2^16
+rng(1); let x = rand(65536, 1)
+time: fft(x)
+
+== ode45: Lotka-Volterra to t = 20
+load("ode")
+let lv = fn t, y -> [1.5 * y[1] - y[1] * y[2]; -3 * y[2] + y[1] * y[2]]
+time: ode45(lv, [0, 20], [10; 5])
+
+== dist: mcmc, 2000 draws of 2 parameters
+load("dist"); rng(11)
+let lp = fn th -> -0.5 * (th[1] ^ 2 + (th[2] - th[1] ^ 2) ^ 2)
+time: mcmc.metropolis(lp, [0.0; 0.0], 2000)

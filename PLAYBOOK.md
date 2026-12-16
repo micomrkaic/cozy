@@ -438,6 +438,19 @@ through it, ending the per-reset re-derivation tax. The Dockerfile's
 package list is the almanac recipe verbatim; its sanity line (emcc +
 node versions) verifies the toolchain at image-build time.
 
+Since 0.1.91 a fourth job, refs, runs `make refs` on both Linux backends
+with COZY_REQUIRE_REFS set: every tests/ref_*.py against numpy, scipy,
+pandas, sympy and ArviZ at the versions in tests/requirements-refs.txt,
+and against Dynare 6 from Ubuntu's archive. Before that the reference
+scripts ran when somebody remembered to run them, on a machine that
+happened to have what they import, and three of them had never run in
+the sessions that wrote the later releases. The same job runs `make
+bench` on each backend. It cannot fail on speed there (a shared runner),
+only on a case that no longer runs; `make test` runs every case once for
+the same reason. In the rite, "reference scripts on both backends" is now
+`make refs` after each build, and a change that could move a timing is
+bracketed by `make bench` before and after on one machine.
+
 ### Installed vs development paths: one law
 
 make install (PREFIX ?= ~/.local) installs bin/cozy, bin/cozy-workbench,
@@ -981,3 +994,71 @@ test that fed it something unsuitable becomes a comparison of garbage.
 Before reading its failures as bugs, and before waving them away as
 noise, say for each what the true answer is (here: none, and zero) and
 make the test say it: counted, named, capped, not silently skipped.
+
+### Trap: the reference that only printed (0.1.91)
+
+Eighteen scripts in tests/ are called references. Fifteen drive Cozy,
+compare, and exit non-zero on a disagreement. Three (ref_dsge, ref_dsge2,
+ref_occbin) did something else: they ran sympy or Dynare and printed
+numbers, which somebody then typed into a golden file as literals. They
+had no verdict because they had nothing to compare. Put into CI as they
+were, they would have passed for as long as Python could start. And one
+set of literals had no script behind it at all: the second-order solution
+of the 28-variable model in 78_dsge2.test was computed with Dynare once,
+at 0.1.34, by hand.
+
+What a printing reference can check is the link nobody was checking: that
+the literals in the golden file are numbers the reference still produces.
+tests/refpins.py reads every literal of eight or more digits out of the
+golden file and looks for each in the reference's output (478 across the
+three files, 20 of them rounding dust that is counted and not looked up;
+the worst gap is 4.5e-9 relative, on a literal written with eight
+digits). The 28-variable model is now generated in
+Dynare's language from the Cozy fixture, and Dynare 6.0 gives the pinned
+numbers to 2.5e-10. Six planted defects: one digit of one literal, one
+parameter of the reference, ten lines deleted from a golden file, a
+reader that finds no literals, a literal off in the sixth digit, and the
+tolerance narrowed to nothing. Each fails.
+
+Laws. (1) Before a script goes into CI, ask what would make it fail. If
+the answer is "an exception", it is not yet a check. (2) A number typed
+into a test from another program's output needs a machine that can find
+it there again; otherwise the test pins a memory.
+
+### Trap: the speed-up that outlived its kernels (0.1.91)
+
+MANUAL.md said `eig(rand(300))` was "~158x faster" with OpenBLAS than on
+the built-in kernels. It was, once. The built-in kernels were rewritten
+and then compiled at -O3 (0.1.88), and the sentence stayed. Measured for
+the first benchmark baseline: 7.8 times. The README, corrected by hand at
+0.1.88, had the right two numbers and no way to stay right.
+
+Law. A timing in prose is a claim with a date. Give it a source that can
+be re-run (bench/cases.txt, bench/baseline.json) and quote from there, or
+do not quote it.
+
+### Trap: the benchmark that timed the neighbours (0.1.91)
+
+The benchmark took the least of seven samples of each case, on the usual
+argument that noise only adds. Recording the same build twice gave 6.4 ms
+and 4.2 ms for one case: a million-element `a .* b + 2 * a - b`, three
+8 MB vectors streamed through. Taking the least over three processes back
+to back did not help, and neither did three passes through the whole
+list, seventeen seconds apart: a later comparison still read 1.58. Run by
+itself fourteen times, two seconds apart, the case read 4.2 ms four
+times, then 5.3, 5.3, 5.3, 6.7, 6.7, then 4.2 five times, with 11,950
+page faults in every run. Nothing in the process differed. The machine is
+shared, and a case bound by memory traffic was measuring who else was
+using the memory bus, in stretches longer than any repetition could
+outlast.
+
+The four whole-array cases now run on 20,000 elements, which stay in the
+cache, and the passes through the list are kept. Five comparisons in a
+row then stayed within 1.15 for every case.
+
+Laws. (1) "Take the minimum" removes only the noise that is shorter than
+the spacing of the samples. Before adding repetitions, find out what the
+disturbance is: here a count of page faults settled in one run that it
+was not the program. (2) A benchmark for a program should be sized so
+that the program is what it times. (3) Choose the threshold after
+measuring the spread (1.5, from 1.15), not before.
