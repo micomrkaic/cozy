@@ -922,3 +922,62 @@ project is run against this one before it is believed, entry by entry.
 (4) When a claimed refusal is checked, check it with the input a user
 would bring, not the one the code was written for: `[1, 2; 2, 4] \ b`
 (exact in binary) was refused all along; the dummy-variable trap was not.
+
+### Trap: the errors that cancelled on one backend (0.1.90)
+
+The first derivative of det is det(A) inv(A)' (the cofactor matrix). Near
+a singular matrix det is tiny and the inverse huge, each wrong by a
+relative cond * eps; measured against exact arithmetic the product was
+right to 1e-15 at every condition number. So only the second derivative,
+which measurably was not, was sent to the slower SVD form. That was on the
+built-in kernels, where det and the solve are the same elimination and
+make the same error, which divides out. OpenBLAS computes det from a
+factorization of A and solves from one of A': the same matrices gave
+7e-7, and at an exactly singular one, garbage. Nothing in the goldens
+moved; the reference script, run on the second backend, said so.
+
+Laws. (1) "Their errors are the same error" is a property of two pieces of
+code, not of two mathematical quantities. If an accuracy depends on it,
+either compute both from one factorization or do not depend on it. (2) A
+numerical property measured on one backend is a fact about that backend.
+The reference scripts run on every backend before the claim is written
+down, and the claim names the backend where it was true. (3) Choose test
+matrices that separate the method from the problem: with singular values
+spaced geometrically two formulas lost digits at the same rate and looked
+equally good, because the answer itself was that sensitive. One small
+singular value among ones of size 1 told them apart at once.
+
+### Trap: the branch the tests never took (0.1.90)
+
+The singular branch of det's derivative was tested on exactly singular
+matrices: products of small integer factors, rank n - 1. With the sign of
+the SVD deliberately broken, the second derivative failed and the first
+did not. Elimination on those matrices leaves a pivot of 1e-17, not 0;
+det came back 1e-16, "not singular", and the first-order code took the
+ordinary branch every time. The branch written for singular matrices had
+never run.
+
+Laws. (1) A branch is tested when a planted defect IN THAT BRANCH fails the
+suite. Plant one for each branch; a pass tells you the tests go elsewhere.
+(2) "Exactly singular" in mathematics is not "exactly zero pivot" in
+floating point (the same lesson as 0.1.89's rank test, from the other
+side). To reach code guarded by `== 0.0`, build the input so that the
+zero is exact under any order of arithmetic: a zero row, two equal
+columns.
+
+### Trap: the sweep that started answering (0.1.90)
+
+tests/ref_tape.py runs every builtin on a handful of operands in both
+modes and requires agreement. One operand is x * x', which is singular.
+While \ and inv refused duals this did not matter. The day they answered,
+the sweep reported two disagreements of 17 and 0.4, and a third of 5e-10
+on OpenBLAS: both modes were differentiating numbers of size 1e16 that
+elimination had made of a singular system, or the cancellation noise of a
+determinant that is identically zero. The rules were right. The inputs
+had been chosen when nothing could go wrong with them.
+
+Law. When a function goes from refusing to answering, every generated
+test that fed it something unsuitable becomes a comparison of garbage.
+Before reading its failures as bugs, and before waving them away as
+noise, say for each what the true answer is (here: none, and zero) and
+make the test say it: counted, named, capped, not silently skipped.

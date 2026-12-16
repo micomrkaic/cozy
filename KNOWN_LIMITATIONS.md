@@ -112,7 +112,9 @@ compiled.
 
 - **`hess` and `jacobian` cost one pass for each variable or pair.** `hess`
   makes k(k+1)/2 hyper-dual passes and `jacobian` k dual passes whatever
-  the number of outputs; each pass costs about two evaluations of `f`.
+  the number of outputs; each pass costs about two evaluations of `f`
+  (three to eight where `f` factors a matrix: "Derivatives pass through",
+  below).
   `grad` no longer does (0.1.85): from 8 variables it is reverse mode, a
   few evaluations of `f` whatever k is. See "Reverse mode answers or
   declines" below for what that does not cover.
@@ -400,9 +402,9 @@ compiled.
   - an error raised inside `f` is caught by a `try` inside `f` while a
     derivative was being worked out.
   What it does not do:
-  - *Linear algebra does not differentiate*, in either mode: `A \ b`,
-    `inv`, `det`, `chol` of a matrix that depends on `x` are refused, as
-    they are for duals.
+  - *Of linear algebra it carries `\`, `/`, `inv`, `det` and `chol`*
+    (0.1.90), as forward mode does and no more: see "Derivatives pass
+    through" below. A solve costs the tape an inverse.
   - *Only a matrix product is recorded whole.* Everything else is
     recorded an element at a time, 24 bytes an operation, so a likelihood
     over 20000 observations costs the tape about as much as 5 to 50
@@ -416,6 +418,54 @@ compiled.
   - `f` is evaluated once by the tape and once for each variable by
     forward mode; a function that prints, or draws random numbers, shows
     the difference.
+
+- **Derivatives pass through `\`, `/`, `inv`, `det` and `chol`, and through
+  no other matrix function** (0.1.90, design entry 43). In forward mode, on
+  the tape and with hyper-duals; the value part of the answer is the real
+  function's, to the bit.
+  - *Not least squares.* `A \ b` with a matrix that is not square is
+    refused when either side carries a derivative. The normal equations,
+    `(A' * A) \ (A' * b)`, are square and do; they square the condition
+    number, as they always did.
+  - *Not the decompositions.* `eig`, `svd`, `lu`, `qr`, `schur`, and
+    `pinv`, `rank`, `nullspace`, `expm`, `rcond` take real matrices only,
+    and `norm` refuses a dual. So there is no derivative of an eigenvalue
+    and no `expm` of a matrix of parameters.
+  - *Not sparse, not complex.* A sparse matrix and a dual do not mix
+    (`dense(S)` if it fits), nor do complex and dual.
+  - *What it costs, measured* (two cores, 0.1.90): the log density of 300
+    observations whose covariance depends on 3 parameters, by `chol` and
+    a solve with the factor. `f` takes 10 ms. A forward pass, 35 ms for
+    each parameter; the tape, 105 ms whatever their number; a Hessian, 81
+    ms for each pair. On OpenBLAS: 4.5, 14, 65 and 29 ms. Nearly half of
+    the tape's time on the built-in kernels, and three quarters on
+    OpenBLAS (48 ms on both), is not linear algebra: it is the
+    covariance being built an element at a time, 90000 entries (the tape
+    records only a matrix product whole; above).
+  - *On the tape a solve forms the inverse* of the value matrix, a
+    constant the backward pass can transpose. With one right-hand side
+    that is most of the cost: at n = 300 on the built-in kernels the
+    inverse takes 14 ms and the solve itself 2.7. Off the tape the
+    correction is a second solve, and no inverse is formed.
+  - *`det` changes method with size.* Up to 4 x 4 it is expanded as the
+    polynomial it is: the derivatives of an integer matrix are exact, and
+    a zero is a zero. From 5 x 5 it goes by the inverse, or by the SVD
+    where `rcond` is under 1e-4 or the matrix is singular, and a
+    derivative that is exactly zero comes out as 1e-16 of the others. The
+    SVD is slow on the built-in kernels: 0.23 s at n = 200, fifty
+    inverses.
+  - *Near a singular matrix the derivatives of `\` and `inv` are as good
+    as the solve*, a relative error of about `eps cond`, and at one they
+    are refused with it. `det`'s are good to 1e-11 of a cofactor at
+    every condition number measured, a singular matrix included.
+  - *`chol` reads the lower triangle*, as it does of a real matrix. What
+    only the upper triangle depends on does not enter the derivative.
+- **`\` and `inv` of a square matrix with nan in it differ by backend.**
+  The built-in kernels carry the nan into the answer; OpenBLAS reports a
+  singular matrix (LAPACK's pivot search steps over a nan). `det` did the
+  same and answered 0 on OpenBLAS; since 0.1.90 it is nan everywhere. A
+  matrix that is not square carries nan on both. One rule for `\` waits
+  for a ruling.
 
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function

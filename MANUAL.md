@@ -1194,9 +1194,10 @@ differencing. Comparisons read the value part, so conditionals inside a
 differentiated function take the branch the values take (the derivative
 of `abs` at its kink is one-sided). Dual and complex do not mix — that
 is the promotion law, and mixing them is an error naming `dualval`.
-The dense linear-algebra kernels (`eig`, `svd`, `\`, `det`, `norm`)
-gate on dual matrices; autodiff flows through elementwise ops, `*`,
-and reductions, which is what objective functions are made of.
+Derivatives pass through elementwise operations, `*`, reductions and,
+of linear algebra, through `\`, `/`, `inv`, `det` and `chol` (below). The
+decompositions (`eig`, `svd`, `lu`, `qr`, `schur`) and what is built on
+them (`pinv`, `rank`, `expm`, `rcond`) take real matrices only.
 
 What it costs: an operation on an array of duals takes about twice the
 time of the same operation on plain numbers, and gives the numbers the
@@ -1244,6 +1245,44 @@ likelihood built on `X * b` differentiates at the cost of two more such
 products. Where reverse mode cannot answer it raises, and forward mode
 still can: a value or derivative that is not finite, `pmap` or `dual()`
 inside `f`, hyper-duals, a tape inside a tape.
+
+**Linear algebra with derivatives in it.** `A \ b`, `b / A`, `inv(A)`,
+`det(A)` and `chol(A)` take matrices of duals: in forward mode, on the
+tape, and with hyper-duals. So a likelihood with a covariance matrix in it
+has an exact gradient and an exact Hessian:
+
+```
+cozy> load("autodiff");
+cozy> let r = [1; -1; 0.5];
+cozy> let S = fn t -> t[1] * [1, t[2], t[2] ^ 2; t[2], 1, t[2]; t[2] ^ 2, t[2], 1];
+cozy> let f = fn t -> (let L = chol(S(t)); let z = L \ r; -sum(log(diag(L))) - dot(z, z) / 2);
+cozy> grad(f)([1.5; 0.4])'
+[-0.0449735, -1.91988]
+cozy> tapegrad(f, [1.5; 0.4])'
+[-0.0449735, -1.91988]
+cozy> hess(f)([1.5; 0.4])
+[ -0.606702    1.91484
+    1.91484   -6.38745 ]
+```
+That is the log density of `r` under a covariance `S(t)`, by its Cholesky
+factor. The value part of each answer is what the function gives for a
+real matrix, to the bit, and the derivative parts follow the usual rules
+(`d(A \ b) = A \ (db - dA x)` and so on), computed with the same kernels:
+
+```
+cozy> [dual(4, 1), 2; 2, 3] \ [1; 2]
+[ -0.125+0.046875eps
+     0.75-0.03125eps ]
+cozy> det([dual(1, 1), 2; 2, 4])
+4eps
+```
+The second is a singular matrix. `det` is a polynomial in its entries and
+keeps its derivative there (4, the cofactor of the entry that moves);
+`\`, `inv` and `chol` refuse what they refuse for real matrices. Two
+things do not carry derivatives. Least squares: a matrix that is not
+square is refused when duals are involved, and the normal equations,
+`(A' * A) \ (A' * b)`, are the way to write it. And `norm`, which says
+what to write instead.
 
 `load("packages/autodiff.cz")` turns all of this into `d(f)`, `grad(f)`,
 and `hess(f)` — see the packages guide. `grad` chooses for itself:
@@ -2475,13 +2514,13 @@ cozy> clear("scatter"); who
 | `dot(a, b)` | inner product of two vectors |
 | `norm(x) \| norm(x, p)` | vector p-norm (p = 1 or 2, default 2); matrix Frobenius norm |
 | `trace(A)` | sum of the diagonal |
-| `det(A)` | determinant via LU |
-| `inv(A)` | matrix inverse (solves A \ I) |
+| `det(A)` | determinant via LU. Takes a matrix of duals or hyper-duals: det keeps its derivatives at a singular matrix (it is a polynomial in the entries) |
+| `inv(A)` | matrix inverse (solves A \ I). Takes a matrix of duals or hyper-duals, as A \ B and B / A do: d inv(A) = -inv(A) dA inv(A) |
 | `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular |
 | `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U. A sparse A gives {L, U, p, q} with sparse triangular factors and A[p, q] = L*U (the columns are reordered too, to keep the factors sparse); lusolve uses it |
 | `lusolve(F, B)` | solve A x = B from F = lu(A) of a sparse A: the factorization is done once and each call is two triangular solves. B is a column, or a matrix of right-hand sides |
 | `qr(A)` | Householder QR -> {Q, R} (real or complex) |
-| `chol(A)` | Cholesky factor L (lower), L*L' = A (SPD / Hermitian PD) |
+| `chol(A)` | Cholesky factor L (lower), L*L' = A (SPD / Hermitian PD). Reads the lower triangle of A. Takes a matrix of duals or hyper-duals: 2 * sum(log(diag(chol(S)))) is log det(S) with its derivatives |
 | `ksmooth(Y, model[, opts])` | simultaneous Kalman smoother: solves J X = h for the state path of {F, Q, H = [H0, ..., Hp], R[, a0, P0, c, d]}; NaN in Y is missing -> {x, sd, P, P1.., loglik, logdetJ, nobs, lags}; opts {cov, wy, wx, stats (EM sums), fit (yhat, ysd)} |
 | `eig(A)` | eigendecomposition -> {values, vectors}; Hermitian (ascending real) or general (complex) |
 | `schur(A) \| schur(A, "complex")` | Schur decomposition -> {U, T}, A = U*T*U' with U unitary. Real A: T quasi-triangular, a 2x2 block per complex pair of eigenvalues; "complex", or complex A: T triangular |
