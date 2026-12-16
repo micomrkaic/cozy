@@ -2332,3 +2332,97 @@ clean at -O3 under GCC 13, GCC 14 and Clang 15; only GCC 13 was timed).
 With BACKEND=openblas or accelerate the file is not in the build.
 FOUND ON THE WAY: the README still gave tier0's eig(rand(300)) as 20.6 s,
 a figure from 0.1.6. It is 0.33 s. Replaced by what was measured now.
+
+## 43. Derivatives through \, /, inv, det and chol — SHIPPED 0.1.90
+ASKED (owner, 2026-12-15): "what else are we missing in your view from this
+project?" The first item of the answer was that derivatives stop at linear
+algebra: grad of anything containing det, \, inv or chol was refused, in
+both modes, so a Gaussian likelihood with an estimated covariance fell back
+to finite differences.
+RULED (owner): "yes, do both" (these rules in forward and reverse mode, and
+the stale documents, which became 0.1.89).
+
+THE DESIGN IN ONE LINE. Nothing is factored in dual arithmetic. The real
+kernel computes the function on the value parts, and that is the value part
+of the answer to the bit; the derivative parts are a correction built from
+products and from solves with the REAL matrix.
+  solve   X <- X + A0 \ (B - A X) from X = X0: Newton's step for A X = B.
+          The error after a pass is the error before times (I - inv(A0) A),
+          which has no value part, so each pass is exact to one more order
+          in eps: one pass for a dual (eps^2 = 0), two for a hyper-dual.
+  inv     A \ I.   B / A is (A' \ B')', as before.
+  chol    dL = L0 Phi(Li dA Li'), Phi the lower triangle with half the
+          diagonal; second order by the same map applied to
+          dA12 - L1 L2' - L2 L1'.
+  det     a number. Up to 4 x 4, expanded along rows in the elements' own
+          arithmetic. From 5 x 5, first order is G . dA with G the cofactor
+          matrix; second order on the planes.
+WHY THIS SHAPE. The tape (entry 41.10) already records a matrix product as
+one block and knows how to run it backwards. A correction made of products
+by constant matrices is therefore recorded with no new kind of tape entry:
+on the tape the solve by A0 is a product by inv(A0). Reverse mode for all
+five functions cost no backward code at all. Off the tape the same
+correction runs on the planes (the solve is linear in its right-hand side,
+so the planes of the residual are solved side by side; chol has its own
+plane routine).
+
+DECIDED HERE, open to a ruling:
+  1. Least squares is refused with duals (A not square), naming the normal
+     equations. The derivative of the QR solution exists and is not built.
+  2. det up to 4 x 4 is expanded (a polynomial: exact on integers, and an
+     entry that does not enter a derivative gives an exact 0). The change
+     of method at 5 is visible only as 1e-16 where 0 would be. Same law as
+     the direct sum in fft under 128 points (PLAYBOOK, 0.1.78).
+  3. chol's derivative reads the lower triangle of dA, because chol reads
+     the lower triangle of A.
+  4. At a singular matrix \, inv and chol raise as they do for real
+     matrices; det answers, value 0 and derivatives from the SVD.
+  5. A matrix with nan: det is nan (and its derivative parts nan; on the
+     tape the gradient declines and forward mode answers nan).
+
+MEASURED, AND WHAT IT CHANGED.
+  det's derivatives by the inverse, against exact rational arithmetic, one
+  singular value small:
+    second order (terms of 1 / s_min^2 cancel): error about 5 eps cond on
+    every backend, 7e-8 at s_min = 1e-8.
+    first order (d0 inv(A0)'): 1e-15 at every condition number on the
+    built-in kernels, 7e-7 at s_min = 1e-10 on OpenBLAS. On the built-in
+    kernels det and the solve are one elimination and their errors cancel
+    in the product; OpenBLAS factors A for one and A' for the other.
+  The SVD forms (cofactors sigma U diag(c) V'; second order as det(S + F)
+  expanded with the cancelling terms left out) stay under 1e-13. RULE: both
+  orders take the SVD below rcond 1e-4, and at a singular matrix. The first
+  draft sent only hyper-duals there, on the strength of the built-in
+  backend; the reference script run on OpenBLAS said otherwise.
+  The first experiment could not tell the two forms apart: with singular
+  values spaced geometrically both lost digits at the same rate, because
+  the derivative itself is that sensitive. One small singular value among
+  ones of size 1 separates the method from the problem.
+  Speed, two cores, n = 300, covariance of 3 parameters, chol and a solve:
+    f 10 ms; forward 35 ms a parameter; tape 105 ms (49 building the
+    covariance element by element); Hessian 81 ms a pair. OpenBLAS: 4.5,
+    14, 65 (48), 29.
+  Three steps got there from the first version (228 ms for the three
+  forward passes, 1512 ms for the Hessian): the Cholesky factor inverted
+  as a triangle; off the tape, a solve on the residual's planes in place
+  of an explicit inverse; chol's planes computed directly (3 products for
+  a dual, 10 for a hyper-dual, where the general route made 6 and 34).
+
+VERIFIED. tests/ref_adlinalg.py: (A) numpy's complex step along random
+directions, and chol by its defining equation; (B) the same functions
+written in Cozy with no call to det, \, inv or chol, differentiated by the
+automatic differentiation that existed before; (C) tape against forward
+directions; (D) det near and at singular matrices against Python's
+Fraction. Twelve planted defects, each caught. tests/ref_tape.py's sweep
+now meets the five functions in both modes.
+
+PARKED, with triggers:
+  - a solve record on the tape (store the factors, run the transposed solve
+    backwards) in place of the explicit inverse. Trigger: a likelihood
+    where the tape's linear algebra, not the building of the matrix, is
+    the measured cost.
+  - recording elementwise array operations whole (KNOWN_LIMITATIONS, "Only
+    a matrix product is recorded whole"): it is about half of the tape's
+    time above on the built-in kernels and three quarters on OpenBLAS.
+  - derivatives of eig (eigenvalues of a symmetric matrix first), of
+    least squares, of expm. Trigger: a session that needs one.

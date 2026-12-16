@@ -1,0 +1,216 @@
+# Derivatives through A \ B, B / A, inv, det and chol (0.1.90; design entry 43),
+# forward (dual), second order (hyper-dual) and reverse (tape). Small cases with
+# answers that can be checked by hand; tests/ref_adlinalg.py is the reference.
+# --- det: d/dA det(A) is the cofactor matrix ---
+det([dual(4, 1), 2; 2, 3])
+=> 8+3eps
+det([4, dual(2, 1); 2, 3])
+=> 8-2eps
+det([dual(2, 1)])
+=> 2+1eps
+load("autodiff"); grad(fn x -> det([x[1], 1; 1, x[2]]))([2; 3])
+=> [3; 2]
+load("autodiff"); tapegrad(fn x -> det([x[1], 1; 1, x[2]]), [2; 3])
+=> [3; 2]
+load("autodiff"); hess(fn x -> det([x[1], 1; 1, x[2]]))([2; 3])
+=> [0, 1; 1, 0]
+load("autodiff"); hess(fn x -> det([x[1], x[2], 1; 0, x[1], x[3]; 1, 0, x[2]]))([1; 2; 3])
+=> [4, 2, 0; 2, 0, 1; 0, 1, 0]
+# --- det at a singular matrix: det is a polynomial, and its derivatives are exact there ---
+det([dual(1, 1), 2; 2, 4])
+=> 4eps
+load("autodiff"); grad(fn x -> det([x[1], 1; 1, x[2]]))([1; 1])
+=> [1; 1]
+load("autodiff"); tapegrad(fn x -> det([x[1], 1; 1, x[2]]), [1; 1])
+=> [1; 1]
+load("autodiff"); hess(fn x -> det([x[1], 1; 1, x[2]]))([1; 1])
+=> [0, 1; 1, 0]
+load("autodiff"); grad(fn x -> det(reshape(x, 3, 3)))([1; 2; 3; 4; 5; 6; 7; 8; 9])'
+=> [-3, 6, -3, 6, -12, 6, -3, 6, -3]
+load("autodiff"); tapegrad(fn x -> det(reshape(x, 3, 3)), [1; 2; 3; 2; 4; 6; 3; 6; 9])'
+=> [0, 0, 0, 0, 0, 0, 0, 0, 0]
+load("autodiff"); hess(fn x -> det(reshape(x, 2, 2)))(zeros(4, 1))
+=> [0, 0, 0, 1; 0, 0, -1, 0; 0, -1, 0, 0; 1, 0, 0, 0]
+load("autodiff"); grad(fn x -> det(reshape(x, 2, 2)))(zeros(4, 1))'
+=> [0, 0, 0, 0]
+# --- solve: d(A \ b) = A \ (db - dA x) ---
+[dual(4, 1), 2; 2, 3] \ [1; 2]
+=> [-0.125+0.046875eps; 0.75-0.03125eps]
+[4, 2; 2, 3] \ [dual(1, 1); 2]
+=> [-0.125+0.375eps; 0.75-0.25eps]
+[dual(4, 1), 2; 2, 3] \ [dual(1, 1); 2]
+=> [-0.125+0.421875eps; 0.75-0.28125eps]
+[dual(2, 1)] \ [3]
+=> [1.5-0.75eps]
+[dual(4, 1), 2; 2, 3] \ [1, 0; 0, 1]
+=> [0.375-0.140625eps, -0.25+0.09375eps; -0.25+0.09375eps, 0.5-0.0625eps]
+load("autodiff"); grad(fn x -> sum([x[1], 1; 1, x[2]] \ [1; 2]))([2; 3])
+=> [-0.08; -0.12]
+load("autodiff"); tapegrad(fn x -> sum([x[1], 1; 1, x[2]] \ [1; 2]), [2; 3])
+=> [-0.08; -0.12]
+load("autodiff"); hess(fn x -> sum([x[1], 1; 1, x[2]] \ [1; 2]))([2; 3])
+=> [0.096, -0.056; -0.056, 0.096]
+load("autodiff"); tapegrad(fn x -> sum([2, 1; 1, 3] \ [x[1]; x[2] ^ 2]), [2; 3])
+=> [0.4; 1.2]
+# --- the value part is the real answer, to the bit ---
+all(dualval([dual(4, 1), 2; 2, 3] \ [1; 2]) == [4, 2; 2, 3] \ [1; 2])
+=> true
+all(all(dualval(inv([dual(4, 1), 2; 2, 3])) == inv([4, 2; 2, 3])))
+=> true
+all(all(dualval(chol([dual(4, 1), 2; 2, 3])) == chol([4, 2; 2, 3])))
+=> true
+dualval(det([dual(4, 1), 2; 2, 3])) == det([4, 2; 2, 3])
+=> true
+all(hdualval([hdual(4, 1, 0), 2; 2, hdual(3, 0, 1)] \ [1; 2]) == [4, 2; 2, 3] \ [1; 2])
+=> true
+# --- right division ---
+[1, 2] / [dual(4, 1), 2; 2, 3]
+=> [-0.125+0.046875eps, 0.75-0.03125eps]
+[dual(1, 1), 2] / [4, 2; 2, 3]
+=> [-0.125+0.375eps, 0.75-0.25eps]
+load("autodiff"); grad(fn x -> sum([1, 2] / [x[1], 1; 1, x[2]]))([2; 3])
+=> [-0.08; -0.12]
+# --- inv: d inv(A) = -inv(A) dA inv(A) ---
+inv([dual(4, 1), 2; 2, 3])
+=> [0.375-0.140625eps, -0.25+0.09375eps; -0.25+0.09375eps, 0.5-0.0625eps]
+inv([dual(2, 1)])
+=> [0.5-0.25eps]
+[dual(4, 1), 2; 2, 3] ^ -1
+=> [0.375-0.140625eps, -0.25+0.09375eps; -0.25+0.09375eps, 0.5-0.0625eps]
+load("autodiff"); grad(fn x -> trace(inv([x[1], 1; 1, x[2]])))([2; 3])
+=> [-0.4; -0.2]
+load("autodiff"); tapegrad(fn x -> trace(inv([x[1], 1; 1, x[2]])), [2; 3])
+=> [-0.4; -0.2]
+load("autodiff"); hess(fn x -> trace(inv([x[1], 1; 1, x[2]])))([2; 3])
+=> [0.48, 0.08; 0.08, 0.16]
+# --- chol: lower, L L' = A, and dL L' + L dL' = dA ---
+chol([dual(4, 1), 2; 2, 3])
+=> [2+0.25eps, 0+0eps; 1-0.125eps, 1.41421+0.0883883eps]
+chol([dual(4, 1)])
+=> [2+0.25eps]
+let L = chol([dual(4, 1), 2; 2, 3]); max(max(abs(dualeps(L * L') - [1, 0; 0, 0]))) < 1e-15
+=> true
+load("autodiff"); grad(fn x -> 2 * sum(log(diag(chol([x[1], x[2]; x[2], x[3]])))))([2; 0.5; 3])
+=> [0.521739; -0.173913; 0.347826]
+load("autodiff"); grad(fn x -> log(det([x[1], x[2]; x[2], x[3]])))([2; 0.5; 3])
+=> [0.521739; -0.173913; 0.347826]
+load("autodiff"); tapegrad(fn x -> 2 * sum(log(diag(chol([x[1], x[2]; x[2], x[3]])))), [2; 0.5; 3])
+=> [0.521739; -0.173913; 0.347826]
+load("autodiff"); max(max(abs(hess(fn x -> 2 * sum(log(diag(chol([x[1], x[2]; x[2], x[3]])))))([2; 0.5; 3]) - hess(fn x -> log(det([x[1], x[2]; x[2], x[3]])))([2; 0.5; 3])))) < 1e-14
+=> true
+# --- chol reads the lower triangle, and so does its derivative ---
+chol([4, dual(100, 1); 2, 3])
+=> [2+0eps, 0+0eps; 1+0eps, 1.41421+0eps]
+chol([4, 100; dual(2, 1), 3])
+=> [2+0eps, 0+0eps; 1+0.5eps, 1.41421-0.353553eps]
+# --- a Gaussian log likelihood: gradient in both modes, and a Hessian ---
+load("autodiff"); let r = [1; -1; 0.5]; let f = fn t -> (let S = t[1] * [1, t[2], t[2] ^ 2; t[2], 1, t[2]; t[2] ^ 2, t[2], 1]; let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z)); format(8); grad(f)([1.5; 0.4])'
+=> [-0.044973545, -1.9198791]
+load("autodiff"); let r = [1; -1; 0.5]; let f = fn t -> (let S = t[1] * [1, t[2], t[2] ^ 2; t[2], 1, t[2]; t[2] ^ 2, t[2], 1]; let L = chol(S); let z = L \ r; -sum(log(diag(L))) - 0.5 * sum(z .* z)); format(8); tapegrad(f, [1.5; 0.4])'
+=> [-0.044973545, -1.9198791]
+load("autodiff"); let r = [1; -1; 0.5]; let f = fn t -> (let S = t[1] * [1, t[2], t[2] ^ 2; t[2], 1, t[2]; t[2] ^ 2, t[2], 1]; -0.5 * log(det(S)) - 0.5 * sum(r .* (S \ r))); format(8); grad(f)([1.5; 0.4])'
+=> [-0.044973545, -1.9198791]
+load("autodiff"); let r = [1; -1; 0.5]; let f = fn t -> (let S = t[1] * [1, t[2], t[2] ^ 2; t[2], 1, t[2]; t[2] ^ 2, t[2], 1]; -0.5 * log(det(S)) - 0.5 * sum(r .* (S \ r))); format(8); hess(f)([1.5; 0.4])
+=> [-0.60670194, 1.9148400; 1.9148400, -6.3874492]
+# --- nine variables go by the tape inside grad, and agree with the forward pass ---
+load("autodiff"); let f = fn x -> sum(sum(inv(reshape(x, 3, 3) + 3 * eye(3)) .^ 2)); let x0 = [1; 2; 0; 0; 1; 2; 1; 0; 1]; max(abs(grad(f)(x0) - tapegrad(f, x0))) < 1e-15
+=> true
+# --- kinds ---
+kind(det([dual(4, 1), 2; 2, 3]))
+=> "Dual"
+elt(inv([dual(4, 1), 2; 2, 3]))
+=> "Dual"
+elt([4, 2; 2, 3] \ [dual(1, 1); 2])
+=> "Dual"
+elt(chol([hdual(4, 1, 1), 2; 2, 3]))
+=> "HDual"
+[true, false; false, true] \ [dual(1, 1); 2]
+=> [1+1eps; 2+0eps]
+[dual(2, 1), 0; 0, 1] \ [true; true]
+=> [0.5-0.25eps; 1+0eps]
+[1, 0; 0, 1] \ [dual(1, 1); 2]
+=> [1+1eps; 2+0eps]
+# --- empties ---
+inv(zeros(0, 0) * dual(1, 1))
+=> []
+det(zeros(0, 0) * dual(1, 1))
+=> 1
+size(([dual(4, 1), 2; 2, 3]) \ zeros(2, 0))
+=> [2, 0]
+# --- what is refused, and what the real functions refuse ---
+[dual(1, 1), 2, 3; 4, 5, 6] \ [1; 2]
+=> !left division: least squares (A is 2x3) does not carry derivatives — the normal equations do: (A' * A) \ (A' * b)
+[1, 2; 3, 4; 5, 6] \ [dual(1, 1); 2; 3]
+=> !left division: least squares (A is 3x2) does not carry derivatives — the normal equations do: (A' * A) \ (A' * b)
+[dual(1, 1), 2; 3, 4] \ [1i; 2]
+=> !dual and complex do not mix — dualval(x) to take the value part first
+[1, 2; 3, 4] \ [dual(1, 1); 2; 3]
+=> !left division dimensions disagree: 2x2 \ 3x1
+[dual(1, 1), 2; 3, 4] \ [hdual(1, 1, 0); 2]
+=> !dual and hyper-dual do not mix — seed one kind: hdual(x, s1, s2) carries both directions
+[dual(1, 1), 2; 2, 4] \ [1; 2]
+=> !left division: matrix is singular
+inv([dual(1, 1), 2; 2, 4])
+=> !left division: matrix is singular
+chol([dual(1, 1), 2; 2, 1])
+=> !chol: matrix is not positive definite
+chol([dual(1, 1), 2, 3; 2, 1, 1])
+=> !chol: matrix must be square (got 2x3)
+det([dual(1, 1), 2, 3; 2, 4, 5])
+=> !det: matrix must be square (got 2x3)
+load("autodiff"); tapegrad(fn x -> sum([x[1], 1; 1, x[2]] \ [1; 2]), [1; 1])
+=> !left division: matrix is singular
+load("autodiff"); grad(fn x -> sum(chol([x[1], 2; 2, x[2]])))([1; 1])
+=> !chol: matrix is not positive definite
+# --- nan and inf: no derivative comes out of them, and the tape says so ---
+det([nan, 2; 2, 4])
+=> nan
+det([1, 2; 2, nan])
+=> nan
+det([1, 2, 3; 4, nan, 6; 7, 8, 10])
+=> nan
+det([dual(nan, 1), 2; 2, 4])
+=> nan+naneps
+det([dual(inf, 1), 2; 2, 4])
+=> inf+naneps
+load("autodiff"); tapegrad(fn x -> det([x[1], nan; 1, x[2]]), [1; 2])
+=> !reverse mode: a value or a derivative along the way is not finite
+load("autodiff"); grad(fn x -> det([x[1], nan; 1, x[2]]))([1; 2])
+=> [nan; nan]
+# --- the decompositions still take real matrices only, and say what does differentiate ---
+eig([dual(1, 1), 2; 2, 4])
+=> !eig on dual matrices is not supported — derivatives pass through elementwise operations, products, reductions, \, /, inv, det and chol; dualval(A) for the value part
+lu([dual(1, 1), 2; 2, 4])
+=> !lu on dual matrices is not supported — derivatives pass through elementwise operations, products, reductions, \, /, inv, det and chol; dualval(A) for the value part
+svd([dual(1, 1), 2; 2, 4])
+=> !svd on dual matrices is not supported — derivatives pass through elementwise operations, products, reductions, \, /, inv, det and chol; dualval(A) for the value part
+rcond([dual(1, 1), 2; 2, 4])
+=> !rcond on dual matrices is not supported — derivatives pass through elementwise operations, products, reductions, \, /, inv, det and chol; dualval(A) for the value part
+# --- from 5 x 5 det goes by the cofactor matrix (the inverse, or the SVD at a singular matrix) ---
+load("autodiff"); grad(fn x -> det(diag(x)))([1; 2; 3; 4; 5])'
+=> [120, 60, 40, 30, 24]
+load("autodiff"); tapegrad(fn x -> det(diag(x)), [1; 2; 3; 4; 5])'
+=> [120, 60, 40, 30, 24]
+load("autodiff"); max(max(abs(hess(fn x -> det(diag(x)))([1; 2; 3; 4; 5]) - [0, 60, 40, 30, 24; 60, 0, 20, 15, 12; 40, 20, 0, 10, 8; 30, 15, 10, 0, 6; 24, 12, 8, 6, 0]))) < 1e-11
+=> true
+load("autodiff"); max(abs(grad(fn x -> det(diag(x)))([0; 1; 2; 3; 4])' - [24, 0, 0, 0, 0])) < 1e-12
+=> true
+load("autodiff"); max(abs(tapegrad(fn x -> det(diag(x)), [0; 1; 2; 3; 4])' - [24, 0, 0, 0, 0])) < 1e-12
+=> true
+load("autodiff"); max(max(abs(hess(fn x -> det(diag(x)))([0; 1; 2; 3; 4]) - [0, 24, 12, 8, 6; 24, 0, 0, 0, 0; 12, 0, 0, 0, 0; 8, 0, 0, 0, 0; 6, 0, 0, 0, 0]))) < 1e-11
+=> true
+load("autodiff"); max(max(abs(hess(fn x -> det(diag(x)))([1e-9; 1; 2; 3; 4]) - [0, 24, 12, 8, 6; 24, 0, 0, 0, 0; 12, 0, 0, 0, 0; 8, 0, 0, 0, 0; 6, 0, 0, 0, 0]))) < 1e-7
+=> true
+load("autodiff"); max(max(abs(hess(fn x -> det(diag(x)))([0; 0; 2; 3; 4]) - [0, 24, 0, 0, 0; 24, 0, 0, 0, 0; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0; 0, 0, 0, 0, 0]))) < 1e-11
+=> true
+load("autodiff"); max(max(abs(hess(fn x -> det(reshape(x, 5, 5)))(zeros(25, 1))))) == 0
+=> true
+# --- 6 x 6: solve, inv and chol against the functions they invert ---
+load("autodiff"); rng(5); let M = randn(6, 6) + 4 * eye(6); let b = randn(6, 1); let f = fn x -> sum((M + x[1] * M * M + x[2] * eye(6)) \ (b * x[3])); let g = fn x -> sum(inv(M + x[1] * M * M + x[2] * eye(6)) * (b * x[3])); let x0 = [0.1; 0.2; 0.3]; max(abs(grad(f)(x0) - grad(g)(x0))) < 1e-12 && max(max(abs(hess(f)(x0) - hess(g)(x0)))) < 1e-11 && max(abs(tapegrad(f, x0) - grad(g)(x0))) < 1e-12
+=> true
+load("autodiff"); rng(6); let G = randn(6, 6); let f = fn x -> (let P = (G + x[1] * eye(6)) * (G + x[1] * eye(6))' + x[2] ^ 2 * eye(6); let L = chol(P); sum(sum((L * L' - P) .^ 2)) + 2 * sum(log(diag(L))) - log(det(P))); let x0 = [0.5; 1.5]; max(abs(grad(f)(x0))) < 1e-10 && max(abs(tapegrad(f, x0))) < 1e-10 && max(max(abs(hess(f)(x0)))) < 1e-9
+=> true
+load("autodiff"); rng(7); let M = randn(6, 6) + 4 * eye(6); let f = fn x -> sum(sum((inv(M + x[1] * eye(6)) * (M + x[1] * eye(6)) - eye(6)) .^ 2)) + x[1] ^ 2; grad(f)([0.3])
+=> [0.6]
+load("autodiff"); rng(7); let M = randn(6, 6) + 4 * eye(6); let f = fn x -> sum(sum((inv(M + x[1] * eye(6)) * (M + x[1] * eye(6)) - eye(6)) .^ 2)) + x[1] ^ 2; abs(hess(f)([0.3])[1, 1] - 2) < 1e-10
+=> true

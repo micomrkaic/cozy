@@ -1548,6 +1548,8 @@ static Value sp_lu_record(Interp *I, SpObj *S);
 static Value mrdivide(Interp *I, Value num, Value den);
 static Value mpow(Interp *I, Value base, Value e);
 static Value lstsq(Interp *I, Value A, Value B);   /* non-square \ : least squares via QR */
+static Value ad_solve(Interp *I, Value A, Value B);  /* A \ B with derivative parts (entry 43) */
+static inline bool elt_is_ad(EltType e) { return e == ELT_DUAL || e == ELT_HDUAL; }
 /* B / A is solved as A' \ B': while that runs, a refusal by lstsq speaks of
  * right division and of the rows of A where it would say columns. */
 static bool g_rdiv = false;
@@ -1699,9 +1701,7 @@ static Value mldivide(Interp *I, Value A, Value B)
     if (a->elt == ELT_STRING || b->elt == ELT_STRING || a->elt == ELT_DATE || b->elt == ELT_DATE)
         runtime_error(I, "matrix division: expected numeric matrices, got %s elements",
                       elt_name(a->elt == ELT_STRING || a->elt == ELT_DATE ? a->elt : b->elt));
-    if (a->elt == ELT_DUAL || b->elt == ELT_DUAL || a->elt == ELT_HDUAL || b->elt == ELT_HDUAL)
-        runtime_error(I, "left division on dual matrices is not supported — "
-                         "autodiff flows through elementwise ops, matmul, and reductions");
+    if (elt_is_ad(a->elt) || elt_is_ad(b->elt)) return ad_solve(I, A, B);
     uint32_t n = a->rows, m = b->cols;
     if (a->cols != n)
         return lstsq(I, A, B);          /* non-square: overdetermined least squares (QR) */
@@ -8570,8 +8570,8 @@ static Cplx *to_cplx(Interp *I, Value v, uint32_t *rows, uint32_t *cols, const c
     if (!is_array(v)) runtime_error(I, "%s: expected a matrix, got %s", who, type_name(v.kind));
     ArrObj *a = as_arr(v);
     if (a->elt == ELT_DUAL || a->elt == ELT_HDUAL)
-        runtime_error(I, "%s on dual matrices is not supported — autodiff flows through "
-                         "elementwise ops, matmul, and reductions; dualval(A) for the value part", who);
+        runtime_error(I, "%s on dual matrices is not supported — derivatives pass through elementwise "
+                         "operations, products, reductions, \\, /, inv, det and chol; dualval(A) for the value part", who);
     if (a->elt == ELT_STRING || a->elt == ELT_DATE)      /* (validate, then allocate) */
         runtime_error(I, "%s: expected a numeric matrix, got %s elements", who, elt_name(a->elt));
     *rows = a->rows; *cols = a->cols;
@@ -8652,6 +8652,541 @@ static Value bi_diag(Interp *I, Value *args, uint32_t n)
     return out;
 }
 
+/* ---- linear algebra of dual matrices (0.1.90; design entry 43) -------------
+ * A \ B, B / A, inv, det and chol of matrices that carry derivative parts:
+ * dual (forward mode, and the names of a recording tape) and hyper-dual.
+ *
+ * Nothing is factored in dual arithmetic. Each function is computed on the
+ * VALUES by the real kernel, exactly as for a real matrix, and that answer
+ * is the value part of the result to the bit: A \ b does not depend on
+ * whether b carries a derivative. The derivative parts are a correction:
+ *
+ *     solve    X <- X + A0 \ (B - A X),   from X = X0
+ *
+ * which is Newton's step for A X = B. Each pass is exact to one more order
+ * in eps: the error after a pass is the error before it times
+ * (I - inv(A0) A), which has no value part. Dual numbers have eps^2 = 0, so
+ * one pass is exact; a hyper-dual has eps1 eps2, so two are. The pass is
+ * made of a product, a subtraction and a solve with a REAL matrix, which is
+ * linear in its right-hand side:
+ *   - off the tape that solve is the real kernel's on the planes of the
+ *     residual, side by side (ad_plane_solve), and the product is
+ *     matmul_dual's;
+ *   - while a tape records, derivative parts are names and cannot be solved
+ *     for, so the solve is a product by the constant matrix inv(A0). The
+ *     whole correction is then two matrix-product records and one
+ *     subtraction, which the backward pass already knows how to run.
+ * inv(A) is A \ I. B / A is (A' \ B')', as it always was.
+ *
+ * chol, with L0 the real factor, Li its inverse, and Phi keeping the lower
+ * triangle and halving the diagonal:
+ *     dL = L0 Phi(Li dA Li')
+ * on the planes off the tape (ad_chol_planes, which also has the second
+ * order), and as three recorded products on it.
+ *
+ * det is a number. Up to 4 x 4 it is expanded along its rows in the
+ * elements' own arithmetic: a polynomial, exact where its inputs are. From
+ * 5 x 5 its first derivative is the sum of G .* dA with G the cofactor
+ * matrix (det(A0) inv(A0)' where A0 is regular; sigma U diag(c) V' from the
+ * SVD where it is singular, c_i the product of the other singular values
+ * and sigma = det(U) det(V)), computed as one product of 1 x n^2 by
+ * n^2 x 1, so one record on a tape. The second derivative (hyper-duals,
+ * which no tape carries) is taken on the planes. Both hold AT a singular
+ * matrix, where the inverse does not exist and the derivative does.
+ *
+ * Temporaries live in the caller's array, which a guard releases on a raise
+ * (the tape can fill, a kind can be refused, the matrix can be singular). */
+#define AD_T 12
+typedef Value (*AdBody)(Interp *I, Value A, Value B, Value *t);
+
+[[gnu::noinline]] static Value ad_guarded(Interp *I, AdBody body, Value A, Value B)
+{
+    volatile Value keep[AD_T];
+    Value *t = (Value *)keep;
+    for (int i = 0; i < AD_T; i++) t[i] = val_null();
+    jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
+    if (setjmp(I->jmp)) {
+        memcpy(I->jmp, saved, sizeof(jmp_buf));
+        for (int i = 0; i < AD_T; i++) value_release(t[i]);
+        longjmp(I->jmp, 1);
+    }
+    Value r = body(I, A, B, t);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    for (int i = 0; i < AD_T; i++) value_release(t[i]);
+    return r;
+}
+static inline void ad_drop(Value *slot) { value_release(*slot); *slot = val_null(); }
+
+/* the value part of a real, dual or hyper-dual matrix, as a Float matrix */
+static Value ad_values(const ArrObj *a)
+{
+    size_t n = (size_t)a->rows * a->cols;
+    Value out = val_array(ELT_FLOAT, a->rows, a->cols);
+    double *o = (double *)as_arr(out)->data;
+    if (a->elt == ELT_DUAL)       for (size_t q = 0; q < n; q++) o[q] = ((const Dual *)a->data)[q].v;
+    else if (a->elt == ELT_HDUAL) for (size_t q = 0; q < n; q++) o[q] = ((const HDual *)a->data)[q].v;
+    else if (a->elt == ELT_FLOAT) { if (n) memcpy(o, a->data, n * sizeof(double)); }
+    else for (size_t q = 0; q < n; q++) { Value e = arr_get(a, q); o[q] = e.kind == VAL_BOOL ? (e.as.b ? 1.0 : 0.0) : as_double(e); }
+    return out;
+}
+/* z, fresh from a product or a sum, gets the real answer v0 as its value part */
+static void ad_set_values(Value z, Value v0)
+{
+    ArrObj *a = as_arr(z);
+    const double *v = (const double *)as_arr(v0)->data;
+    size_t n = (size_t)a->rows * a->cols;
+    if (a->elt == ELT_DUAL) {
+        bool fin = true;
+        for (size_t q = 0; q < n; q++) { ((Dual *)a->data)[q].v = v[q]; fin = fin && isfinite(v[q]); }
+        if (g_tape && !fin) g_tape->bad = true;
+    } else if (a->elt == ELT_HDUAL)
+        for (size_t q = 0; q < n; q++) ((HDual *)a->data)[q].v = v[q];
+}
+/* the same elements, read in another shape (row-major both ways) */
+static Value ad_reshape(Value A, uint32_t rows, uint32_t cols)
+{
+    const ArrObj *a = as_arr(A);
+    Value out = val_array(a->elt, rows, cols);
+    size_t n = (size_t)rows * cols;
+    for (size_t q = 0; q < n; q++) arr_set(as_arr(out), q, arr_get(a, q));
+    return out;
+}
+/* the symmetric matrix whose lower triangle is A's: what chol reads */
+static Value ad_lowersym(Value A)
+{
+    const ArrObj *a = as_arr(A);
+    uint32_t n = a->rows;
+    Value out = val_array(a->elt, n, n);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < n; j++)
+            arr_set(as_arr(out), (size_t)i * n + j, arr_get(a, i >= j ? (size_t)i * n + j : (size_t)j * n + i));
+    return out;
+}
+/* Phi(M) into *slot: the lower triangle of M, half its diagonal, zeros above
+ * (constants: they depend on nothing). The halving is arithmetic, so on a
+ * tape it is recorded. */
+static void ad_phi(Interp *I, Value M, Value *slot)
+{
+    const ArrObj *a = as_arr(M);
+    uint32_t n = a->rows;
+    *slot = val_array(a->elt, n, n);
+    ArrObj *o = as_arr(*slot);
+    Value zero = a->elt == ELT_HDUAL ? val_hdual(0, 0, 0, 0) : a->elt == ELT_DUAL ? val_dual(0, 0) : val_float(0);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < n; j++) {
+            size_t q = (size_t)i * n + j;
+            if (j > i)       arr_set(o, q, zero);
+            else if (j < i)  arr_set(o, q, arr_get(a, q));
+            else             arr_set(o, q, scalar_arith_k(I, AR_MUL, arr_get(a, q), val_float(0.5)));
+        }
+}
+
+/* A0 \ R for a real A0 and a dual or hyper-dual R, when no tape records.
+ * The solve is linear in R, so R's planes (value, eps; or value, eps1, eps2,
+ * eps1 eps2) are solved side by side as one real system with 2 m or 4 m
+ * right-hand sides: one elimination, and no inverse formed. *slot holds the
+ * planes meanwhile. */
+static Value ad_plane_solve(Interp *I, Value A0, Value R, Value *slot)
+{
+    const ArrObj *r = as_arr(R);
+    uint32_t n = r->rows, m = r->cols;
+    int nc = r->elt == ELT_HDUAL ? 4 : 2;
+    const double *d = (const double *)r->data;
+    *slot = val_array(ELT_FLOAT, n, m * (uint32_t)nc);
+    double *P = (double *)as_arr(*slot)->data;
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < m; j++)
+            for (int c = 0; c < nc; c++)
+                P[(size_t)i * m * (size_t)nc + (size_t)c * m + j] = d[((size_t)i * m + j) * (size_t)nc + (size_t)c];
+    Value X = mldivide(I, A0, *slot);
+    const double *x = (const double *)as_arr(X)->data;
+    Value out = val_array(r->elt, n, m);
+    double *o = (double *)as_arr(out)->data;
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < m; j++)
+            for (int c = 0; c < nc; c++)
+                o[((size_t)i * m + j) * (size_t)nc + (size_t)c] = x[(size_t)i * m * (size_t)nc + (size_t)c * m + j];
+    value_release(X);
+    ad_drop(slot);
+    return out;
+}
+
+/* slots 0..9. A is n x n, B n x m, one of them at least dual or hyper-dual */
+[[gnu::noinline]] static Value ad_solve_body(Interp *I, Value A, Value B, Value *t)
+{
+    const ArrObj *a = as_arr(A), *b = as_arr(B);
+    int p = (a->elt == ELT_HDUAL || b->elt == ELT_HDUAL) ? 2 : 1;
+    bool rec = g_tape != nullptr;                      /* recording: derivative parts are names, not numbers */
+    t[0] = ad_values(a);
+    t[1] = ad_values(b);
+    Value Aop = elt_is_ad(a->elt) ? A : t[0];          /* a real operand enters as its values */
+    Value Bop = elt_is_ad(b->elt) ? B : t[1];          /* (a Bool counts as 1 or 0, as in A \ b) */
+    t[2] = mldivide(I, t[0], t[1]);                    /* X0: the real solve, with its refusals */
+    /* The correction is C times a residual. On a tape that is a product by
+     * the constant matrix C = inv(A0), which the backward pass can transpose.
+     * Off it, it is another solve with A0, on the residual's planes. */
+    if (rec) t[3] = inv_via_solve(I, t[0], a->rows);
+    t[4] = value_retain(t[2]);                         /* X */
+    for (int it = 1; it <= p; it++) {
+        t[5] = matmul(I, Aop, t[4]);
+        t[6] = elementwise(I, AR_SUB, Bop, t[5]);
+        t[7] = rec ? matmul(I, t[3], t[6]) : ad_plane_solve(I, t[0], t[6], &t[9]);
+        /* with one pass, X0 + C (B - A X0) differs from the correction only
+         * in its value part, which is about to be replaced: the sum is skipped */
+        t[8] = p == 1 ? value_retain(t[7]) : elementwise(I, AR_ADD, t[4], t[7]);
+        ad_drop(&t[4]); ad_drop(&t[5]); ad_drop(&t[6]); ad_drop(&t[7]);
+        t[4] = t[8]; t[8] = val_null();
+    }
+    ad_set_values(t[4], t[2]);
+    Value out = t[4]; t[4] = val_null();
+    return out;
+}
+static Value ad_solve(Interp *I, Value A, Value B)
+{
+    const ArrObj *a = as_arr(A), *b = as_arr(B);
+    if (a->elt == ELT_COMPLEX || b->elt == ELT_COMPLEX)
+        runtime_error(I, "dual and complex do not mix — dualval(x) to take the value part first");
+    if (a->elt == ELT_BOOL && b->elt == ELT_BOOL) runtime_error(I, "left division: expected numeric matrices");
+    if (a->cols != a->rows)
+        runtime_error(I, "left division: least squares (A is %ux%u) does not carry derivatives — "
+                         "the normal equations do: (A' * A) \\ (A' * b)", a->rows, a->cols);
+    if (b->rows != a->rows)
+        runtime_error(I, "left division dimensions disagree: %ux%u \\ %ux%u%s",
+                      a->rows, a->cols, b->rows, b->cols, hint_1x1(a->rows, a->cols, b->rows, b->cols));
+    if (a->rows == 0 || b->cols == 0)                  /* nothing to solve, and nothing to differentiate */
+        return val_array(elt_is_ad(a->elt) ? a->elt : b->elt, a->rows, b->cols);
+    return ad_guarded(I, ad_solve_body, A, B);
+}
+/* inv(A) = A \ I. slot 10 holds the identity */
+static Value ad_inv_body(Interp *I, Value A, Value B, Value *t)
+{
+    (void)B;
+    t[10] = identity(as_arr(A)->rows);
+    return ad_solve_body(I, A, t[10], t);
+}
+
+static Value bi_chol(Interp *I, Value *args, uint32_t n);
+/* the inverse of a lower triangular matrix (a Float matrix with a nonzero
+ * diagonal: a Cholesky factor), by forward substitution on each column of
+ * the identity: n^3 / 6 multiplications, where the general inverse of the
+ * same matrix, by elimination, costs sixteen times that */
+static Value ad_tril_inverse(Value Lv)
+{
+    uint32_t n = as_arr(Lv)->rows;
+    const double *L = (const double *)as_arr(Lv)->data;
+    Value out = val_array(ELT_FLOAT, n, n);
+    double *X = (double *)as_arr(out)->data;
+    memset(X, 0, (size_t)n * n * sizeof *X);
+    for (uint32_t j = 0; j < n; j++) {
+        X[(size_t)j * n + j] = 1.0 / L[(size_t)j * n + j];
+        for (uint32_t i = j + 1; i < n; i++) {
+            double acc = 0.0;
+            for (uint32_t k = j; k < i; k++) acc += L[(size_t)i * n + k] * X[(size_t)k * n + j];
+            X[(size_t)i * n + j] = -acc / L[(size_t)i * n + i];
+        }
+    }
+    return out;
+}
+/* chol when no tape records, on the planes. With S_k the k-th derivative
+ * plane of A (made symmetric from its lower triangle, which is what chol
+ * reads), L0 the real factor and Li its inverse:
+ *     L_k  = L0 Phi(Li S_k Li')                              k = 1, 2
+ *     L_12 = L0 Phi(Li (S_12 - L_1 L_2' - L_2 L_1') Li')
+ * the second being the first applied to what A = L L' leaves at order
+ * eps1 eps2. Three real products for a dual, ten for a hyper-dual. */
+static Value ad_chol_planes(Value A, Value L0v, Value Liv)
+{
+    const ArrObj *a = as_arr(A);
+    uint32_t n = a->rows;
+    size_t cells = (size_t)n * n;
+    int nc = a->elt == ELT_HDUAL ? 4 : 2;
+    const double *d = (const double *)a->data, *L0 = (const double *)as_arr(L0v)->data, *Li = (const double *)as_arr(Liv)->data;
+    double *Lit = malloc(cells * sizeof *Lit), *S = malloc(cells * sizeof *S), *T = malloc(cells * sizeof *T);
+    double *Lk = malloc(3 * cells * sizeof *Lk), *Q = nc == 4 ? malloc(cells * sizeof *Q) : nullptr;
+    if (!Lit || !S || !T || !Lk || (nc == 4 && !Q)) abort();
+    for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) Lit[(size_t)i * n + j] = Li[(size_t)j * n + i];
+    for (int k = 1; k < nc; k++) {
+        for (uint32_t i = 0; i < n; i++)
+            for (uint32_t j = 0; j < n; j++)
+                S[(size_t)i * n + j] = d[(i >= j ? (size_t)i * n + j : (size_t)j * n + i) * (size_t)nc + (size_t)k];
+        if (k == 3) {
+            double *L1 = Lk, *L2 = Lk + cells;
+            for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) T[(size_t)i * n + j] = L2[(size_t)j * n + i];
+            gemm_real(L1, T, Q, n, n, n);                                  /* L_1 L_2' */
+            for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) S[(size_t)i * n + j] -= Q[(size_t)i * n + j] + Q[(size_t)j * n + i];
+        }
+        gemm_real(Li, S, T, n, n, n);
+        gemm_real(T, Lit, S, n, n, n);
+        for (uint32_t i = 0; i < n; i++) {                                 /* Phi */
+            S[(size_t)i * n + i] *= 0.5;
+            for (uint32_t j = i + 1; j < n; j++) S[(size_t)i * n + j] = 0.0;
+        }
+        gemm_real(L0, S, Lk + (size_t)(k - 1) * cells, n, n, n);
+    }
+    Value out = val_array(a->elt, n, n);
+    double *o = (double *)as_arr(out)->data;
+    for (size_t q = 0; q < cells; q++) {
+        o[q * (size_t)nc] = L0[q];
+        for (int k = 1; k < nc; k++) o[q * (size_t)nc + (size_t)k] = (q % n > q / n) ? 0.0 : Lk[(size_t)(k - 1) * cells + q];
+    }
+    free(Lit); free(S); free(T); free(Lk); free(Q);
+    return out;
+}
+
+/* slots 0..8 */
+[[gnu::noinline]] static Value ad_chol_body(Interp *I, Value A, Value B, Value *t)
+{
+    (void)B;
+    const ArrObj *a = as_arr(A);
+    t[0] = ad_values(a);
+    t[1] = bi_chol(I, &t[0], 1);                       /* L0, or "not positive definite" */
+    t[2] = ad_tril_inverse(t[1]);                      /* Li */
+    if (!g_tape || a->elt == ELT_HDUAL) return ad_chol_planes(A, t[1], t[2]);
+    /* recording: L0 Phi(Li A Li'), as three recorded products. (Li A Li'
+     * and Li (A - L0 L0') Li' differ by a constant, the identity: that
+     * changes the value part, which is replaced below, and no derivative.) */
+    t[3] = transpose(I, t[2], false);
+    t[4] = ad_lowersym(A);                             /* chol reads the lower triangle: so does its derivative */
+    t[5] = matmul(I, t[2], t[4]);
+    t[6] = matmul(I, t[5], t[3]);
+    ad_phi(I, t[6], &t[7]);
+    t[8] = matmul(I, t[1], t[7]);
+    ad_set_values(t[8], t[1]);
+    Value out = t[8]; t[8] = val_null();
+    return out;
+}
+
+/* C = inv(A) on doubles (A is kept); false if elimination meets a zero pivot */
+static bool ad_inverse(const double *A, uint32_t n, double *C)
+{
+    size_t cells = (size_t)n * n;
+    int rc;
+    memset(C, 0, cells * sizeof *C);
+    for (uint32_t i = 0; i < n; i++) C[(size_t)i * n + i] = 1.0;
+    if (cozy_linalg()->solve_d) {
+        double *LU = malloc(cells * sizeof *LU);
+        if (!LU) abort();
+        memcpy(LU, A, cells * sizeof *LU);
+        rc = cozy_linalg()->solve_d(LU, C, n, n);
+        free(LU);
+    } else {
+        Cplx *LU = malloc(cells * sizeof *LU), *X = malloc(cells * sizeof *X);
+        if (!LU || !X) abort();
+        for (size_t q = 0; q < cells; q++) { LU[q] = (Cplx){ A[q], 0 }; X[q] = (Cplx){ C[q], 0 }; }
+        rc = cozy_linalg()->solve(LU, X, n, n);
+        for (size_t q = 0; q < cells; q++) C[q] = X[q].re;
+        free(LU); free(X);
+    }
+    if (rc != 0) return false;
+    for (size_t q = 0; q < cells; q++) if (!isfinite(C[q])) return false;
+    return true;
+}
+/* det of a real matrix on doubles (A is kept). A nan among the entries is
+ * a nan determinant, decided here and not by the kernel: LAPACK's pivot
+ * search steps over a nan, can then meet a zero pivot, and reports a
+ * singular matrix, which made det([nan, 2; 2, 4]) exactly 0 on OpenBLAS
+ * (found at 0.1.90; the built-in kernel carried the nan through). */
+static double ad_rdet(const double *A, uint32_t n)
+{
+    size_t cells = (size_t)n * n;
+    double d;
+    for (size_t q = 0; q < cells; q++) if (isnan(A[q])) return NAN;
+    if (cozy_linalg()->det_d) {
+        double *M = malloc(cells * sizeof *M);
+        if (!M) abort();
+        memcpy(M, A, cells * sizeof *M);
+        cozy_linalg()->det_d(M, n, &d);
+        free(M);
+    } else {
+        Cplx *M = malloc(cells * sizeof *M), z;
+        if (!M) abort();
+        for (size_t q = 0; q < cells; q++) M[q] = (Cplx){ A[q], 0 };
+        cozy_linalg()->det(M, n, &z);
+        free(M);
+        d = z.re;
+    }
+    return d;
+}
+static void svd_thin(const Cplx *Araw, uint32_t m, uint32_t nc, bool ro, Cplx *U, double *s, Cplx *V);
+/* A = U diag(s) V' for a square real matrix, on doubles; sigma = det(U) det(V), +1 or -1 */
+static double ad_svd(const double *A, uint32_t n, double *U, double *s, double *V)
+{
+    size_t cells = (size_t)n * n;
+    Cplx *Az = malloc(cells * sizeof *Az), *Uz = malloc(cells * sizeof *Uz), *Vz = malloc(cells * sizeof *Vz);
+    if (!Az || !Uz || !Vz) abort();
+    for (size_t q = 0; q < cells; q++) Az[q] = (Cplx){ A[q], 0 };
+    svd_thin(Az, n, n, true, Uz, s, Vz);
+    for (size_t q = 0; q < cells; q++) { U[q] = Uz[q].re; V[q] = Vz[q].re; }
+    free(Az); free(Uz); free(Vz);
+    return ad_rdet(U, n) * ad_rdet(V, n) < 0 ? -1.0 : 1.0;
+}
+/* The products of singular values that the derivatives of det need: with
+ * *all the product of the ones that are not zero and *nz how many are zero,
+ * c_i (every one but s_i) and p_ij (every one but s_i and s_j) follow
+ * without multiplying through a zero or dividing by one. */
+static double ad_but1(const double *s, double all, uint32_t nz, uint32_t i)
+{
+    if (nz == 0) return all / s[i];
+    return nz == 1 && s[i] == 0.0 ? all : 0.0;
+}
+static double ad_but2(const double *s, double all, uint32_t nz, uint32_t i, uint32_t j)
+{
+    uint32_t in = (s[i] == 0.0) + (s[j] == 0.0);
+    if (in != nz) return 0.0;                          /* a zero stays in the product */
+    double r = all;
+    if (s[i] != 0.0) r /= s[i];
+    if (s[j] != 0.0) r /= s[j];
+    return r;
+}
+
+/* det by expansion along the rows, in the arithmetic of whatever the
+ * elements are: the determinant of rows row..n-1 and the columns listed.
+ * For the sizes a person checks by hand. It is det as a polynomial, so an
+ * entry that does not enter a derivative contributes an exact 0 to it,
+ * where the matrix formulas below leave 1e-16; and since it is ordinary
+ * scalar arithmetic, hyper-duals and the tape need nothing said. */
+static Value ad_det_expand(Interp *I, const ArrObj *a, uint32_t row, const uint32_t *cols, uint32_t nc)
+{
+    uint32_t n = a->rows;
+    if (nc == 1) return arr_get(a, (size_t)row * n + cols[0]);
+    Value acc = val_int(0);
+    uint32_t sub[4];
+    for (uint32_t j = 0; j < nc; j++) {
+        uint32_t k = 0;
+        for (uint32_t q = 0; q < nc; q++) if (q != j) sub[k++] = cols[q];
+        Value term = scalar_arith_k(I, AR_MUL, arr_get(a, (size_t)row * n + cols[j]), ad_det_expand(I, a, row + 1, sub, nc - 1));
+        acc = scalar_arith_k(I, j % 2 == 0 ? AR_ADD : AR_SUB, acc, term);
+    }
+    return acc;
+}
+
+/* slots 0..4 */
+[[gnu::noinline]] static Value ad_det_body(Interp *I, Value A, Value B, Value *t)
+{
+    (void)B;
+    const ArrObj *a = as_arr(A);
+    uint32_t n = a->rows;
+    size_t cells = (size_t)n * n;
+    bool h = a->elt == ELT_HDUAL;
+    t[0] = ad_values(a);
+    const double *A0 = (const double *)as_arr(t[0])->data;
+    double d0 = ad_rdet(A0, n);
+    if (!isfinite(d0)) {                               /* nan or inf in, or overflow: the derivative is not a number either */
+        if (g_tape) { g_tape->bad = true; return val_dual(d0, 0.0); }
+        return h ? val_hdual(d0, NAN, NAN, NAN) : val_dual(d0, NAN);
+    }
+    if (n <= 4) {                                      /* small: the polynomial itself */
+        static const uint32_t all4[4] = { 0, 1, 2, 3 };
+        Value r = ad_det_expand(I, a, 0, all4, n);
+        if (r.kind == VAL_DUAL)       r.as.d.v = d0;   /* the value is the kernel's, as for a real matrix */
+        else if (r.kind == VAL_HDUAL) r.as.h.v = d0;
+        return r;
+    }
+    t[1] = val_array(ELT_FLOAT, n, n);
+    double *C = (double *)as_arr(t[1])->data;
+    bool regular = d0 != 0.0 && ad_inverse(A0, n, C);
+    if (regular) {
+        /* Both derivatives by the inverse lose accuracy as A0 nears a
+         * singular matrix; the SVD forms below do not. Measured against exact
+         * rational arithmetic (tests/ref_adlinalg.py, part D), one singular
+         * value small and the rest of size 1, with every matrix kept on the
+         * inverse:
+         *   second derivative, d0 (tr W12 + tr W1 tr W2 - tr(W1 W2)), in which
+         *   terms of size 1 / s_min^2 cancel: 1e-10 at s_min = 1e-6, 7e-8 at
+         *   1e-8, about 5 eps cond, on every backend;
+         *   first derivative, d0 inv(A0)': 1e-15 at EVERY condition number on
+         *   the built-in kernels, where det and the solve are one elimination
+         *   and their errors are the same error; but 4e-11 at 1e-6 and 7e-7
+         *   at 1e-10 on OpenBLAS, which factors A for one and A' for the
+         *   other. A property of one backend's kernels is not relied on.
+         * The SVD forms stay under 1e-13 (1.5e-11 where a singular value
+         * sits at 1e-12 of the largest, the line below which svd_thin calls
+         * it zero). So below rcond 1e-4 both orders take the SVD, where the
+         * inverse is still good to about 1e-12. (On the built-in kernels an
+         * SVD costs 5 to 50 inverses, at n = 5 to 200.) */
+        double na = 0.0, nc = 0.0;
+        for (uint32_t j = 0; j < n; j++) {
+            double ca = 0.0, cc = 0.0;
+            for (uint32_t i = 0; i < n; i++) { ca += fabs(A0[(size_t)i * n + j]); cc += fabs(C[(size_t)i * n + j]); }
+            if (ca > na) na = ca;
+            if (cc > nc) nc = cc;
+        }
+        if (!(na * nc < 1e4)) regular = false;
+    }
+    double *U = nullptr, *V = nullptr, *sv = nullptr, sigma = 1.0, all = 1.0;
+    uint32_t nz = 0;
+    if (!regular) {
+        U = malloc(cells * sizeof *U); V = malloc(cells * sizeof *V); sv = malloc(n * sizeof *sv);
+        if (!U || !V || !sv) abort();
+        sigma = ad_svd(A0, n, U, sv, V);
+        for (uint32_t i = 0; i < n; i++) { if (sv[i] == 0.0) nz++; else all *= sv[i]; }
+    }
+    if (!h) {
+        /* G, the cofactor matrix, as a row; det's derivative is G . vec(dA) */
+        t[2] = val_array(ELT_FLOAT, 1, (uint32_t)cells);
+        double *G = (double *)as_arr(t[2])->data;
+        if (regular)
+            for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) G[(size_t)i * n + j] = d0 * C[(size_t)j * n + i];
+        else {
+            for (uint32_t i = 0; i < n; i++)
+                for (uint32_t j = 0; j < n; j++) {
+                    double g = 0.0;
+                    for (uint32_t k = 0; k < n; k++) g += U[(size_t)i * n + k] * ad_but1(sv, all, nz, k) * V[(size_t)j * n + k];
+                    G[(size_t)i * n + j] = sigma * g;
+                }
+            free(U); free(V); free(sv);
+        }
+        t[3] = ad_reshape(A, (uint32_t)cells, 1);
+        t[4] = matmul(I, t[2], t[3]);
+        Value e = arr_get(as_arr(t[4]), 0);
+        return val_dual(d0, e.kind == VAL_DUAL ? e.as.d.e : 0.0);
+    }
+    /* hyper-dual: the planes dA1, dA2, dA12 */
+    double *P = malloc(3 * cells * sizeof *P), *W = malloc(3 * cells * sizeof *W), *T = malloc(cells * sizeof *T);
+    if (!P || !W || !T) abort();
+    const HDual *hd = (const HDual *)a->data;
+    for (size_t q = 0; q < cells; q++) { P[q] = hd[q].e1; P[cells + q] = hd[q].e2; P[2 * cells + q] = hd[q].e12; }
+    double e1, e2, e12;
+    if (regular) {
+        /* W_k = inv(A0) dA_k:  d0 tr W1,  d0 tr W2,  d0 (tr W12 + tr W1 tr W2 - tr(W1 W2)) */
+        double tr[3] = { 0, 0, 0 }, cross = 0.0;
+        for (int k = 0; k < 3; k++) {
+            gemm_real(C, P + (size_t)k * cells, W + (size_t)k * cells, n, n, n);
+            for (uint32_t i = 0; i < n; i++) tr[k] += W[(size_t)k * cells + (size_t)i * n + i];
+        }
+        for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) cross += W[(size_t)i * n + j] * W[cells + (size_t)j * n + i];
+        e1 = d0 * tr[0]; e2 = d0 * tr[1]; e12 = d0 * (tr[2] + tr[0] * tr[1] - cross);
+    } else {
+        /* F_k = U' dA_k V, and det(S + F) expanded to second order in F:
+         *   sum_i c_i F_ii  +  sum_{i<j} p_ij (F_ii F_jj - F_ij F_ji) */
+        double *Ut = malloc(cells * sizeof *Ut);
+        if (!Ut) abort();
+        for (uint32_t i = 0; i < n; i++) for (uint32_t j = 0; j < n; j++) Ut[(size_t)i * n + j] = U[(size_t)j * n + i];
+        for (int k = 0; k < 3; k++) {
+            gemm_real(Ut, P + (size_t)k * cells, T, n, n, n);
+            gemm_real(T, V, W + (size_t)k * cells, n, n, n);
+        }
+        const double *F1 = W, *F2 = W + cells, *F12 = W + 2 * cells;
+        e1 = e2 = e12 = 0.0;
+        for (uint32_t i = 0; i < n; i++) {
+            double c = ad_but1(sv, all, nz, i);
+            e1 += c * F1[(size_t)i * n + i]; e2 += c * F2[(size_t)i * n + i]; e12 += c * F12[(size_t)i * n + i];
+        }
+        if (nz <= 2)
+            for (uint32_t i = 0; i < n; i++)
+                for (uint32_t j = 0; j < n; j++) {
+                    if (i == j) continue;
+                    double pij = ad_but2(sv, all, nz, i, j);
+                    if (pij != 0.0)
+                        e12 += pij * (F1[(size_t)i * n + i] * F2[(size_t)j * n + j] - F1[(size_t)i * n + j] * F2[(size_t)j * n + i]);
+                }
+        e1 *= sigma; e2 *= sigma; e12 *= sigma;
+        free(Ut); free(U); free(V); free(sv);
+    }
+    free(P); free(W); free(T);
+    return val_hdual(d0, e1, e2, e12);
+}
+
 static Value bi_trace(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
@@ -8675,17 +9210,15 @@ static Value bi_det(Interp *I, Value *args, uint32_t n)
     ArrObj *a = as_arr(args[0]);
     uint32_t N = a->rows;
     if (a->cols != N) runtime_error(I, "det: matrix must be square (got %ux%u)", a->rows, a->cols);
-    if (a->elt == ELT_DUAL || a->elt == ELT_HDUAL)
-        runtime_error(I, "det on dual matrices is not supported — dualval(A) for the value part");
     if (a->elt == ELT_STRING || a->elt == ELT_DATE)
         runtime_error(I, "det: expected a numeric matrix, got %s elements", elt_name(a->elt));
     bool real_in = a->elt != ELT_COMPLEX;
     if (N == 0) return val_int(1);
+    if (elt_is_ad(a->elt)) return ad_guarded(I, ad_det_body, args[0], val_null());
     if (real_in && cozy_linalg()->det_d) {          /* entry 10: real dgetrf path */
         double *Md = malloc((size_t)N * N * sizeof *Md);
         for (size_t k = 0; k < (size_t)N * N; k++) Md[k] = as_double(arr_get(a, k));
-        double dd;
-        cozy_linalg()->det_d(Md, N, &dd);
+        double dd = ad_rdet(Md, N);                 /* (nan in, nan out, on every backend) */
         free(Md);
         return val_float(dd);
     }
@@ -8708,6 +9241,7 @@ static Value bi_inv(Interp *I, Value *args, uint32_t n)
     if (a->rows != a->cols) runtime_error(I, "inv: matrix must be square (got %ux%u)", a->rows, a->cols);
     if (a->elt == ELT_STRING || a->elt == ELT_DATE)
         runtime_error(I, "inv: expected a numeric matrix, got %s elements", elt_name(a->elt));
+    if (elt_is_ad(a->elt) && a->rows) return ad_guarded(I, ad_inv_body, args[0], val_null());
     return inv_via_solve(I, args[0], a->rows);
 }
 
@@ -9299,6 +9833,12 @@ static Value bi_qr(Interp *I, Value *args, uint32_t n)
 static Value bi_chol(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
+    if (is_array(args[0]) && elt_is_ad(as_arr(args[0])->elt)) {
+        const ArrObj *a = as_arr(args[0]);
+        if (a->cols != a->rows) runtime_error(I, "chol: matrix must be square (got %ux%u)", a->rows, a->cols);
+        if (a->rows == 0) return value_retain(args[0]);
+        return ad_guarded(I, ad_chol_body, args[0], val_null());
+    }
     uint32_t N, c; Cplx *A = to_cplx(I, args[0], &N, &c, "chol");
     bool ro = arr_real(args[0]);
     if (c != N) { free(A); runtime_error(I, "chol: matrix must be square (got %ux%u)", N, c); }

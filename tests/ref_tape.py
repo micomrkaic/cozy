@@ -67,7 +67,8 @@ FORMS = ["-X", "X ^ 2", "2 ^ X", "X .^ 2", "X .^ X", "X'", "X * N", "N * X", "X 
          "dualval(X) .* X", "str(X)", "scalar(X[1]) * X", "tile(X, 2)", "reshape(X, 1, numel(X))", "diag(X)", "kron(X, X)",
          "map(fn v -> v ^ 3, X)", "sum[k = 1:3] X[k] ^ k", "X[[3, 1]]", "X[X > 1.2]", "X \\ N", "N \\ X", "det(X * X')", "inv(X * X' + eye(3))",
          "norm(X)", "abs(X)", "sqrt(X)", "exp(X) ./ (1 + exp(X))", "log(X) + lgamma(X)", "atan2(X, N)", "hypot(X, 2)", "X & (X > 1)",
-         "!(X > 1)", "X : 3", "floor(X) + X", "sign(X) .* X", "round(X) .* X", "mod(X, 2)", "interp1([0.0; 1; 2], [1.0; 3; 2], X[1] / 2)",
+         "chol(X * X' + eye(3))", "(X * X' + eye(3)) \\ N", "[1.5, 2.5, 3.5] / (X * X' + eye(3))", "log(det(X * X' + eye(3)))",
+         "sum(log(diag(chol(X * X' + eye(3)))))", "!(X > 1)", "X : 3", "floor(X) + X", "sign(X) .* X", "round(X) .* X", "mod(X, 2)", "interp1([0.0; 1; 2], [1.0; 3; 2], X[1] / 2)",
          "interp1([0.0; 1; 2], X, 0.7)", "trace(X * X')", "dot(X, X)", "var(X)", "std(X)", "median(X)", "cov(X, X)", "fft(X)"]
 for f in FORMS:
     for a in VARS:
@@ -143,12 +144,35 @@ for l in r.stdout.splitlines():
         k, _, msg = l[3:].partition(" ")
         errs[int(k)] = msg
 allx = exprs + [c[1] for c in composites]
+# x * x' is singular by construction: its inverse, and a system with it on
+# the left, have no answer. Where elimination happens not to meet an exactly
+# zero pivot (the built-in kernels; KNOWN_LIMITATIONS, "singular only to
+# rounding") both modes return numbers of size 1e16, and the derivatives of
+# those have no reason to agree. Since 0.1.90 both modes differentiate \ and
+# inv, so the sweep meets these. They are counted, not compared.
+def singular_by_construction(e):
+    return e.startswith("inv(x * x')") or e.startswith("(x * x') \\")
+# det(X * X') with X a column (or two proportional ones) is zero for every x,
+# and so is its gradient. Both modes return what cancellation leaves of a
+# cofactor of a rank-one matrix, about 1e-13 here, by sums taken in different
+# orders; against a true gradient of nothing the difference is all of it
+# (4.99e-10 of the measure's floor on OpenBLAS, 1e-9 allowed). Counted, not
+# compared. det(X * X') with X square is regular and is compared.
+RANK_ONE = ["(x)", "([x, 2 * x])", "(x * x')", "(x[1 : 2])", "(x .^ 2)"]
+def zero_by_construction(e):
+    return any(e == f"det({v} * {v}')" for v in RANK_ONE)
+n_singular = 0
+n_zero = 0
 bad = 0; both = 0; moving = 0; tape_only = []; fwd_only = {}; neither = 0; worst = 0.0
 if len(res) != len(allx):
     sys.exit(f"ref_tape: {len(res)} results for {len(allx)} expressions")
 for k, e in enumerate(allx):
     t, f, fin, d, z = res[k]
-    if t and fin:
+    if t and fin and singular_by_construction(e):
+        n_singular += 1
+    elif t and fin and zero_by_construction(e):
+        n_zero += 1
+    elif t and fin:
         both += 1; worst = max(worst, d); moving += z
         if not d <= 1e-9:
             bad += 1
@@ -162,6 +186,11 @@ for k, e in enumerate(allx):
 nz = sum(1 for k in range(len(allx)) if res[k][0] and res[k][2] and res[k][3] >= 0)
 print(f"ref_tape: {len(exprs)} sweep expressions and {len(composites)} composites")
 print(f"  both answer: {both}, {moving} of them with a gradient that is not zero (worst relative difference {worst:.2e}); neither: {neither}")
+print(f"  not compared, a singular matrix inverted or divided by: {n_singular}")
+print(f"  not compared, the determinant of a rank-one product (zero, with a zero gradient): {n_zero}")
+if n_singular > 4 or n_zero > 5:
+    bad += 1
+    print("  too many expressions excused as singular")
 print(f"  forward answers and the tape declines (grad falls back): {sum(len(v) for v in fwd_only.values())}")
 for why, es in sorted(fwd_only.items(), key=lambda kv: -len(kv[1])):
     print(f"    {len(es):5d}  {why}   e.g. {es[0][:60]}")

@@ -889,6 +889,30 @@ cozy> max(abs(g - X' * (y - 1)))
 0
 ```
 
+**Through a solve.** `\`, `/`, `inv`, `det` and `chol` carry derivatives
+(0.1.90), so a function that solves a system on the way differentiates like
+any other, in `grad`, `hess` and `jacobian`. Weighted least squares by its
+normal equations, and how each coefficient moves with each observation's
+weight:
+
+```
+cozy> load("packages/autodiff.cz")
+cozy> let X = [1, 1; 1, 2; 1, 3; 1, 4]; let y = [1; 3; 2; 6];
+cozy> let wls = fn w -> (X' * diag(w) * X) \ (X' * diag(w) * y);
+cozy> wls([2.0; 1; 1; 2])'
+[-0.649123, 1.52632]
+cozy> jacobian(wls)([2.0; 1; 1; 2])
+[  0.0689443    0.177901  -0.0677131   -0.124038
+  -0.0193906  -0.0313943    -0.10157   0.0858726 ]
+cozy> let ld = fn w -> log(det(X' * diag(w) * X));
+cozy> let w = [2.0; 1; 1; 2]; max(abs(grad(ld)(w) - diag(X * inv(X' * diag(w) * X) * X'))) < 1e-14
+true
+```
+The last line checks a gradient against its closed form: the derivative of
+`log det(X' W X)` by the weight of row i is the i-th diagonal entry of
+`X inv(X' W X) X'`. Least squares written as `X \ y`, with a matrix that
+is not square, does not carry derivatives; the normal equations do.
+
 `third(f)` goes one order up: the tensor of third derivatives, three axes
 of `n`, element `[i, j, k]` the derivative by `x[i]`, `x[j]` and `x[k]`.
 There is no triple-dual number behind it; it is the exact Hessian

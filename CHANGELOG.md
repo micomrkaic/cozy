@@ -1,5 +1,67 @@
 # Cozy changelog
 
+## 0.1.90 — derivatives through `\`, `/`, `inv`, `det` and `chol`
+
+Design entry 43. A likelihood with a covariance matrix in it now has an
+exact gradient and an exact Hessian.
+
+### Language
+- **`A \ B`, `B / A`, `inv(A)`, `det(A)` and `chol(A)` take matrices of
+  duals and hyper-duals**, and are recorded on the tape. So `grad`,
+  `tapegrad`, `hess` and `jacobian` pass through them, and the optimizers
+  in optim.cz with them. Until now each of the five refused.
+- The value part of the answer is the real function's, to the bit: the
+  real kernel computes it, and the derivative parts are a correction
+  made of products and of solves with the real matrix. Nothing is
+  factored in dual arithmetic.
+- `det` keeps its derivatives at a singular matrix, where it has them:
+  `det([dual(1, 1), 2; 2, 4])` is `0 + 4 eps`. Up to 4 x 4 it is
+  differentiated as the polynomial it is, so integer matrices give exact
+  derivatives.
+- `\`, `inv` and `chol` refuse what they refuse for a real matrix
+  (singular, not positive definite), with the same words.
+- `A ^ -k` of a dual matrix follows, being `inv`.
+- Not least squares: `A \ b` with a matrix that is not square is refused
+  when either side carries a derivative, and names the normal equations.
+  Not the decompositions: `eig`, `svd`, `lu`, `qr`, `schur`, `pinv`,
+  `rank`, `expm`, `rcond` take real matrices as before; their refusal now
+  lists what does differentiate.
+
+### Fixed
+- **`det` of a real matrix with a nan in it was 0 on OpenBLAS** (nan on
+  the built-in kernels). LAPACK's pivot search steps over a nan and can
+  then report a singular matrix. It is nan on every backend now. Found
+  by running the new goldens on the second backend. (`\` and `inv` have
+  the same difference, an error instead of nan; that is recorded in
+  KNOWN_LIMITATIONS and not changed here.)
+
+### Checked
+- tests/ref_adlinalg.py, four independent checks, on both backends:
+  derivative parts along random directions against numpy's complex step
+  (sizes 1 to 40: first order to 2e-15 of scale); the builtins against
+  the same functions written in Cozy an element at a time and
+  differentiated by what already existed (162 functions, n to 4: forward
+  4e-16, tape 4e-16, Hessians 4e-14); tapegrad against forward
+  directions (30 functions to n = 40: 3e-16); and `det` near and at
+  singular matrices against exact rational arithmetic (first and second
+  derivatives to 1e-11 of a cofactor at every condition number).
+- Twelve defects planted one at a time (a missing second pass, a wrong
+  sign, a dropped term, a plane swapped, the value part not restored,
+  ...): the script fails on each, by 5 to 212 checks.
+- tests/ref_tape.py: its sweep of every builtin and operator form now
+  meets these five on the tape; 1869 expressions answered both ways and
+  agree.
+- tests/123_adlinalg.test: 98 goldens.
+
+### Measured
+Two cores. The log density of 300 observations whose covariance depends
+on 3 parameters, by `chol` and a solve with the factor: `f` 10 ms; a
+forward pass 35 ms for each parameter; the tape 105 ms whatever their
+number (49 ms of it building the covariance an element at a time); a
+Hessian 81 ms for each pair. On OpenBLAS: 4.5, 14, 65 (48) and 29 ms.
+
+3762 goldens; 225 builtins.
+
 ## 0.1.89 — the limitations file, executed; collinear regressors refused
 
 KNOWN_LIMITATIONS.md carried entries inherited from Neutrino. Each was run
