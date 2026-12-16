@@ -97,19 +97,62 @@ compiled.
   angle to the ones before it, so it does not depend on how the columns
   are scaled; the line is at `4 max(m, n) eps`. A Hilbert matrix of 11
   columns (condition 8e14) is answered and one of 12 (3e16) is refused.
+  Since 0.1.92 there is a second half: a matrix of low rank whose leading
+  columns are themselves nearly dependent can leave no single small entry
+  on the diagonal of R (12 of 7200 such matrices were answered by
+  0.1.91), so the norm of the inverse of R, columns scaled to length 1, is
+  held to the same line, and the refusal then names the column that weighs
+  most in the dependency ("a combination of the others").
   (Until 0.1.89 the test was for an exact zero, which rounding never
   leaves: collinear regressors, the dummy-variable trap included, were
   answered with coefficients of size 1e16.)
-- **A square system that is singular only to rounding may be answered.**
-  `[1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]` has no solution. On the
-  built-in kernels the elimination meets a pivot of 1e-16, not zero, and
-  answers with numbers of size 1e15 and no message (`inv` likewise); on
-  OpenBLAS the same pivot comes out exactly zero and the system is
-  refused as singular. Which one happens depends on the order of the
-  arithmetic. `rcond(A)` (1.5e-18 and 0) says so on both when asked. A
-  matrix whose singularity is exact in binary (`[1, 2; 2, 4]`) is refused
-  everywhere. Whether `\` should refuse below some `rcond` waits for a
-  ruling.
+- **A square system that is singular to working precision is refused, and
+  the line is a line.** `[1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]` has no
+  solution, and since 0.1.92 `\`, `/` and `inv` say so on every backend,
+  naming the column (until then the built-in kernels answered with numbers
+  of size 1e15 and OpenBLAS refused). The rule: scale the rows, then the
+  columns, by powers of two until the largest entry of each is between 1/2
+  and 1; refuse when `1 / norm(inv(A))` of that matrix is at most
+  `16 eps`. What follows from it:
+  - A matrix that is singular before rounding is refused: 2706 of 2706
+    made six ways, sizes 2 to 200, on both backends
+    (`tests/ref_singular.py`). Their distance from singular, measured
+    this way, is at most 2.4 eps at any size.
+  - Bad scaling is not singularity: `[1, 1; 1e-20, 2e-20]`, a diagonal
+    matrix over 300 orders of magnitude, and the `X'X` of regressors 16
+    orders apart are all answered.
+  - Near the line the answer is a judgement. Of generated matrices with
+    a condition number of 1e14, at most one in a hundred is refused; of
+    those with 1e16.5, at least 98 in a hundred; in between it depends on
+    the matrix, and not on its size. A Hilbert matrix of order 11
+    (condition 5e14) is answered, of order 12 (2e16) refused. An answered
+    system with a condition number of 1e14 has two digits in it:
+    `rcond(A)` is still the way to ask beforehand.
+  - A matrix built so that every pivot is 1 while it is 2^n from singular
+    (upper triangular, 1 on the diagonal, -1 above it) is answered at
+    n = 40 and refused at n = 60: nothing in the rule reads the pivots.
+  - The test rides in every solve as three extra right-hand sides. On
+    all but the smallest systems that was won back, and more, by reading
+    the matrix directly and by carrying the right-hand sides in the rows
+    of the matrix: against 0.1.91 a lone 300 x 300 solve takes 2.29 ms,
+    not 2.73, on the built-in kernels (0.97, not 1.40, on OpenBLAS), and a
+    50 x 50 one 21 microseconds, not 32. The smallest pay: a 5 x 5 solve
+    takes 0.54 microseconds where it took 0.41, a 2 x 2 one 0.28 where it
+    took 0.16.
+  The sparse solver is not covered: it refuses an exactly zero pivot and
+  nothing else.
+- **`inf` inside a matrix: what elimination makes of it.**
+  `[1, 2; 1/0, 4] \ [1; 1]` is `[-0; 0.5]` and `[1, 2; 3, 1/0] \ [1; 1]`
+  is `[nan; -0]`. Neither is refused and neither is checked: no scaling
+  mends an infinite entry, and no ruling says what the answer should be.
+  (`nan` is ruled: every entry of the answer is nan.) The ends of the
+  number format fail the same quiet way. Rows more than about 300 orders
+  of magnitude apart: the multiplier that eliminates the small row
+  underflows to zero. Subnormal entries: `[1e-310, 0; 0, 2e-310] \
+  [1e-310; 1e-310]` is `[1; 0.5]` on the built-in kernels and `[nan; inf]`
+  on OpenBLAS. Entries above 9e307: a sound 3 x 3 system came back with
+  `-inf` in it, on both. A matrix that is SINGULAR at those ends is still
+  refused.
 - **`ksmooth` needs a positive-definite `Q`, constant matrices, and doubles.**
   A deterministic state component (zero variance — the companion form of the
   HP filter or of a local linear trend) is refused: the precision form needs
@@ -468,13 +511,6 @@ compiled.
     every condition number measured, a singular matrix included.
   - *`chol` reads the lower triangle*, as it does of a real matrix. What
     only the upper triangle depends on does not enter the derivative.
-- **`\` and `inv` of a square matrix with nan in it differ by backend.**
-  The built-in kernels carry the nan into the answer; OpenBLAS reports a
-  singular matrix (LAPACK's pivot search steps over a nan). `det` did the
-  same and answered 0 on OpenBLAS; since 0.1.90 it is nan everywhere. A
-  matrix that is not square carries nan on both. One rule for `\` waits
-  for a ruling.
-
 - **Block expressions sequence statements.** `( s1; s2; … ; expr )` is a scoped
   statement sequence whose value is the final expression — usable as a function
   body, a pipe stage, or anywhere an expression is expected, with `let` bindings

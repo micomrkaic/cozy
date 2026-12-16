@@ -1,5 +1,83 @@
 # Cozy changelog
 
+## 0.1.92 — singular to working precision is refused; nan in a matrix is nan
+
+Design entry 45. Two rulings of the owner (2026-12-16), each ending a
+difference between backends.
+
+### Language
+- **A square system that is singular to working precision is refused**, by
+  `A \ b`, `b / A`, `inv(A)` and `A ^ -k`, on every backend and in the
+  same words, and the column is named:
+  `[1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]` is "left division: matrix is
+  singular to working precision: column 3 is a combination of the columns
+  before it; pinv(A) * b gives the minimum-norm least-squares solution".
+  Until now the built-in kernels answered that system with numbers of
+  size 1e15 and no message, and OpenBLAS refused it.
+- The rule: scale the rows, then the columns, by powers of two until the
+  largest entry of each is between 1/2 and 1; refuse when
+  `1 / norm(inv(A))` of that matrix is at most 16 eps. In terms of a
+  condition number the line falls between 1e15 and 1e16 at any size.
+- **Badly scaled is not singular.** `[1, 1; 1e-20, 2e-20] \ [1; 1]`, a
+  diagonal matrix over 300 orders of magnitude and the `X'X` of
+  regressors sixteen orders apart are answered, as before.
+- **A nan anywhere in the matrix makes every entry of the answer nan**,
+  from `\`, `/` and `inv`, on every backend. OpenBLAS used to report a
+  singular matrix (LAPACK's pivot search steps over a nan). A nan in one
+  right-hand side stays in its column, as it did.
+- Refusals from `inv` begin "inv:" and those from `/` "right division:"
+  and speak of rows; all of them used to say "left division".
+- **Rectangular systems: low rank is refused even when no one column
+  gives it away.** The rank test of 0.1.89 reads the diagonal of R. A
+  matrix of low rank whose leading columns are themselves nearly
+  dependent can leave nothing small there: 12 of 7200 such matrices were
+  answered. The norm of the inverse of R is now held to the same line,
+  and the refusal names the column that weighs most in the dependency.
+
+### Not changed
+- The sparse solver refuses an exactly zero pivot and nothing else.
+- `inf` inside a matrix gives whatever elimination makes of it.
+- `rcond`, `det`, `lu`, `pinv` and the decompositions.
+
+### Cost, and speed
+- Three extra right-hand sides ride along in every dense solve. Against
+  0.1.91, with the test: a lone 300 x 300 solve takes 2.29 ms, not 2.73,
+  on the built-in kernels and 0.97, not 1.40, on OpenBLAS; a 50 x 50 one
+  21 microseconds, not 32; `inv` and solves with many right-hand sides
+  are unchanged to 8% faster. The smallest systems pay: 0.54 microseconds
+  for a 5 x 5 solve (0.41), 0.28 for a 2 x 2 (0.16).
+- What paid for it: a matrix of doubles is copied into the kernel's
+  buffer, not fetched entry by entry; and in the built-in kernel up to 16
+  right-hand sides ride in the rows of the matrix, with the back
+  substitution done a row at a time. The answers are the same to the bit
+  (48 systems compared with 0.1.91's).
+- bench/cases.txt gains three cases that the first draft of the test
+  would have failed badly: a badly scaled 300 x 300 system (ten times
+  slower in that draft), a 5 x 5 solve in a loop, a 50 x 50 solve.
+
+### Testing
+- tests/ref_singular.py (`make refs`, 19 scripts now): 2706 matrices
+  singular before rounding, made six ways, every one refused and the
+  named column checked; regular matrices answered with residuals at
+  rounding level; the grey zone decided as the rule computed
+  independently decides; badly scaled systems answered; nan; complex;
+  and matrices built so that the null direction hides from the probes.
+  All agree on tier0 and on OpenBLAS + NLopt.
+- tests/ref_lstsq.py gains 3960 rectangular matrices of low rank.
+- tests/124_singular.test: 60 goldens, the same file on every backend.
+- 19 defects were planted, one in each branch of the new code. 18 fail a
+  reference or a golden. The nineteenth (the probes' solutions read
+  unscaled) is a defect of speed only, and shows as a factor of ten in
+  the new benchmark case.
+
+### Documentation
+- MANUAL.md, "Linear algebra": the square case and the line.
+- KNOWN_LIMITATIONS.md: two entries that said "differs by backend, waits
+  for a ruling" are replaced by what was ruled; a new one for `inf`.
+- PLAYBOOK.md: four traps (the threshold with a tail; singular, or in
+  different units; the check that cost more than the work; five checkers
+  that could not be trusted).
+
 ## 0.1.91 — the reference scripts run in CI; timings have a baseline
 
 Design entry 44. Nothing in the language changes.

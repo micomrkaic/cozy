@@ -1553,6 +1553,7 @@ static inline bool elt_is_ad(EltType e) { return e == ELT_DUAL || e == ELT_HDUAL
 /* B / A is solved as A' \ B': while that runs, a refusal by lstsq speaks of
  * right division and of the rows of A where it would say columns. */
 static bool g_rdiv = false;
+static bool g_inv = false;        /* the solve in hand is inv(A): refusals say so */
 
 /* The sparse promotion law (design entry 1), stated once. Zero-preserving
  * ops stay sparse; zero-breaking ops gate with a teaching error naming the
@@ -1692,6 +1693,317 @@ Value transpose(Interp *I, Value v, bool conj)
     return out;
 }
 
+/* ---- singular to working precision (design entry 45) ----------------------
+ * A kernel refuses a matrix when a pivot is exactly zero. A matrix that is
+ * singular before rounding (rank-deficient in exact arithmetic, then rounded
+ * when it was formed or while it was eliminated) leaves a pivot of 1e-17
+ * instead, on one backend or on both, and the "solution" is numbers of size
+ * 1e15. Owner's ruling (2026-12-16): refuse it, on every backend.
+ *
+ * The test has two stages. The first is nearly free: three extra right-hand
+ * sides ride along in the same solve (solve_probe), and the size of their
+ * solutions bounds the norm of the inverse from below. A system whose bound
+ * leaves it above SOLVE_ZONE times the line is answered with nothing more
+ * done.
+ *
+ * Below that, the second stage decides (solve_singular). It scales the rows
+ * and then the columns of A by powers of two so that the largest entry of
+ * each is in [1/2, 1) (exact: a power of two changes no digit), and refuses
+ * when 1 / ||inverse of that matrix||_F is at most 16 eps. The inverse is
+ * taken through a QR of our own, not through the kernel: a matrix refused
+ * on one backend is then refused on all, in the same words. Scaling
+ * first is what lets [1, 1; 1e-20, 2e-20] and the X'X of regressors in
+ * different units through: they are badly scaled, not singular. Measured
+ * (design entry 45; tests/ref_singular.py runs the check on every build):
+ * matrices singular before rounding sit at or below 2.4 eps, regular ones
+ * with a condition number of 1e14 at 33 eps or more; the line falls at a
+ * condition number between 1e15 and 1e16.
+ *
+ * Neither the pivots nor a QR diagonal can do this: both were measured, and
+ * both have a long tail (a singular matrix whose leading block is itself
+ * badly conditioned leaves a last pivot far above the noise). The norm of
+ * the inverse has none, because the factorization is backward stable: what
+ * it inverts is within rounding of A, and so is at least as nearly singular
+ * as rounding allows. */
+#define SOLVE_PROBES 3
+#define SOLVE_ZONE   1e4
+
+/* Probe right-hand sides: fixed, generic reals of size 1/2 to 3/2 with mixed
+ * signs. Generic, because a column of +-1 is exactly orthogonal to a null
+ * vector such as (1, -1, 0, ...) half the time, and then it sees nothing.
+ * The first SOLVE_TAB rows are kept in a table, so that a small solve in a
+ * loop does not hash thirty numbers each time round. */
+#define SOLVE_TAB 64
+static double solve_probe_hash(uint32_t i, uint32_t j)
+{
+    uint64_t h = ((uint64_t)i + 1) * 0x9E3779B97F4A7C15ull ^ ((uint64_t)j + 1) * 0xC2B2AE3D27D4EB4Full;
+    h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32;
+    double u = (double)(h >> 11) * 0x1.0p-53;                 /* [0, 1) */
+    return (h & 1 ? -1.0 : 1.0) * (0.5 + u);
+}
+static double solve_probe(uint32_t i, uint32_t j)
+{
+    static double tab[SOLVE_TAB][SOLVE_PROBES];
+    static bool ready = false;
+    if (!ready) {
+        for (uint32_t r = 0; r < SOLVE_TAB; r++)
+            for (uint32_t c = 0; c < SOLVE_PROBES; c++) tab[r][c] = solve_probe_hash(r, c);
+        ready = true;
+    }
+    return i < SOLVE_TAB ? tab[i][j] : solve_probe_hash(i, j);
+}
+
+/* The line: 1 / ||inverse of the scaled matrix||_F at or below this is
+ * singular. That number is how far the scaled matrix, whose entries are of
+ * size 1, is from the nearest singular one. It does not grow with n: over
+ * 97,712 matrices singular before rounding, of sizes 2 to 600, it was at
+ * most 2.4 eps, reached at n = 5 and again at n = 600. (A line of 4 n eps, the
+ * convention for rank, was the first draft. At n = 100 it refused nine in
+ * ten regular matrices with a condition number of 1e14.) */
+#define SOLVE_LINE (16.0 * DBL_EPSILON)
+
+/* The power of two just above x (frexp's exponent, as a number): what a row
+ * or a column is divided by. Read from the bits, so that nothing on the
+ * path of a small solve calls into libm. false for a number whose power is
+ * not an ordinary double (zero, subnormal, the top binade, not finite),
+ * which the caller treats as "do not scale here". */
+static bool solve_pow2(double x, double *p2)
+{
+    uint64_t bits; memcpy(&bits, &x, sizeof bits);
+    uint64_t e = (bits >> 52) & 0x7ff;
+    if (e == 0 || e >= 0x7fe) return false;
+    bits = (e + 1) << 52;
+    memcpy(p2, &bits, sizeof bits);
+    return true;
+}
+
+/* Stage one works on the scaled matrix S = R A C too, without forming it. R
+ * and C are the powers of two that stage two will use (rows, then columns,
+ * largest entry into [1/2, 1)). A right-hand side R^-1 p gives A^-1 R^-1 p,
+ * and C^-1 times that is S^-1 p: so ||C^-1 z|| / ||p|| is a lower bound on
+ * ||inv(S)||, and stage one is the same question as stage two, asked
+ * cheaply. (Asked of A itself, as it first was, every badly scaled system
+ * looked suspect and was sent to stage two: 27.8 ms for a 300 x 300 system
+ * that takes 2.7.) rinv[i] = 2^(row exponent i) scales a probe on its way
+ * in, cinv[j] = 2^(column exponent j) a solution on its way out. */
+typedef struct { double best; } SolveSeen;   /* the largest ||S^-1 p|| / ||p|| seen so far */
+
+/* One right-hand side's evidence: ymax * sqrt(ysum2) is ||C^-1 z||, p2 is ||p||^2. */
+static void solve_see(SolveSeen *seen, double ymax, double ysum2, double p2)
+{
+    if (!(p2 > 0.0) || !isfinite(p2)) return;                 /* a zero or unreadable right-hand side says nothing */
+    if (!isfinite(ymax) || !isfinite(ysum2)) { seen->best = INFINITY; return; }
+    double r = ymax * sqrt(ysum2 / p2);
+    if (r > seen->best) seen->best = r;
+}
+
+/* The caller's own right-hand sides are probes too, and free: column j of
+ * the answer over column j of B is one more lower bound. They are what
+ * makes the screen safe where it matters: a null direction that all three
+ * fixed probes happen to miss is seen by b unless b misses it too. For inv,
+ * where B is the identity, they are the columns of the inverse. At most
+ * SOLVE_OWN columns are read (6 microseconds each at n = 300); a column
+ * that is zero or not finite on either side says nothing. Exactly one of Xd
+ * and Xc is given. */
+#define SOLVE_OWN 8
+static void solve_own(SolveSeen *seen, uint32_t n, uint32_t m, ArrObj *b, const double *Xd, const Cplx *Xc, uint32_t mp,
+                      const double *rinv, const double *cinv)
+{
+    bool breal = b->elt != ELT_COMPLEX;
+    for (uint32_t j = 0; j < m && j < SOLVE_OWN; j++) {
+        double bmax = 0.0, ymax = 0.0, b2 = 0.0, y2 = 0.0;
+        bool bad = false;
+        for (int pass = 0; pass < 2 && !bad; pass++) {        /* the largest of each, then the sums of scaled squares */
+            for (uint32_t i = 0; i < n; i++) {
+                double bm, ym;
+                if (breal) bm = fabs(as_double(arr_get(b, (size_t)i * m + j)));
+                else { Cplx z = as_cplx(arr_get(b, (size_t)i * m + j)); bm = hypot(z.re, z.im); }
+                if (Xd) ym = fabs(Xd[(size_t)i * mp + j]);
+                else    ym = hypot(Xc[(size_t)i * mp + j].re, Xc[(size_t)i * mp + j].im);
+                bm /= rinv[i];                                /* R b */
+                ym *= cinv[i];                                /* C^-1 x */
+                if (!isfinite(bm) || !isfinite(ym)) { bad = true; break; }
+                if (pass == 0) {
+                    if (bm > bmax) bmax = bm;
+                    if (ym > ymax) ymax = ym;
+                } else {
+                    b2 += (bm / bmax) * (bm / bmax);
+                    y2 += (ym / ymax) * (ym / ymax);
+                }
+            }
+            if (!(bmax > 0.0) || !(ymax > 0.0)) bad = true;
+        }
+        if (!bad) solve_see(seen, ymax / bmax, y2, b2);
+    }
+}
+
+/* ||inv(R)||_F for an upper triangular R (the upper triangle of an n x n
+ * block, row-major, `stride` entries from one row to the next), and in
+ * *bigrow the row of the inverse with the largest norm. Infinite when a
+ * diagonal entry is zero or the inverse is not finite. One column of the
+ * inverse at a time, by back substitution: n numbers of working space. */
+static double upper_inverse_norm(const Cplx *R, uint32_t n, size_t stride, uint32_t *bigrow)
+{
+    *bigrow = 0;
+    Cplx   *x    = malloc((size_t)(n ? n : 1) * sizeof *x);
+    double *row2 = calloc(n ? n : 1, sizeof *row2);
+    if (!x || !row2) abort();
+    bool finite = true;
+    for (uint32_t k = 0; k < n && finite; k++)
+        if (c_abs(R[(size_t)k * stride + k]) == 0.0) { finite = false; *bigrow = k; }
+    for (uint32_t j = 0; j < n && finite; j++) {              /* column j of the inverse: R x = e_j */
+        for (int64_t ii = (int64_t)j; ii >= 0; ii--) {
+            uint32_t i = (uint32_t)ii;
+            Cplx acc = i == j ? (Cplx){ 1.0, 0.0 } : (Cplx){ 0.0, 0.0 };
+            for (uint32_t k = i + 1; k <= j; k++) acc = c_sub(acc, c_mul(R[(size_t)i * stride + k], x[k]));
+            x[i] = c_div(acc, R[(size_t)i * stride + i]);
+            double m = c_abs(x[i]);
+            if (!isfinite(m)) { finite = false; break; }
+            row2[i] += m * m;
+        }
+    }
+    double sum2 = 0.0, best = -1.0;
+    if (finite)
+        for (uint32_t i = 0; i < n; i++) {
+            sum2 += row2[i];
+            if (row2[i] > best) { best = row2[i]; *bigrow = i; }
+        }
+    free(x); free(row2);
+    return finite && isfinite(sum2) ? sqrt(sum2) : INFINITY;
+}
+
+/* Householder QR of the n x n matrix S, in place: on return its upper
+ * triangle is R. What was below the diagonal is not kept (Q is not wanted:
+ * it is unitary, and ||inv(S)||_F is ||inv(R)||_F without it). */
+static void square_qr(Cplx *S, uint32_t n)
+{
+    Cplx *v = malloc((size_t)(n ? n : 1) * sizeof *v);
+    if (!v) abort();
+    for (uint32_t k = 0; k < n; k++) {
+        double nrm = 0.0;
+        for (uint32_t i = k; i < n; i++) { double m = c_abs(S[(size_t)i * n + k]); nrm += m * m; }
+        nrm = sqrt(nrm);
+        if (nrm == 0.0) continue;                             /* nothing left of this column: r_kk = 0 */
+        Cplx xk = S[(size_t)k * n + k]; double axk = c_abs(xk);
+        Cplx alpha = axk > 0 ? c_scale(-nrm / axk, xk) : (Cplx){ -nrm, 0.0 };
+        double vn2 = 0.0;
+        for (uint32_t i = k; i < n; i++) v[i] = S[(size_t)i * n + k];
+        v[k] = c_sub(v[k], alpha);
+        for (uint32_t i = k; i < n; i++) { double m = c_abs(v[i]); vn2 += m * m; }
+        if (vn2 > 0.0)
+            for (uint32_t j = k + 1; j < n; j++) {
+                Cplx w = { 0.0, 0.0 };
+                for (uint32_t i = k; i < n; i++) w = c_add(w, c_mul(c_conj(v[i]), S[(size_t)i * n + j]));
+                w = c_scale(2.0 / vn2, w);
+                for (uint32_t i = k; i < n; i++) S[(size_t)i * n + j] = c_sub(S[(size_t)i * n + j], c_mul(v[i], w));
+            }
+        S[(size_t)k * n + k] = alpha;
+        for (uint32_t i = k + 1; i < n; i++) S[(size_t)i * n + k] = (Cplx){ 0.0, 0.0 };
+    }
+    free(v);
+}
+
+/* How a refused matrix is described. */
+typedef enum { DEP_ZERO, DEP_BEFORE, DEP_OTHERS } DepKind;
+
+/* Stage two, and the whole of the verdict on a matrix a kernel refused. Is
+ * the n x n matrix a (numeric, finite: the caller has looked) singular to
+ * working precision? This is code of our own from end to end (a scaling, a
+ * QR, a back substitution), so the answer is the same on every backend. On
+ * true, *which is the column to name and *how says in which words: it is
+ * zero; it is the first that is a combination of the columns before it
+ * (lstsq's test of the QR diagonal, on the scaled matrix); or, where no
+ * single diagonal entry gives the dependency away, it is the column that
+ * weighs most in it (the largest row of the inverse). Allocates and frees
+ * its own; raises nothing. */
+static bool solve_singular(ArrObj *a, uint32_t *which, DepKind *how)
+{
+    uint32_t n = a->rows;
+    *which = 0; *how = DEP_OTHERS;
+    Cplx   *S  = calloc((size_t)n * n, sizeof *S);
+    double *cn = calloc(n, sizeof *cn);                       /* column lengths of the scaled matrix */
+    if (!S || !cn) abort();
+    bool singular = false, decided = false;
+    for (uint32_t i = 0; i < n; i++) {                        /* rows: largest entry into [1/2, 1) */
+        double big = 0.0;
+        for (uint32_t j = 0; j < n; j++) {
+            Cplx z = as_cplx(arr_get(a, (size_t)i * n + j));
+            S[(size_t)i * n + j] = z;
+            double m = c_abs(z);
+            if (m > big) big = m;
+        }
+        if (big == 0.0) continue;                             /* a zero row: the QR will find the column it costs */
+        int e; (void)frexp(big, &e);
+        for (uint32_t j = 0; j < n; j++) {
+            S[(size_t)i * n + j].re = ldexp(S[(size_t)i * n + j].re, -e);
+            S[(size_t)i * n + j].im = ldexp(S[(size_t)i * n + j].im, -e);
+        }
+    }
+    for (uint32_t j = 0; j < n && !decided; j++) {            /* then columns */
+        double big = 0.0;
+        for (uint32_t i = 0; i < n; i++) { double m = c_abs(S[(size_t)i * n + j]); if (m > big) big = m; }
+        if (big == 0.0) { singular = decided = true; *which = j; *how = DEP_ZERO; break; }
+        int e; (void)frexp(big, &e);
+        double len2 = 0.0;
+        for (uint32_t i = 0; i < n; i++) {
+            S[(size_t)i * n + j].re = ldexp(S[(size_t)i * n + j].re, -e);
+            S[(size_t)i * n + j].im = ldexp(S[(size_t)i * n + j].im, -e);
+            double m = c_abs(S[(size_t)i * n + j]);
+            len2 += m * m;
+        }
+        cn[j] = sqrt(len2);
+    }
+    if (!decided) {
+        square_qr(S, n);
+        uint32_t bigrow;
+        double F = upper_inverse_norm(S, n, n, &bigrow);
+        singular = !(1.0 / F > SOLVE_LINE);
+        if (singular) {
+            *which = bigrow; *how = DEP_OTHERS;
+            for (uint32_t k = 0; k < n; k++)
+                if (c_abs(S[(size_t)k * n + k]) <= SOLVE_LINE * cn[k]) { *which = k; *how = DEP_BEFORE; break; }
+        }
+    }
+    free(S); free(cn);
+    return singular;
+}
+
+/* The words. One refusal for a matrix that is singular, whether a pivot was
+ * exactly zero or only rounding: which of the two happens is a backend's
+ * business, and the message must not be. */
+static void solve_refuse(Interp *I, bool known, uint32_t which, DepKind how)
+{
+    const char *who = g_inv ? "inv" : g_rdiv ? "right division" : "left division";
+    const char *fix = g_inv ? "pinv(A) is the pseudo-inverse"
+                    : g_rdiv ? "b * pinv(A) gives the minimum-norm least-squares solution"
+                    :          "pinv(A) * b gives the minimum-norm least-squares solution";
+    const char *col = g_rdiv ? "row" : "column";
+    if (!known) runtime_error(I, "%s: matrix is singular to working precision; %s", who, fix);
+    if (how == DEP_ZERO)
+        runtime_error(I, "%s: matrix is singular: %s %u is zero; %s", who, col, which + 1, fix);
+    if (how == DEP_BEFORE)
+        runtime_error(I, "%s: matrix is singular to working precision: %s %u is a combination of the %s; %s",
+                      who, col, which + 1, g_rdiv ? "rows above it" : "columns before it", fix);
+    runtime_error(I, "%s: matrix is singular to working precision: %s %u is a combination of the others; %s",
+                  who, col, which + 1, fix);
+}
+
+/* A \ B when A has a nan in it: nan, every entry, on every backend (owner's
+ * ruling, 2026-12-16). Elimination would get there by itself on the built-in
+ * kernels; LAPACK's pivot search compares with nan, finds "no pivot" and
+ * reports a singular matrix, which is a different answer to the same
+ * question. */
+static Value solve_all_nan(bool real, uint32_t n, uint32_t m)
+{
+    Value out = val_array(real ? ELT_FLOAT : ELT_COMPLEX, n, m);
+    ArrObj *R = as_arr(out);
+    for (size_t k = 0; k < (size_t)n * m; k++) {
+        if (real) ((double *)R->data)[k] = NAN;
+        else      ((Cplx   *)R->data)[k] = (Cplx){ NAN, NAN };
+    }
+    return out;
+}
+
 /* Solve A X = B for X (A square n×n, B n×m), Gaussian elimination with partial
  * pivoting carried out in complex; returns Float when all inputs are real
  * (real arithmetic in Cplx keeps imaginary parts exactly zero), else Complex. */
@@ -1709,46 +2021,134 @@ static Value mldivide(Interp *I, Value A, Value B)
         runtime_error(I, "left division dimensions disagree: %ux%u \\ %ux%u%s",
                       a->rows, a->cols, b->rows, b->cols, hint_1x1(a->rows, a->cols, b->rows, b->cols));
 
-    bool real_fast = a->elt != ELT_COMPLEX && b->elt != ELT_COMPLEX
-                     && cozy_linalg()->solve_d;
-    if (real_fast) {
-        /* real data on real routines (entry 10): dgesv-class arithmetic is
-         * both faster and exactly real — no imaginary residue exists to snap */
-        double *LUd = malloc((size_t)n * n * sizeof *LUd);
-        double *Xd  = malloc((size_t)n * m * sizeof *Xd);
-        if ((!LUd && n) || (!Xd && n && m)) abort();
-        for (uint32_t i = 0; i < n; i++)
-            for (uint32_t j = 0; j < n; j++) LUd[(size_t)i*n+j] = as_double(arr_get(a, (size_t)i*n+j));
-        for (uint32_t i = 0; i < n; i++)
-            for (uint32_t j = 0; j < m; j++) Xd[(size_t)i*m+j]  = as_double(arr_get(b, (size_t)i*m+j));
-        if (cozy_linalg()->solve_d(LUd, Xd, n, m) != 0)
-            { free(LUd); free(Xd); runtime_error(I, "left division: matrix is singular"); }
-        Value outd = val_array(ELT_FLOAT, n, m);
-        if ((size_t)n * m != 0) memcpy(as_arr(outd)->data, Xd, (size_t)n * m * sizeof(double));
-        free(LUd); free(Xd);
-        return outd;
-    }
-    Cplx *LU = malloc((size_t)n * n * sizeof *LU);
-    Cplx *X  = malloc((size_t)n * m * sizeof *X);
-    if ((!LU && n) || (!X && n && m)) abort();
-    for (uint32_t i = 0; i < n; i++)
-        for (uint32_t j = 0; j < n; j++) LU[(size_t)i*n+j] = as_cplx(arr_get(a, (size_t)i*n+j));
-    for (uint32_t i = 0; i < n; i++)
-        for (uint32_t j = 0; j < m; j++) X[(size_t)i*m+j]  = as_cplx(arr_get(b, (size_t)i*m+j));
-
-    if (cozy_linalg()->solve(LU, X, n, m) != 0)
-        { free(LU); free(X); runtime_error(I, "left division: matrix is singular"); }
-
     bool real_in = a->elt != ELT_COMPLEX && b->elt != ELT_COMPLEX;
+    if (n == 0) return val_array(real_in ? ELT_FLOAT : ELT_COMPLEX, 0, m);
+
+    /* The matrix is read once, into the buffer the kernel will destroy, and
+     * looked at there: for a nan (the answer is then nan: solve_all_nan) and
+     * for the largest entry of each row, then of each column of the
+     * row-scaled matrix, which give the scaling. (Looked at through arr_get
+     * and hypot, three times over, this cost more than the solve: 6.3 ms
+     * against 2.7 for a 300 x 300 system. `make bench` said so.) */
+    uint32_t mp = m + SOLVE_PROBES;                           /* the caller's columns, then the probes */
+    bool real_fast = real_in && cozy_linalg()->solve_d;
+    bool has_nan = false, has_inf = false, wild = false;     /* wild: a scale that is not an ordinary double */
+    /* One block for everything, and the stack for a small system: no malloc
+     * on the path of a 2 x 2 solve in a loop. */
+    size_t per = real_fast ? 1 : 2;                           /* doubles to an entry */
+    size_t need = 2 * (size_t)n + per * ((size_t)n * n + (size_t)n * mp);
+    double onstack[640];
+    double *block = need <= sizeof onstack / sizeof onstack[0] ? onstack : malloc(need * sizeof *block);
+    if (!block) abort();
+    double *rinv = block, *cinv = block + n;
+    double *LUd = real_fast ? block + 2 * (size_t)n : nullptr;
+    double *Xd  = real_fast ? LUd + (size_t)n * n : nullptr;
+    Cplx   *LU  = real_fast ? nullptr : (Cplx *)(block + 2 * (size_t)n);
+    Cplx   *X   = real_fast ? nullptr : LU + (size_t)n * n;
+#define SOLVE_FREE() do { if (block != onstack) free(block); } while (0)
+    bool raw = real_fast && a->elt == ELT_FLOAT;              /* doubles already: copy them, do not ask for each */
+    if (raw) memcpy(LUd, a->data, (size_t)n * n * sizeof *LUd);
+    for (uint32_t i = 0; i < n; i++) {                        /* rows */
+        double big = 0.0;
+        if (raw) {
+            const double *row = LUd + (size_t)i * n;
+            double sum = 0.0;                                 /* nan + anything is nan: one test a row, not one an entry */
+            for (uint32_t j = 0; j < n; j++) { double v = fabs(row[j]); sum += v; if (v > big) big = v; }
+            if (sum != sum) {                                 /* a nan, or inf and nothing else that is wrong */
+                for (uint32_t j = 0; j < n; j++) if (row[j] != row[j]) has_nan = true;
+            }
+        } else
+            for (uint32_t j = 0; j < n; j++) {
+                double v;
+                if (real_fast) {                              /* integers or logicals: no nan to look for */
+                    v = as_double(arr_get(a, (size_t)i * n + j));
+                    LUd[(size_t)i * n + j] = v;
+                    v = fabs(v);
+                } else {
+                    Cplx z = as_cplx(arr_get(a, (size_t)i * n + j));
+                    LU[(size_t)i * n + j] = z;
+                    if (z.re != z.re || z.im != z.im) has_nan = true;
+                    v = fabs(z.re) > fabs(z.im) ? fabs(z.re) : fabs(z.im);   /* a scale, not a modulus */
+                }
+                if (v > big) big = v;
+            }
+        rinv[i] = 1.0;
+        if (!isfinite(big)) has_inf = true;
+        else if (big > 0.0 && !solve_pow2(big, &rinv[i])) wild = true;   /* let stage two do it, with ldexp */
+    }
+    if (has_nan) { SOLVE_FREE(); return solve_all_nan(real_in, n, m); }
+    for (uint32_t j = 0; j < n; j++) cinv[j] = 0.0;           /* columns of the row-scaled matrix: largest entries first */
+    if (!has_inf && !wild)
+        for (uint32_t i = 0; i < n; i++) {
+            double r = 1.0 / rinv[i];
+            if (real_fast)
+                for (uint32_t j = 0; j < n; j++) { double v = fabs(LUd[(size_t)i * n + j]) * r; if (v > cinv[j]) cinv[j] = v; }
+            else
+                for (uint32_t j = 0; j < n; j++) {
+                    Cplx z = LU[(size_t)i * n + j];
+                    double v = (fabs(z.re) > fabs(z.im) ? fabs(z.re) : fabs(z.im)) * r;
+                    if (v > cinv[j]) cinv[j] = v;
+                }
+        }
+    for (uint32_t j = 0; j < n; j++) {
+        double big = cinv[j];
+        cinv[j] = 1.0;
+        if (big > 0.0 && !solve_pow2(big, &cinv[j])) wild = true;
+    }
+    double pnorm2[SOLVE_PROBES] = { 0 };
+    for (uint32_t i = 0; i < n; i++) {                        /* right-hand sides: the caller's, then R^-1 times each probe */
+        for (uint32_t j = 0; j < m; j++) {
+            if (real_fast) Xd[(size_t)i * mp + j] = as_double(arr_get(b, (size_t)i * m + j));
+            else           X[(size_t)i * mp + j]  = as_cplx(arr_get(b, (size_t)i * m + j));
+        }
+        for (uint32_t j = 0; j < SOLVE_PROBES; j++) {
+            double pr = solve_probe(i, j);
+            pnorm2[j] += pr * pr;
+            if (real_fast) Xd[(size_t)i * mp + m + j] = pr * rinv[i];
+            else           X[(size_t)i * mp + m + j]  = (Cplx){ pr * rinv[i], 0.0 };
+        }
+    }
+    if ((real_fast ? cozy_linalg()->solve_d(LUd, Xd, n, mp) : cozy_linalg()->solve(LU, X, n, mp)) != 0) {
+        SOLVE_FREE();
+        uint32_t which = 0; DepKind how = DEP_OTHERS;         /* an exactly zero pivot: say which column */
+        bool known = !has_inf && solve_singular(a, &which, &how);
+        solve_refuse(I, known, which, how);
+    }
+    SolveSeen seen = { 0.0 };
+    for (uint32_t j = 0; j < SOLVE_PROBES; j++) {
+        double ymax = 0.0, y2 = 0.0;
+        bool bad = false;
+        for (int pass = 0; pass < 2 && !bad; pass++)
+            for (uint32_t i = 0; i < n; i++) {
+                double ym = real_fast ? fabs(Xd[(size_t)i * mp + m + j])
+                                      : hypot(X[(size_t)i * mp + m + j].re, X[(size_t)i * mp + m + j].im);
+                ym *= cinv[i];
+                if (!isfinite(ym)) { bad = true; break; }
+                if (pass == 0) { if (ym > ymax) ymax = ym; }
+                else if (ymax > 0.0) y2 += (ym / ymax) * (ym / ymax);
+            }
+        solve_see(&seen, bad ? INFINITY : ymax, bad ? INFINITY : y2, pnorm2[j]);
+    }
+    solve_own(&seen, n, m, b, Xd, X, mp, rinv, cinv);
+    /* 1 / seen.best can only overestimate 1 / ||inv(S)||. Well above the line: answered. */
+    bool suspect = wild || !(1.0 / seen.best > SOLVE_ZONE * SOLVE_LINE);
+
     Value out = val_array(real_in ? ELT_FLOAT : ELT_COMPLEX, n, m);
     ArrObj *R = as_arr(out);
     for (uint32_t i = 0; i < n; i++)
         for (uint32_t j = 0; j < m; j++) {
-            Cplx z = X[(size_t)i*m+j];
-            if (real_in) ((double *)R->data)[(size_t)i*m+j] = z.re;
-            else         ((Cplx   *)R->data)[(size_t)i*m+j] = z;
+            if (real_fast)    ((double *)R->data)[(size_t)i * m + j] = Xd[(size_t)i * mp + j];
+            else if (real_in) ((double *)R->data)[(size_t)i * m + j] = X[(size_t)i * mp + j].re;
+            else              ((Cplx   *)R->data)[(size_t)i * m + j] = X[(size_t)i * mp + j];
         }
-    free(LU); free(X);
+    SOLVE_FREE();
+#undef SOLVE_FREE
+    /* An inf in A is not this test's business: no scaling mends it, and what
+     * elimination makes of it stands (KNOWN_LIMITATIONS, "inf inside a matrix"). */
+    if (suspect && !has_inf) {
+        uint32_t which; DepKind how;
+        if (solve_singular(a, &which, &how)) { value_release(out); solve_refuse(I, true, which, how); }
+    }
     return out;
 }
 
@@ -1786,10 +2186,13 @@ static Value mldivide(Interp *I, Value A, Value B);
 static Value inv_via_solve(Interp *I, Value A, uint32_t n)
 {
     Value id = identity(n);
+    bool was = g_inv;                      /* inv inside a division inside an inv: put back what was there */
     jmp_buf saved; memcpy(saved, I->jmp, sizeof(jmp_buf));
-    if (setjmp(I->jmp)) { value_release(id);
+    if (setjmp(I->jmp)) { value_release(id); g_inv = was;
         memcpy(I->jmp, saved, sizeof(jmp_buf)); longjmp(I->jmp, 1); }
+    g_inv = true;
     Value r = mldivide(I, A, id);
+    g_inv = was;
     memcpy(I->jmp, saved, sizeof(jmp_buf));
     value_release(id);
     return r;
@@ -9429,6 +9832,45 @@ static bool lstsq_dependent(double rkk, double colnorm, uint32_t m, uint32_t n)
     return rkk <= 4.0 * (double)(m > n ? m : n) * 2.220446049250313e-16 * colnorm;
 }
 
+/* The rank test's second half (0.1.92). The diagonal of R gives a dependent
+ * column away when the columns before it are a sound basis. When they are
+ * themselves nearly dependent (a matrix of low rank made as a product), what
+ * is left of the dependent column is rounding magnified by their condition,
+ * and it can pass: measured on 7200 rank-deficient rectangular matrices, 12
+ * were answered. The inverse of R cannot be fooled this way (QR is backward
+ * stable: R is the factor of a matrix within rounding of A). With the
+ * columns scaled to length 1, 1 / ||inverse||_F at or below the same line,
+ * 4 max(m, n) eps, is rank-deficient; *which is the column that weighs most
+ * in the dependency. R is n x n upper triangular with `stride` entries from
+ * row to row, cn its columns' original lengths. Data that is not finite is
+ * not this test's business (nan in is nan out). */
+static bool lstsq_tail(const Cplx *R, uint32_t n, size_t stride, const double *cn, uint32_t m, uint32_t nn, uint32_t *which)
+{
+    *which = 0;
+    if (n == 0) return false;
+    Cplx *S = calloc((size_t)n * n, sizeof *S);
+    if (!S) abort();
+    bool finite = true;
+    for (uint32_t i = 0; i < n && finite; i++)
+        for (uint32_t j = i; j < n; j++) {
+            Cplx z = c_scale(1.0 / cn[j], R[(size_t)i * stride + j]);
+            if (!isfinite(z.re) || !isfinite(z.im)) { finite = false; break; }
+            S[(size_t)i * n + j] = z;
+        }
+    double F = finite ? upper_inverse_norm(S, n, n, which) : 0.0;
+    free(S);
+    return finite && !(1.0 / F > 4.0 * (double)(m > nn ? m : nn) * 2.220446049250313e-16);
+}
+
+/* ... and its refusal: no one column is "the first": name the heaviest. */
+static void lstsq_refuse_others(Interp *I, uint32_t k, bool rows)
+{
+    if (g_rdiv) rows = !rows;
+    const char *who = g_rdiv ? "right" : "left", *fix = g_rdiv ? "b * pinv(A)" : "pinv(A) * b";
+    runtime_error(I, "%s division: matrix is rank-deficient: %s %u is a combination of the others; %s gives the minimum-norm least-squares solution",
+                  who, rows ? "row" : "column", k + 1, fix);
+}
+
 static void lstsq_refuse(Interp *I, uint32_t k, bool rows, bool zero)
 {
     if (g_rdiv) rows = !rows;
@@ -9490,6 +9932,11 @@ static Value lstsq(Interp *I, Value A, Value B)
                 free(C); free(Vv); free(beta); free(vv); free(cn0); free(R); free(Bd);
                 lstsq_refuse(I, k, true, zero);
             }
+        { uint32_t k;
+          if (lstsq_tail(C, m, m, cn0, m, nn, &k)) {
+              free(C); free(Vv); free(beta); free(vv); free(cn0); free(R); free(Bd);
+              lstsq_refuse_others(I, k, true);
+          } }
         free(cn0);
         Cplx *X = malloc((size_t)(nn ? nn : 1) * (nrhs ? nrhs : 1) * sizeof *X);
         Cplx *y = malloc((m ? m : 1) * sizeof *y);
@@ -9550,6 +9997,11 @@ static Value lstsq(Interp *I, Value A, Value B)
             free(R); free(Bd); free(v); free(cn0);
             lstsq_refuse(I, k, false, zero);
         }
+    { uint32_t k;
+      if (lstsq_tail(R, nn, nn, cn0, m, nn, &k)) {
+          free(R); free(Bd); free(v); free(cn0);
+          lstsq_refuse_others(I, k, false);
+      } }
     free(cn0);
     Cplx *X = malloc((size_t)(nn ? nn : 1) * (nrhs ? nrhs : 1) * sizeof *X);
     for (uint32_t c = 0; c < nrhs; c++)

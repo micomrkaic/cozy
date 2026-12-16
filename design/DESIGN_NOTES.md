@@ -2486,3 +2486,98 @@ A table of Python modules per script: it would be a second place to
 edit, and the scripts already say what they import.
 FOUND, NOT FIXED. On tier0 `eig` of a symmetric matrix takes 2.4 times
 `eig` of a general matrix of the same size (KNOWN_LIMITATIONS, Numerical).
+
+## 45. Singular to working precision; nan in a matrix — SHIPPED 0.1.92
+FOUND (0.1.89, 0.1.90): `[1, 2, 3; 4, 5, 6; 7, 8, 9] \ b` was answered with
+numbers of size 1e15 on the built-in kernels and refused on OpenBLAS; a nan
+inside A gave nan on the built-in kernels and "singular" on OpenBLAS.
+RULED (owner, 2026-12-16, to both recommendations): refuse on every
+backend; nan on every backend.
+
+WHAT "SINGULAR TO WORKING PRECISION" HAD TO MEAN. A matrix that is singular
+before rounding (rank-deficient in exact arithmetic, rounded when formed or
+while eliminated) must be refused, and a matrix that is only badly scaled
+must not. Five statistics were measured, each on 40,000 to 120,000 matrices
+singular before rounding (six families, sizes 2 to 300) and on regular
+matrices of prescribed condition, before one was kept. (The measuring was
+done in numpy with LAPACK's factorizations; tests/ref_singular.py then holds
+Cozy's own code to the rule on every build.)
+  the smallest pivot over its column     has a tail. In units of n eps the
+      median is 0.01 and the largest seen 3013: when the leading block of a
+      low-rank matrix is itself badly conditioned, the last pivot is
+      rounding magnified by that condition. No line catches all of them.
+  the QR diagonal over the column length (the rank test of 0.1.89)   the
+      same tail, longer: largest seen 1.7e7 units; 0.9% above the line at
+      n = 3.
+  1 / ||inv(A D)||_F, columns scaled      no tail (at most 0.9 eps): what
+      a backward-stable factorization inverts is within rounding of A. But
+      it refuses [1, 1; 1e-20, 2e-20] and the X'X of regressors 16 orders
+      apart, which are sound.
+  the largest |a_ij| |inv(A)_ji|          unchanged by any scaling, and no
+      use: up to 312 eps for singular matrices, from 22 eps for regular
+      ones of condition 1e15.
+  1 / ||inv(R A C)||_F with R, C from the unscaled factorization   40 eps
+      for badly row-scaled singular matrices: elimination on unscaled rows
+      is not accurate row by row.
+  KEPT: scale rows then columns by powers of two (exact) until the largest
+      entry of each is in [1/2, 1); factor THAT matrix; 1 / ||inverse||_F.
+      Singular before rounding: at most 2.4 eps, at every size from 2 to
+      600 (by QR, 97,712 matrices; 7.3 eps at n = 300 by LU). Regular, condition 1e14:
+      33 eps or more.
+THE LINE. 16 eps, the same at every size. The first draft was 4 n eps, the
+convention for numerical rank; the measurement does not support the n (the
+largest value was at n = 5), and at n = 100 that line refused 92% of regular
+matrices of condition 1e14. With 16 eps the share refused goes from under 1%
+at 1e14 to over 98% at 1e16.5 for every n from 2 to 300.
+
+TWO STAGES.
+  screen   three fixed probe right-hand sides (generic reals, size 1/2 to
+           3/2, mixed signs; a column of +-1 is exactly orthogonal to a
+           null vector like (1, -1, 0, ...) half the time) and up to eight
+           of the caller's own columns ride in the same kernel call. The
+           question is asked of the SCALED matrix S = R A C without forming
+           it: a right-hand side R^-1 p gives z, and ||C^-1 z|| / ||p|| is a
+           lower bound on ||inv(S)||, so one over the largest can only
+           overestimate the number the line is drawn on. Above 1e4 times
+           the line: answered, with nothing more done. (Asked of A itself,
+           as in the first draft, every badly scaled system looked suspect
+           and went to the verdict: 27.8 ms for a 300 x 300 system that
+           takes 2.7.)
+  verdict  below it: the scaling, a Householder QR and a back substitution
+           of our own (solve_singular). Not the kernel: a matrix refused on
+           one backend is then refused on all, in the same words. A kernel
+           that reports an exactly zero pivot is sent here too, for the
+           words, and so is a matrix with entries too near the ends of the
+           format to scale with a multiplication.
+  naming   the first column whose QR diagonal is at most 16 eps of its
+           length ("a combination of the columns before it"); if none (the
+           tail), the largest row of the inverse ("a combination of the
+           others"); a zero column is called zero. For / the words are
+           rows; from inv the message begins "inv:".
+NAN. A is read once into the kernel's buffer and looked at there. A nan:
+every entry of the answer is nan, no kernel called.
+LEAST SQUARES. The same tail was in lstsq's rank test: 12 of 7200
+rectangular matrices of low rank were answered. After its QR, the inverse of
+R (columns scaled to length 1) is held to lstsq's own line, 4 max(m, n) eps.
+COST, AND WHAT PAID FOR IT. The first working version cost a lone 300 x 300
+solve 2.3 times its time, a badly scaled one ten times, and a 5 x 5 one 76%;
+`make bench`, one release old, and three small timing scripts said so. What
+was done about it, in order: read the matrix once, not three times; a
+multiplication, not a division, in the norm; the screen on the scaled
+matrix; probes from a table; powers of two from the bits; one block of
+memory, on the stack when small; real matrices copied, not fetched entry by
+entry; and in the built-in kernel the right-hand sides ride in the rows of
+the matrix, with the back substitution done a row at a time. The last two
+are worth more than the test costs: against 0.1.91, with the test, a lone
+300 x 300 solve takes 2.29 ms, not 2.73 (0.97, not 1.40, on OpenBLAS) and a
+50 x 50 one 21 microseconds, not 32. A 5 x 5 solve takes 0.54 microseconds
+where it took 0.41, and a 2 x 2 one 0.28 where it took 0.16.
+CONSIDERED AND SET ASIDE. A pivot test inside each kernel (four kernels, and
+the tail). A condition estimator of the LAPACK kind (it needs the factors,
+which the seam does not return; a second factorization would double every
+solve). Running the verdict on every solve (a QR of our own at tier0 speed).
+Two probes instead of three (4% of a lone 300 x 300 solve, for a blind side
+a thousand times more likely).
+NOT COVERED. The sparse solver. inf inside a matrix. Rows more than 300
+orders of magnitude apart (the multiplier underflows; found while writing a
+golden).
