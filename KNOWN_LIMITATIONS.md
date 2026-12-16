@@ -81,6 +81,14 @@ compiled.
   `eig([1, 1; 0, 1]).vectors` span one line. A repeated eigenvalue with a
   full set (`eig([2, 0; 0, 2])`) gets independent ones. The symmetric
   (Hermitian) path returns orthonormal vectors.
+- **On the built-in kernels, `eig` of a symmetric matrix is slower than
+  `eig` of a general one.** Measured at 0.1.91 on two cores: 196 ms
+  against 82 ms at 200 x 200, 0.70 s against 0.29 s at 300 x 300. The
+  symmetric path is a cyclic Jacobi method written in complex arithmetic
+  (it serves Hermitian matrices too), and `svd` is its one-sided relative:
+  77 ms at 150 x 150. With OpenBLAS the same two take 3.4 ms and 2.8 ms.
+  `bench/baseline.json` keeps both under "eig symmetric 200" and "svd 150".
+  A real tridiagonal reduction for the symmetric case has not been written.
 - **A rank-deficient rectangular system is refused, not solved.** `A \ b`
   with more rows than columns is least squares by QR, with fewer the
   minimum-norm solution. When a column (or, for a wide matrix, a row) is a

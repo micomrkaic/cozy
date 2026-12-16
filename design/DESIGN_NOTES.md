@@ -2426,3 +2426,63 @@ PARKED, with triggers:
     time above on the built-in kernels and three quarters on OpenBLAS.
   - derivatives of eig (eigenvalues of a symmetric matrix first), of
     least squares, of expm. Trigger: a session that needs one.
+
+## 44. The reference scripts in CI; timings with a baseline — SHIPPED 0.1.91
+ASKED (owner, 2026-12-16): "great explanations. ok, so what is next". The
+answer put one small piece of test infrastructure before the estimation
+package: the reference scripts in CI, and a benchmark with a stored
+baseline. RULED: "yes, proceed. i agree with your recommendations".
+
+REFERENCES. tests/run_refs.py (`make refs`) runs every tests/ref_*.py
+against ./cozy and gives one verdict.
+  needs    read from each script: the imports at its top, and for the two
+           that drive Dynare an entry in the runner. No table of modules
+           to keep in step with the scripts.
+  skips    a script whose needs are missing is skipped and named with what
+           was missing. COZY_REQUIRE_REFS=1 makes a skip a failure; CI
+           sets it. A run in which nothing ran fails either way.
+  verdicts three scripts printed numbers and exited 0 whatever happened
+           (PLAYBOOK, "the reference that only printed"). tests/refpins.py
+           gives them one: every literal of 8+ digits in the golden file
+           must be a number the reference produces. Tolerance: two units
+           in the literal's last place or 1e-9 relative, whichever is
+           larger; signs not compared; below 1e-12 counted as dust. Each
+           script carries the count of literals its golden file held when
+           the check was written, as a floor.
+  the 28-variable model: ref_dsge2.py writes tests/data/nk_baseline.cz
+           out in Dynare's language (variables, parameters, equations,
+           starting point, shock sizes) and solves it with Dynare. The
+           equations are the fixture's; the solver is not.
+  CI       job refs: Python 3.13 with tests/requirements-refs.txt (the
+           versions the scripts were run with here), Dynare 6.0 from
+           Ubuntu 24.04, both Linux backends.
+
+BENCHMARK. tools/bench.py (`make bench`, `make bench-record`), cases in
+bench/cases.txt, baseline in bench/baseline.json keyed by backend.
+  a case   setup lines and one timed expression. 35 of them: ten dense
+           kernels, five whole-array operations, six of the interpreter,
+           five derivatives, nine of packages and the larger builtins.
+  a time   the least sample over three passes through the whole list;
+           each sample at least 50 ms (a fast expression is repeated
+           inside it), seven samples a pass.
+  compare  every ratio now/baseline is divided by the median ratio, so a
+           uniformly slower machine shows 1.00 throughout; a case beyond
+           1.5 either way is marked. Measured spread on the recording
+           machine: 1.15 at worst over five comparisons, once the
+           whole-array cases were cut from a million elements to 20,000
+           (PLAYBOOK, "the benchmark that timed the neighbours").
+  exit     non-zero for a case that does not run, a case without a
+           baseline, a baseline for a case that is gone; for a marked
+           slowdown only under BENCH_STRICT=1.
+  in `make test`: `bench.py --check` runs every case once, untimed (3 s),
+           and checks every recorded backend's baseline against the list.
+CONSIDERED AND SET ASIDE. Failing CI on a slowdown: a shared runner's
+timings are not evidence, and a red build nobody believes teaches people
+to ignore red builds. Turning the three printing references into scripts
+that drive Cozy themselves: the golden files already compare Cozy with
+the literals in `make test`, on every backend and in the browser build;
+the missing link was literal-to-reference, and that is what was built.
+A table of Python modules per script: it would be a second place to
+edit, and the scripts already say what they import.
+FOUND, NOT FIXED. On tier0 `eig` of a symmetric matrix takes 2.4 times
+`eig` of a general matrix of the same size (KNOWN_LIMITATIONS, Numerical).

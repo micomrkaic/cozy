@@ -197,6 +197,7 @@ test: vmtest $(BIN)
 	@bash tests/run_io.sh
 	@python3 tests/run_pager.py
 	@timeout 300 python3 tests/run_pmap.py
+	@timeout 600 python3 tools/bench.py --check
 	@CC="$(CC)" STD=$(STD) BACKEND=$(BACKEND) OPTIM=$(OPTIM) EMBED_LIBS="$(LINALG_LIBS) $(OPTIM_LIBS)" bash tests/run_embed.sh
 	@python3 tests/run_doclint.py
 	@python3 tools/check_release.py
@@ -215,6 +216,25 @@ test: vmtest $(BIN)
 	@bash tests/run_emacs.sh
 
 # Same corpus, every input run under AddressSanitizer/UBSan; fails on any leak.
+# The reference scripts (tests/ref_*.py): Cozy against numpy, scipy, pandas,
+# sympy, ArviZ and Dynare. Not part of `make test`, which needs nothing but a
+# C compiler. A script whose needs this machine lacks is skipped and named;
+# with COZY_REQUIRE_REFS=1 (CI) a skip is a failure. tests/requirements-refs.txt
+# holds the Python versions the scripts were last run with. (vmtest: ref_pmap
+# drives it, and `make` alone builds only cozy. CI found that on its first run.)
+refs: $(BIN) vmtest
+	@python3 tests/run_refs.py
+
+# Timings (tools/bench.py, bench/cases.txt): `make bench` times every case and
+# compares with bench/baseline.json for this backend; `make bench-record`
+# rewrites that backend's baseline. BENCH_STRICT=1 makes a case marked slower
+# a failure.
+bench: $(BIN)
+	@python3 tools/bench.py
+
+bench-record: $(BIN)
+	@python3 tools/bench.py --record
+
 test-asan: vmtest-asan
 	@bash tests/run.sh --asan
 	@VMTEST=./vmtest-asan bash tests/run_script.sh
@@ -406,4 +426,4 @@ test-wasm-ubuntu:
 wasm-docker:
 	docker run --rm -u "$$(id -u)" -v "$$PWD":/src -w /src cozy-wasm make wasm-ubuntu
 
-.PHONY: lib run repl sample ast tokens clean test test-asan wasm wasm-ubuntu wasm-docker test-wasm test-wasm-ubuntu manual pdfs stress install install-files uninstall
+.PHONY: lib run repl sample ast tokens clean test refs bench bench-record test-asan wasm wasm-ubuntu wasm-docker test-wasm test-wasm-ubuntu manual pdfs stress install install-files uninstall

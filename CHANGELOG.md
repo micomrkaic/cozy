@@ -1,5 +1,50 @@
 # Cozy changelog
 
+## 0.1.91 — the reference scripts run in CI; timings have a baseline
+
+Design entry 44. Nothing in the language changes.
+
+### Testing
+- **`make refs` runs every reference script** (tests/ref_*.py: Cozy
+  against numpy, scipy, pandas, sympy, ArviZ and Dynare) and gives one
+  verdict. What a script needs is read from its imports; a script that
+  cannot run here is skipped and named, and `COZY_REQUIRE_REFS=1` makes
+  that a failure. All 18 agree on tier0 and on OpenBLAS + NLopt.
+- **CI runs them** (a new job, refs) on both Linux backends, with the
+  Python versions in tests/requirements-refs.txt and Dynare 6.0.
+- **Three references that only printed now end in a verdict.**
+  ref_dsge.py, ref_dsge2.py and ref_occbin.py compute the numbers that
+  71_dsge, 78_dsge2 and 77_occbin pin as literals. tests/refpins.py now
+  checks that every such literal is a number the reference produces: 478
+  literals, 458 looked up and 20 that are rounding dust and only counted.
+- **The 28-variable model has a reference.** Its second-order solution in
+  78_dsge2.test was computed with Dynare by hand at 0.1.34. ref_dsge2.py
+  now writes the fixture out in Dynare's language and solves it: Dynare
+  6.0 gives the pinned numbers to 2.5e-10.
+- ref_dsge.py also solves the small three-equation model that 71_dsge
+  uses to test the reader; its three literals had no source either.
+
+### Timings
+- **`make bench`** times 35 cases (bench/cases.txt) and compares with
+  bench/baseline.json for the backend built; **`make bench-record`**
+  rewrites that baseline. Ratios are divided by their median, so the
+  comparison reads the same on a faster or slower machine. Baselines are
+  recorded for tier0 and for OpenBLAS + NLopt.
+- `make test` runs every case once, so a case cannot stop working
+  unnoticed.
+
+### Documentation
+- MANUAL.md said `eig(rand(300))` was about 158 times faster with
+  OpenBLAS. That was true of kernels long since rewritten: it is 7.8
+  times. The README quotes the baseline and says where it is.
+- KNOWN_LIMITATIONS.md: on the built-in kernels `eig` of a symmetric
+  matrix is slower than `eig` of a general one (196 ms against 82 ms at
+  200 x 200).
+- CHARTER.md: what is in hand, and what 0.2.0 is.
+- PLAYBOOK.md: three traps (the reference that only printed; the
+  speed-up that outlived its kernels; the benchmark that timed the
+  neighbours).
+
 ## 0.1.90 — derivatives through `\`, `/`, `inv`, `det` and `chol`
 
 Design entry 43. A likelihood with a covariance matrix in it now has an

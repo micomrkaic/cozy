@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Independent reference for packages/dsge.cz (not run by `make test`; it
-needs numpy, scipy and sympy). It shares nothing with the package: the
+needs numpy, scipy and sympy; `make refs` runs it). It shares nothing with the package: the
 steady state comes from scipy's fsolve, the Jacobians from sympy's symbolic
 derivatives, and the decision rule from an ordered generalized Schur (QZ)
 decomposition of the companion pencil — where the package uses Newton with
 dual numbers, dual-number Jacobians and cyclic reduction. The numbers this
-prints are the expectations in tests/71_dsge.test.
+prints are the expectations in tests/71_dsge.test, and the last thing it does
+is check that: every literal that file pins must be a number printed here
+(tests/refpins.py). The verdict is the exit code.
 
     python3 tests/ref_dsge.py
 """
+import pathlib
+import sys
+
 import numpy as np
 import sympy as sp
 from scipy.linalg import ordqz, solve_discrete_lyapunov
@@ -102,7 +107,18 @@ def hansen(par):
                        [1.0, 0.8, 0.2, 10.0, 0.3, 2.0, 0.04, 0.0], [0.007])
 
 
-if __name__ == "__main__":
+def small(par):
+    """The three-equation linear model 71_dsge.test writes in awkward syntax (it tests the reader)."""
+    def eqs(f, y, l, e, p):
+        return [
+            y["c"] - (p["alpha"] * l["c"] + 0.1 * y["cc"] + 0.5 * e["eps"]),
+            y["cc"] - (p["b_2"] * l["cc"] + 0.25 * f["k1"]),
+            y["k1"] - (0.5 * f["k1"] + y["c"]),
+        ]
+    return solve_model(["c", "cc", "k1"], ["eps"], par, eqs, [0.0] * 3, [1.0])
+
+
+def main():
     RBC = dict(alpha=0.33, beta=0.99, delta=0.025, rho=0.95, sigma=1.0)
     r = rbc(RBC)
     print("RBC ss        ", r["ss"])
@@ -139,3 +155,14 @@ if __name__ == "__main__":
     print("Hansen Q      ", h["Q"].ravel())
     print("Hansen sd     ", h["sd"])
     print("Hansen roots  ", h["roots"])
+
+    g = small(dict(alpha=0.5, b_2=0.25))
+    print("small Q       ", np.array2string(g["Q"].ravel(), precision=12))
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import refpins
+    with refpins.Tee() as shown:
+        main()
+    sys.exit(refpins.check(pathlib.Path(__file__).resolve().parent / "71_dsge.test", shown.text, 91))
