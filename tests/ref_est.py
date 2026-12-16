@@ -355,13 +355,54 @@ for (X, y, R, q, m), out in zip(refs, run(jobs)):
     J[0, 0], J[0, 1], J[1, 2] = b[1], b[0], np.exp(b[2])
     check("delta se", out["d"], np.sqrt(np.diag(J @ V @ J.T)), 1e-9)
 
-for what in sorted(worst):
-    print(f"  {what:<44} {made[what]:>4} checks, worst {worst[what]:.1e}")
-floors = {"ols b": 60, "ols se, cluster": 60, "ols se, hac": 60, "wls se": 60, "iv b": 40, "iv first-stage F": 40,
-          "iv Sargan J": 10, "mle b (probit)": 8, "mle se, robust (poisson)": 8, "mle se, opg (logit)": 8,
-          "wald W": 30, "delta se": 30, "ols se, hac (newey's formula)": 60,
-          "iv se, cluster, small": 40, "iv se, hac": 40, "iv se, hac, small": 40, "iv p, robust": 40,
-          "iv p, cluster, small": 40, "iv se, hac (linearmodels)": 40, "iv sigma": 40}
+# ---- 4b. missing = "drop": the estimates of the complete rows (0.2.3) ----------------
+jobs, refs = [], []
+for trial in range(30):
+    n = int(rng.integers(40, 300))
+    k = int(rng.integers(2, 5))
+    X = np.column_stack([np.ones(n), rng.standard_normal((n, k - 1))])
+    z = rng.standard_normal((n, 2))
+    xe = z @ np.array([0.9, -0.7]) + 0.6 * rng.standard_normal(n)
+    y = X @ rng.standard_normal(k) + 0.5 * xe + rng.standard_normal(n)
+    w = rng.uniform(0.5, 2.0, n)
+    g = rng.integers(0, 8, n).astype(float)
+    g[:8] = np.arange(8)
+    for arr, rate in ((y, 0.05), (X[:, -1], 0.05), (z[:, 0], 0.04), (w, 0.03), (g, 0.03), (xe, 0.03)):
+        arr[rng.uniform(size=n) < rate] = np.nan
+    if trial % 5 == 0:
+        y[0] = np.nan                                  # the first row, and the last, among them
+        X[-1, 1] = np.nan
+    XX = np.column_stack([X, xe])
+    ZZ = np.column_stack([X, z])
+    setup = (f"let y = {lit(y[:, None])}; let X = {lit(X)}; let XX = {lit(XX)}; let ZZ = {lit(ZZ)}; "
+             f"let w = {lit(w[:, None])}; let g = {lit(g[:, None])}; let r = ols(y, X, {{missing = \"drop\"}})")
+    outs = {"b": "r.b", "se": "r.se", "used": "r.used", "dropped": "r.dropped", "n": "r.n",
+            "wb": 'ols(y, X, {missing = "drop", w = w}).b', "wused": 'ols(y, X, {missing = "drop", w = w}).used',
+            "cse": 'ols(y, X, {missing = "drop", cov = "cluster", cluster = g}).se',
+            "ivb": 'iv(y, XX, ZZ, {missing = "drop"}).b', "ivse": 'iv(y, XX, ZZ, {missing = "drop"}).se',
+            "ivused": 'iv(y, XX, ZZ, {missing = "drop"}).used'}
+    jobs.append((setup, outs))
+    refs.append((y, X, XX, ZZ, w, g))
+for (y, X, XX, ZZ, w, g), out in zip(refs, run(jobs)):
+    ok = ~(np.isnan(y) | np.isnan(X).any(1))
+    m = sm.OLS(y[ok], X[ok]).fit()
+    check("drop: ols b", out["b"], m.params, 1e-9)
+    check("drop: ols se", out["se"], m.bse, 1e-9)
+    check("drop: rows used", out["used"], np.flatnonzero(ok) + 1, 0)
+    check("drop: rows dropped", out["dropped"], (~ok).sum(), 0)
+    check("drop: n", out["n"], ok.sum(), 0)
+    okw = ok & ~np.isnan(w)
+    check("drop: wls b", out["wb"], sm.WLS(y[okw], X[okw], weights=w[okw]).fit().params, 1e-9)
+    check("drop: wls rows used", out["wused"], np.flatnonzero(okw) + 1, 0)
+    okg = ok & ~np.isnan(g)
+    mg = sm.OLS(y[okg], X[okg]).fit(cov_type="cluster", cov_kwds={"groups": g[okg].astype(int)})
+    check("drop: ols se, cluster", out["cse"], mg.bse, 1e-8)
+    oki = ~(np.isnan(y) | np.isnan(XX).any(1) | np.isnan(ZZ).any(1))
+    bi, sei, _ = ivregress(y[oki], XX[oki], ZZ[oki], "classical", False)
+    check("drop: iv b", out["ivb"], bi, 1e-8)
+    check("drop: iv se", out["ivse"], sei, 1e-8)
+    check("drop: iv rows used", out["ivused"], np.flatnonzero(oki) + 1, 0)
+
 # ---- 5. Stata itself, when its numbers are in the repository -------------------------
 # tests/stata/est_check.do writes est_check_stata.txt when somebody runs it in Stata;
 # est_check.cz prints the same lines from est.cz. Until the file is committed this
@@ -394,6 +435,15 @@ else:
     print("  Stata's own numbers: NOT COMPARED (tests/stata/est_check_stata.txt is not in the repository; "
           "run tests/stata/est_check.do in Stata to make it)")
 
+for what in sorted(worst):
+    print(f"  {what:<44} {made[what]:>4} checks, worst {worst[what]:.1e}")
+
+floors = {"ols b": 60, "ols se, cluster": 60, "ols se, hac": 60, "wls se": 60, "iv b": 40, "iv first-stage F": 40,
+          "iv Sargan J": 10, "mle b (probit)": 8, "mle se, robust (poisson)": 8, "mle se, opg (logit)": 8,
+          "wald W": 30, "delta se": 30, "ols se, hac (newey's formula)": 60,
+          "iv se, cluster, small": 40, "iv se, hac": 40, "iv se, hac, small": 40, "iv p, robust": 40,
+          "iv p, cluster, small": 40, "iv se, hac (linearmodels)": 40, "iv sigma": 40,
+          "drop: ols se": 30, "drop: rows used": 30, "drop: ols se, cluster": 30, "drop: iv se": 30, "drop: wls rows used": 30}
 for what, floor in floors.items():
     if made.get(what, 0) < floor:
         bad += 1

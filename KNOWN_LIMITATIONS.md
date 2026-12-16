@@ -370,9 +370,21 @@ compiled.
   no VAR, no panel estimators (fixed effects are dummies you add, or
   demeaning you do), no limited-information estimators beyond 2SLS, no
   bootstrap. Each is a short program on what is there; none is a function.
-- **No formulas and no missing-data handling.** `X` is a matrix you build,
-  with its column of ones; rows with nan are refused with a count, not
-  dropped.
+- **No formulas; a table and names instead (0.2.3).** `ols(t, "y", ["x1",
+  "x2"])` and `iv(t, "y", exog, endog, instruments)` take columns of a
+  table by name, add the constant and name the coefficients. There is
+  no `y ~ x1 + x2`, no interactions, no factor variables: a category is
+  one 0/1 column for each level but one, which you make (a column of
+  strings is refused as a regressor, saying so). `mle` has no table
+  form: its likelihood is a function you write.
+- **Rows with nan are refused unless you ask** (`missing = "drop"`).
+  Stata drops them without being asked; here the result of a regression
+  on fewer rows than it was given says so (`dropped`, `used`), and the
+  default refuses with a count. With `cov = "hac"` rows are dropped only
+  from the two ends: an interior gap would make neighbours of
+  observations that are not. `resid` and `fitted` are for the rows used.
+  A missing cluster label that is a string (`""`) is not recognized as
+  missing: only nan is.
 - **`mle` needs a starting point where the likelihood is finite, and
   parameters of ordinary size.** It maximizes without constraints: a
   variance is `exp` of a parameter, a probability a logistic of one, and

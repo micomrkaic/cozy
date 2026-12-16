@@ -2714,3 +2714,40 @@ est.cz KEEPS ITS NEWTON FINISH. Without it mle's estimates are right to
 6e-7 and with it to 4e-15 (tests/ref_est.py, run both ways).
 NOT TOUCHED. minimize_box (projected gradient, absolute tolerance),
 minimize_con (augmented Lagrangian or NLopt), fsolve.
+
+## 49. est.cz: a table and names; missing = "drop" — SHIPPED 0.2.3
+
+RULING (owner, 2026-12-16). Asked what to do about "no formulas, and rows
+with nan are refused": "what do you suggest?"; to the suggestion below,
+"yes, build".
+THE TABLE FORM, in place of formulas. ols(t, "y", ["x1", "x2"][, opts])
+and iv(t, "y", exog, endog, instruments[, opts]). What a formula buys in
+daily use is three things: no column of ones to remember, coefficients
+with names, and data taken by name. The table form gives those with no
+parser. What it does not give (interactions, factor variables, transforms
+inside the call) is one line of Cozy each, before the call.
+  - Dispatch is on the kind of the first argument: a Record is a table.
+    The matrix forms are unchanged; a stray fourth argument to them is an
+    error that prints both signatures.
+  - The constant goes LAST and is named "_cons", and iv's coefficients
+    are endogenous, exogenous, constant: Stata's order, so that b and V
+    line up with e(b) and e(V).
+  - opts.cluster and opts.w may be a column's name. A Bool column is a
+    0/1 regressor; a column of strings is refused, saying what to make.
+MISSING ROWS. opts.missing = "drop", in both forms; the default stays
+"refuse". Stata, R and statsmodels (asked) drop silently, and a
+regression that quietly ran on fewer rows than it was handed is the
+thing this project keeps declining to do (0.1.89's rank test, 0.1.92's
+singular test). Asked for, rows with nan in y, X, Z, numeric weights or
+numeric cluster labels go; the result carries `used` (their numbers in
+the data given) and `dropped`, and resid and fitted are for the rows
+used. With cov = "hac" only rows at the two ends may go: an interior gap
+makes neighbours of observations that are not, which is why newey
+refuses gaps without `force`.
+CHECKS. tests/ref_est.py part 4b: 30 data sets with nan scattered in y,
+X, Z, the weights and the labels, against statsmodels and the ivregress
+formulas on the complete rows. tests/127_est_table.test: 40 goldens.
+Seventeen planted defects: each fails one or the other.
+NOT DONE. mle has no table form. A string "" as a missing cluster label.
+A `dummies` function for categories (parked: trigger is the first
+session that makes them by hand twice).

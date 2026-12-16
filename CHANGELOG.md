@@ -1,5 +1,36 @@
 # Cozy changelog
 
+## 0.2.3 — ols and iv take a table and names; missing = "drop"
+
+Design entry 49. The owner asked what to do about "no formulas, and rows
+with nan are refused"; this was the suggestion, and the ruling was "yes,
+build".
+
+### Added
+- **The table form.** `ols(t, "y", ["x1", "x2"][, opts])` and `iv(t, "y",
+  exogenous, endogenous, instruments[, opts])`, `t` a record of columns
+  (`readtable`, table.cz). The constant is added, last and named `_cons`,
+  unless `const = false`; coefficients are named by their columns, in
+  Stata's order; `cluster` and `w` may name columns. The matrix forms
+  are unchanged.
+- **`missing = "drop"`**, in both forms: rows with nan in the data, the
+  weights or numeric cluster labels are dropped. The default still
+  refuses them with a count. With `cov = "hac"` only rows at the ends
+  may be dropped.
+- Every result of `ols` and `iv` has `used` (the rows that went in) and
+  `dropped` (how many did not).
+
+### Testing
+- tests/ref_est.py, part 4b: 30 data sets with nan in them against
+  statsmodels on the complete rows. Agrees on seeds 1 to 6 and its own.
+- tests/127_est_table.test: 40 goldens.
+- Seventeen planted defects: each fails the reference or a golden.
+
+### Documentation
+- PACKAGES.md section 20: "A table and names", with a session.
+- KNOWN_LIMITATIONS.md: what the table form is not (no interactions, no
+  factor variables), and how missing rows are treated.
+
 ## 0.2.2 — minimize and minimize_newton converge near a minimum, and say so truthfully
 
 Design entry 48. The stall found while building est.cz; the owner's
