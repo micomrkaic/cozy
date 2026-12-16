@@ -1,5 +1,48 @@
 # Cozy changelog
 
+## 0.2.2 — minimize and minimize_newton converge near a minimum, and say so truthfully
+
+Design entry 48. The stall found while building est.cz; the owner's
+ruling: "agree, fix it".
+
+### Fixed
+- **The line search of `minimize` and `minimize_newton` judged every step
+  by the fall of the function**, which within rounding of a minimum is
+  noise. On 300 likelihoods 11 runs of `minimize` and 5 of
+  `minimize_newton` ran out of iterations with the gradient just above
+  the tolerance. A step whose function values cannot be told apart is
+  now judged by the exact gradient (the slope along the step must fall).
+- **`converged` was a test on `1 + |f|`.** `minimize(fn x -> 1e9 + (x[1]
+  - 3)^2 + 2 * (x[2] + 1)^2, [0; 0])` returned its starting point as
+  converged, three away from the minimum. The tolerance is now 1e-8 of
+  `1 + ||g(x0)||`: adding a constant to `f` no longer changes the answer.
+- **A search that could not move `x` kept going to the iteration limit.**
+  It now stops: `converged` is true if the function is flat to rounding
+  there, and false if it is not (a jump in `f`).
+
+### Changed
+- For a function whose value is much larger or smaller than its gradient
+  at the start, `minimize` and `minimize_newton` stop at a different
+  point than they did. On the 300 likelihoods: none fails to converge,
+  3491 BFGS iterations where there were 8835, and the estimates are
+  within 2.4e-8 of statsmodels'. No golden or documented example moved.
+
+### Testing
+- tests/ref_optim.py (21 reference scripts now): the 300 likelihoods
+  against statsmodels, with iteration limits from what was measured, and
+  six functions with known minima.
+- tests/126_optim_search.test: 11 goldens.
+- Nine planted defects: each fails the reference or a golden (two did
+  not on the first run, and the checks were tightened until they did).
+- tests/ref_optim.py and tests/ref_est.py take `REF_SEED`, as
+  ref_singular.py does since 0.2.1, and each agrees on seeds 1 to 12.
+
+### Documentation
+- KNOWN_LIMITATIONS.md: what `converged` means now; the "found, not
+  fixed" entry is gone. est.cz keeps its Newton finish, with the
+  measurement that says why (6e-7 without, 4e-15 with).
+- PLAYBOOK.md: two traps.
+
 ## 0.2.1 — est.cz follows Stata's conventions
 
 Design entry 47. The owner's ruling on the two conventions 0.2.0

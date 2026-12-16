@@ -2670,3 +2670,47 @@ N G / ((N - k)(G - 1)), and hac with small, where both are silent.
 SET ASIDE. Making lags required for hac (newey requires it): a default
 that Stata lacks cannot disagree with a Stata command, so it stays.
 ivregress's n - 2 default lags for hac: not copied; documented.
+
+## 48. minimize and minimize_newton near a minimum — SHIPPED 0.2.2
+
+RULING (owner, 2026-12-16, on the stall found while building est.cz):
+"agree, fix it".
+MEASURED FIRST. 300 likelihoods (probit, logit, Poisson; 100 to 800
+observations, 2 to 5 parameters) from zero: minimize ran out of its 500
+iterations on 11, minimize_newton out of its 100 on 5, each with the
+gradient within a few times the tolerance. Cause: both accept a step by
+Armijo's test on f, and a difference of two values of f near the minimum
+is rounding noise of about eps |f|, far above the 1e-4 t g'p the test
+asks for; steps were accepted and refused by chance, and a step of
+t = 1e-16 that leaves x where it was passes the test by rounding too.
+THREE CHANGES, and what each is for.
+  1. The search (op_bt). When f(x + t p) is within 16 eps (1 + |f|) of
+     f(x), the step is judged by the exact gradient: accepted when the
+     slope along p has fallen to 0.9 of what it was (Hager and Zhang's
+     approximate Wolfe conditions). The gradient is evaluated only there.
+     The 16: with 1 eps, 7 of the 300 still fail; from 4 eps to 1e6 eps
+     the counts are identical.
+  2. The stop. A search that returns no step, or a step that does not
+     move x in any coordinate, ends the iteration. converged is then true
+     if the fall the direction promised, |g'p|, is under 16 eps (1 + |f|):
+     f is at its minimum as far as it can be evaluated. Otherwise false
+     (a jump in f): that case used to run all 500 iterations.
+  3. The tolerance. ||g|| <= 1e-8 (1 + ||g(x0)||), not 1e-8 (1 + |f|).
+     Found by the reference written for 1 and 2: 1e9 + (x - 3)^2 was
+     "converged" at its starting point, because a tolerance scaled by |f|
+     moves when a constant is added to f. A gradient does not.
+Either 1 alone or 2 and 3 alone ends every stall in the 300 (measured
+both ways). Together: 0 not converged, 3491 BFGS iterations where there
+were 8835, 1407 Newton iterations for 1880; without 1 the worst Newton
+run takes 24 iterations where it takes 6.
+THE CHECKS. tests/ref_optim.py (the 300 against statsmodels' Newton at
+1e-12, iteration limits set from what was measured, six other functions
+with known minima) and tests/126_optim_search.test (11 goldens). Nine
+planted defects, one for each branch: each fails one or the other. The
+first run of the nine failed two: the old search passed (the reference's
+iteration limit was the function's own, not the measured one), and
+nothing reached "stuck and flat".
+est.cz KEEPS ITS NEWTON FINISH. Without it mle's estimates are right to
+6e-7 and with it to 4e-15 (tests/ref_est.py, run both ways).
+NOT TOUCHED. minimize_box (projected gradient, absolute tolerance),
+minimize_con (augmented Lagrangian or NLopt), fsolve.

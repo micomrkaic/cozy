@@ -17,22 +17,42 @@ let op_norm = fn x -> sqrt(sum(x .* x))
 
 # internal: Armijo backtracking — the largest t in {1, 1/2, ...} with
 # sufficient decrease f(x + t p) <= fx + 1e-4 t g'p; gives up below 1e-16.
-let op_bt = fn f, x, fx, slope, p -> (
+# Within rounding of a minimum f cannot show a decrease of 1e-4 t g'p: the
+# difference of two values of f is noise of about eps |f|, and a test on
+# it alone accepts and refuses steps by the toss of a coin (0.2.2: 16 of
+# 300 likelihoods then ran out of iterations with the gradient just above
+# the tolerance). So when f(x + t p) is within that noise of fx, the step
+# is judged by the gradient g instead: accepted when the slope along p has
+# fallen to 0.9 of what it was (the approximate Wolfe conditions of Hager
+# and Zhang, 2005). The gradient is exact, and is asked for only there.
+let op_bt = fn f, g, x, fx, slope, p -> (
   let t = 1.0;
   let stop = false;
+  let noise = 16 * eps * (1 + abs(fx));
   while !stop do
-    if f(x + t * p) <= fx + 0.0001 * t * slope then (stop = true)
+    let ft = f(x + t * p);
+    if ft <= fx + 0.0001 * t * slope then (stop = true)
+    elseif (ft <= fx + noise) && (abs(op_dot(g(x + t * p), p)) <= 0.9 * abs(slope)) then (stop = true)
     else (t = t / 2) end;
     if t < 1e-16 then (stop = true) end
   end;
   t
 )
 
+# internal: no step was found, and the fall the direction promises (g'p) is
+# under what f can show: f is at its minimum to rounding. True then; false
+# when a step that should have lowered f could not be found.
+let op_flat = fn fx, slope -> abs(slope) <= 16 * eps * (1 + abs(fx))
+
 # minimize(f, x0): unconstrained minimization by BFGS with an inverse-
 # Hessian update and Armijo line search; gradients are EXACT (dual
-# numbers through f), so f must flow duals. Converges when the gradient
-# norm falls below 1e-8 (relative to 1 + |fx|); gives up after 500
-# iterations. Returns {x, fx, iters, converged}. Also written as the
+# numbers through f), so f must flow duals. converged is true when the
+# gradient norm has fallen to 1e-8 (1 + its norm at x0), or when no step
+# can move x any more and the fall the last direction promised is under
+# rounding in f (0.2.2; until then the tolerance was on 1 + |fx|, so
+# adding a constant to f changed the answer). It is false after 500
+# iterations, or when the search finds no step and f is not flat (a jump
+# in f). Returns {x, fx, iters, converged}. Also written as the
 # binder minimize[x = x0] f(x).
 # e.g. minimize(fn x -> (x[1] - 3)^2 + (x[2] + 1)^2, [0.0; 0.0]).x' %= [3, -1]
 # e.g. (minimize[x = [1.0; 1.0]] sum(x .* x)).converged %= true
@@ -43,8 +63,10 @@ let minimize = fn f, x0 -> (
   let H = 1.0 * eye(n);
   let gx = g(x);
   let iters = 0;
-  let converged = op_norm(gx) <= 1e-8 * (1 + abs(f(x)));
-  while !converged & (iters < 500) do
+  let tol = 1e-8 * (1 + op_norm(gx));
+  let converged = op_norm(gx) <= tol;
+  let stuck = false;
+  while !converged & !stuck & (iters < 500) do
     let p = -(H * gx);
     let slope = op_dot(gx, p);
     if slope >= 0 then (
@@ -54,7 +76,10 @@ let minimize = fn f, x0 -> (
       slope = op_dot(gx, p)
     ) end;
     let fx = f(x);
-    let t = op_bt(f, x, fx, slope, p);
+    let t = op_bt(f, g, x, fx, slope, p);
+    # no step, or one too small to move x (f(x + t p) is then f(x), and passes the
+    # test of sufficient decrease by rounding): stop here, and say which it is
+    if (t < 1e-16) || all(x + t * p == x) then (stuck = true; converged = op_flat(fx, slope)) end;
     let s = t * p;
     let xn = x + s;
     let gn = g(xn);
@@ -68,7 +93,7 @@ let minimize = fn f, x0 -> (
     x = xn;
     gx = gn;
     iters = iters + 1;
-    if op_norm(gx) <= 1e-8 * (1 + abs(f(x))) then (converged = true) end
+    if op_norm(gx) <= tol then (converged = true) end
   end;
   {x = x, fx = f(x), iters = iters, converged = converged}
 )
@@ -195,7 +220,8 @@ let maximize_con = fn f, x0, cons -> (
 # gradient from dual numbers, the Hessian from hyper-duals, the step
 # from the linear solver — with Levenberg damping when the Newton
 # direction is not a descent direction. One step lands exactly on a
-# positive-definite quadratic's minimum. Never dispatched to NLopt.
+# positive-definite quadratic's minimum. converged means what it means
+# for minimize; the limit is 100 iterations. Never dispatched to NLopt.
 # e.g. minimize_newton(fn x -> (x[1] - 3)^2 + 2 * (x[2] + 1)^2, [0.0; 0.0]).iters %= 1
 let minimize_newton = fn f, x0 -> (
   let g = grad(f);
@@ -204,9 +230,11 @@ let minimize_newton = fn f, x0 -> (
   let n = numel(x);
   let iters = 0;
   let gx = g(x);
-  let converged = op_norm(gx) <= 1e-8 * (1 + abs(f(x)));
+  let tol = 1e-8 * (1 + op_norm(gx));
+  let converged = op_norm(gx) <= tol;
+  let stuck = false;
   let lam = 0.0;
-  while !converged & (iters < 100) do
+  while !converged & !stuck & (iters < 100) do
     let p = -((Hf(x) + lam * eye(n)) \ gx);
     let slope = op_dot(gx, p);
     if slope >= 0 then (
@@ -216,12 +244,15 @@ let minimize_newton = fn f, x0 -> (
     ) end;
     if slope >= 0 then (p = -gx; slope = op_dot(gx, p)) end;
     let fx = f(x);
-    let t = op_bt(f, x, fx, slope, p);
+    let t = op_bt(f, g, x, fx, slope, p);
+    # no step, or one too small to move x (f(x + t p) is then f(x), and passes the
+    # test of sufficient decrease by rounding): stop here, and say which it is
+    if (t < 1e-16) || all(x + t * p == x) then (stuck = true; converged = op_flat(fx, slope)) end;
     x = x + t * p;
     gx = g(x);
     iters = iters + 1;
     lam = lam / 4;
-    if op_norm(gx) <= 1e-8 * (1 + abs(f(x))) then (converged = true) end
+    if op_norm(gx) <= tol then (converged = true) end
   end;
   {x = x, fx = f(x), iters = iters, converged = converged}
 )

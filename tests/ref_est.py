@@ -36,7 +36,7 @@ from scipy import stats
 
 COZY = os.environ.get("COZY", "./cozy")
 TMP = tempfile.mkdtemp(prefix="ref-est-")
-rng = np.random.default_rng(20261217)
+rng = np.random.default_rng(int(os.environ.get("REF_SEED", "20261217")))     # any seed must agree (PLAYBOOK, "one seed, one machine")
 warnings.simplefilter("ignore")
 
 

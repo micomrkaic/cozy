@@ -1255,3 +1255,34 @@ releases old, without `qr(A, "thin")`. The rite's last step, comparing
 the source with the copy just taken, caught it. Law (5): a harness
 restores the file it found, read at its own start, never a copy stored
 by an earlier run.)
+
+### Trap: the tolerance that moved with a constant (0.2.2)
+
+minimize(fn x -> 1e9 + (x[1] - 3)^2 + 2 * (x[2] + 1)^2, [0; 0]) returned
+x = [0; 0], converged = true, in no iterations. The test was ||g|| <= 1e-8
+(1 + |f|), and with f at 1e9 a gradient of 7 passes. Nobody had asked:
+every example and golden minimized a function whose value was of the
+size of its gradient. It was found by a reference script written for
+something else (the line search), whose list of "other functions" had a
+quadratic on top of a large constant in it, put there to make every
+difference of function values pure noise.
+
+Laws. (1) State what a tolerance is invariant to, and test that: adding
+a constant to f, scaling f, scaling x, moving the start. A minimizer's
+answer must not change when a constant is added to its function. (2)
+0.1.79's law again, from a third side: "converged" was true of a
+statement about the tolerance, not about the minimum.
+
+### Trap: the plant that passed because two fixes overlapped (0.2.2)
+
+Three changes went into the optimizers, and the first planted defect put
+the old line search back. Reference and goldens passed: the other two
+changes end every stall the search causes, so nothing failed, it only
+got slower, and the reference's iteration limit was the function's own
+(100) where the measured worst case was 7. A second plant found that no
+test reached one of the two new exits at all.
+
+Law. When several changes cure one symptom, each needs a test that only
+it can pass: plant each defect alone, and where a plant survives, the
+measure that separates it (here an iteration count) becomes the check,
+with its limit set from a measurement and not from the code's own cap.

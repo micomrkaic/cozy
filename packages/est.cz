@@ -274,9 +274,11 @@ let iv = fn y, X, Z, opts = {} -> (
 # internal: Newton steps on the exact Hessian from x0, each accepted when it
 # makes the gradient smaller. No test on the function: within rounding of
 # the optimum the likelihood cannot tell two points apart (a step that
-# would lower it by 1e-13 of itself), and a search that asks it to, as
-# optim.cz's do, stops with the gradient at 1e-5. Returns {x, g, iters},
-# g the largest entry of the gradient.
+# would lower it by 1e-13 of itself). minimize stops at a gradient of 1e-8
+# of the one it started from, which leaves the estimates right to about
+# 6e-7 (measured, tests/ref_est.py with this step taken out); this takes
+# them to rounding, 4e-15. Returns {x, g, iters}, g the largest entry of
+# the gradient.
 let es_polish = fn nll, x0 -> (
   let gf = grad(nll); let Hf = hess(nll);
   let x = x0; let gx = gf(x); let gn = max(abs(gx));
@@ -316,7 +318,7 @@ let mle = fn f, x0, opts = {} -> (
   if !v0.ok then error("mle: the log likelihood is not a real number at the starting point (it is {}); start somewhere it is", sum(f0)) end;
   if isnan(v0.value) || (abs(v0.value) == inf) then error("mle: the log likelihood is {} at the starting point; start somewhere it is finite", v0.value) end;
   let nll = fn th -> -sum(f(th));
-  # BFGS to get near (it needs gradients only), then es_polish to finish.
+  # BFGS to get there (it needs gradients only), then es_polish for the last digits.
   let o1 = minimize(nll, th0);
   let o2 = es_polish(nll, o1.x);
   let fx = dualval(nll(o2.x));
