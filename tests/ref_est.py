@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Independent reference for packages/est.cz (0.2.0): ols, iv, mle, wald, delta.
+Not run by `make test`: it needs numpy, statsmodels and linearmodels. `make refs` runs it.
+
+  1. ols against statsmodels' OLS and WLS: coefficients, the six covariance
+     estimators (classical, HC0 to HC3, clustered, Newey-West), r2, the root
+     mean squared error, t and p. 60 data sets of 12 to 400 observations and
+     2 to 7 regressors, with heteroskedastic and serially correlated errors.
+  2. iv against linearmodels' IV2SLS (debiased, as est.cz is): coefficients,
+     classical, robust and clustered standard errors, the first-stage F of
+     each endogenous regressor, Sargan's statistic. One or two endogenous
+     regressors, just identified and overidentified.
+  3. mle against statsmodels' Probit, Logit and Poisson: estimates, the
+     log likelihood, standard errors from the Hessian, the sandwich (their
+     cov_type HC0) and the outer product of the scores (computed here from
+     their scores); and a normal regression against ols's closed form.
+  4. wald against statsmodels' wald_test, delta against J V J' with the
+     Jacobian written out by hand.
+
+    python3 tests/ref_est.py
+
+Drives ./cozy (or $COZY); the verdict is the exit code.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import warnings
+
+import numpy as np
+import statsmodels.api as sm
+from linearmodels.iv import IV2SLS
+
+COZY = os.environ.get("COZY", "./cozy")
+TMP = tempfile.mkdtemp(prefix="ref-est-")
+rng = np.random.default_rng(20261217)
+warnings.simplefilter("ignore")
+
+
+def lit(M):
+    M = np.atleast_2d(np.asarray(M, dtype=float))
+    return "[" + "; ".join(", ".join(repr(float(z)) for z in row) for row in M) + "]"
+
+
+def run(jobs):
+    """jobs: list of (setup, {name: expression}). Returns a list of {name: array}; an error stops everything."""
+    lines = ['load("est"); load("dist");',
+             'let ref_out = fn v -> if numel(v) == 1 then zeros(1, 1) + v else 1.0 * v end;']
+    for i, (setup, outs) in enumerate(jobs):
+        lines.append(setup + ";")
+        for name, expr in outs.items():
+            lines.append(f'writecsv("{TMP}/j{i}_{name}.csv", ref_out({expr}));')
+        lines.append(f'print("@{i}");')
+    path = os.path.join(TMP, "s.cz")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    r = subprocess.run([COZY, "-q", path], capture_output=True, text=True, timeout=1800)
+    done = set(int(m) for m in re.findall(r"@(\d+)", r.stdout))
+    if r.returncode != 0 or r.stderr.strip() or len(done) != len(jobs):
+        said = (r.stderr or r.stdout)
+        sys.exit("ref_est: cozy failed\n" + said[:600] + "\n...\n" + said[-300:])
+    return [{name: np.genfromtxt(f"{TMP}/j{i}_{name}.csv", delimiter=",", ndmin=2) for name in outs}
+            for i, (_, outs) in enumerate(jobs)]
+
+
+bad = 0
+made = {}
+worst = {}
+
+
+def check(what, got, want, tol):
+    global bad
+    made[what] = made.get(what, 0) + 1
+    got, want = np.asarray(got, float).ravel(), np.asarray(want, float).ravel()
+    if got.shape != want.shape:
+        bad += 1
+        print(f"  DISAGREE: {what}: {got.size} numbers for {want.size}")
+        return
+    with np.errstate(all="ignore"):
+        err = float(np.max(np.abs(got - want) / np.maximum(np.abs(want), 1e-300))) if want.size else 0.0
+    if np.isnan(err):
+        err = np.inf
+    worst[what] = max(worst.get(what, 0.0), err)
+    if not err <= tol:
+        bad += 1
+        if bad <= 25:
+            print(f"  DISAGREE: {what}: off by {err:.2e} relative (allowed {tol:.0e}); got {got[:3]}, wanted {want[:3]}")
+
+
+# ---- 1. ols -------------------------------------------------------------------
+jobs, refs = [], []
+for trial in range(60):
+    n = int(rng.integers(12, 400))
+    k = int(rng.integers(2, 8))
+    X = np.column_stack([np.ones(n), rng.standard_normal((n, k - 1)) * 10.0 ** rng.integers(-2, 3, k - 1)])
+    e = rng.standard_normal(n) * (0.5 + np.abs(X[:, 1]) / np.abs(X[:, 1]).mean())     # heteroskedastic
+    for t in range(1, n):
+        e[t] += 0.5 * e[t - 1]                                                       # and serially correlated
+    y = X @ rng.standard_normal(k) + e
+    G = int(rng.integers(3, max(4, n // 4)))
+    g = rng.integers(0, G, n)
+    g[:G] = np.arange(G)                                                             # every label used
+    L = int(rng.integers(0, 6))
+    w = rng.uniform(0.2, 3.0, n)
+    setup = (f"let y = {lit(y[:, None])}; let X = {lit(X)}; let g = {lit(g[:, None])}; let w = {lit(w[:, None])}; "
+             f"let r = ols(y, X)")
+    outs = {"b": "r.b", "se": "r.se", "r2": "r.r2", "sigma": "r.sigma", "t": "r.t", "p": "r.p", "df": "r.df",
+            "fit": "max(abs(r.fitted + r.resid - y))"}
+    for c in ("hc0", "hc1", "hc2", "hc3"):
+        outs[c] = f'ols(y, X, {{cov = "{c}"}}).se'
+    outs["robust"] = 'ols(y, X, {cov = "robust"}).V'
+    outs["cluster"] = 'ols(y, X, {cov = "cluster", cluster = g}).se'
+    outs["clusterdf"] = 'ols(y, X, {cov = "cluster", cluster = g}).df'
+    outs["hac"] = f'ols(y, X, {{cov = "hac", lags = {L}}}).se'
+    outs["wb"] = "ols(y, X, {w = w}).b"
+    outs["wse"] = "ols(y, X, {w = w}).se"
+    outs["wr2"] = "ols(y, X, {w = w}).r2"
+    outs["wrob"] = 'ols(y, X, {w = w, cov = "hc1"}).se'
+    jobs.append((setup, outs))
+    refs.append((n, k, X, y, g, L, w))
+for (n, k, X, y, g, L, w), out in zip(refs, run(jobs)):
+    m = sm.OLS(y, X).fit()
+    check("ols b", out["b"], m.params, 1e-9)
+    check("ols se, classical", out["se"], m.bse, 1e-9)
+    check("ols r2", out["r2"], m.rsquared, 1e-9)
+    check("ols sigma", out["sigma"], np.sqrt(m.mse_resid), 1e-9)
+    check("ols t", out["t"], m.tvalues, 1e-8)
+    check("ols p", out["p"], m.pvalues, 1e-6)
+    check("ols df", out["df"], n - k, 0)
+    made["ols fitted + resid = y"] = made.get("ols fitted + resid = y", 0) + 1
+    if not out["fit"].item() <= 1e-9 * np.abs(y).max():
+        bad += 1
+        print("  DISAGREE: ols: fitted + resid is not y")
+    for c in ("hc0", "hc1", "hc2", "hc3"):
+        check("ols se, " + c, out[c], sm.OLS(y, X).fit(cov_type=c.upper()).bse, 1e-8)
+    check("ols V, robust is hc1", out["robust"], sm.OLS(y, X).fit(cov_type="HC1").cov_params(), 1e-7)
+    check("ols se, cluster", out["cluster"], sm.OLS(y, X).fit(cov_type="cluster", cov_kwds={"groups": g}).bse, 1e-8)
+    check("ols df, cluster", out["clusterdf"], len(np.unique(g)) - 1, 0)
+    check("ols se, hac", out["hac"], sm.OLS(y, X).fit(cov_type="HAC", cov_kwds={"maxlags": L}).bse, 1e-8)
+    mw = sm.WLS(y, X, weights=w).fit()
+    check("wls b", out["wb"], mw.params, 1e-9)
+    check("wls se", out["wse"], mw.bse, 1e-9)
+    check("wls r2", out["wr2"], mw.rsquared, 1e-9)
+    check("wls se, hc1", out["wrob"], sm.WLS(y, X, weights=w).fit(cov_type="HC1").bse, 1e-8)
+
+# ---- 2. iv --------------------------------------------------------------------
+jobs, refs = [], []
+for trial in range(40):
+    n = int(rng.integers(40, 500))
+    kx = int(rng.integers(0, 3))                      # exogenous regressors besides the constant
+    ke = int(rng.integers(1, 3))                      # endogenous regressors
+    kz = ke + int(rng.integers(0, 3))                 # instruments outside the equation
+    exog = np.column_stack([np.ones(n), rng.standard_normal((n, kx))])
+    inst = rng.standard_normal((n, kz))
+    u = rng.standard_normal(n)
+    endog = inst @ rng.uniform(0.5, 1.5, (kz, ke)) + exog @ rng.standard_normal((1 + kx, ke)) \
+        + 0.8 * u[:, None] + rng.standard_normal((n, ke))
+    y = exog @ rng.standard_normal(1 + kx) + endog @ rng.standard_normal(ke) + u * (1 + 0.5 * np.abs(inst[:, 0]))
+    G = int(rng.integers(5, max(6, n // 5)))
+    g = rng.integers(0, G, n)
+    g[:G] = np.arange(G)
+    X = np.column_stack([exog, endog])
+    Z = np.column_stack([exog, inst])
+    setup = f"let y = {lit(y[:, None])}; let X = {lit(X)}; let Z = {lit(Z)}; let g = {lit(g[:, None])}; let r = iv(y, X, Z)"
+    outs = {"b": "r.b", "se": "r.se", "first": "r.first", "J": "r.overid.J", "Jdf": "r.overid.df",
+            "rob": 'iv(y, X, Z, {cov = "robust"}).se', "clu": 'iv(y, X, Z, {cov = "cluster", cluster = g}).se'}
+    jobs.append((setup, outs))
+    refs.append((y, exog, endog, inst, g, kx, ke, kz))
+for (y, exog, endog, inst, g, kx, ke, kz), out in zip(refs, run(jobs)):
+    mod = IV2SLS(y, exog, endog, inst)
+    m = mod.fit(cov_type="unadjusted", debiased=True)
+    check("iv b", out["b"], m.params, 1e-8)
+    check("iv se, classical", out["se"], m.std_errors, 1e-8)
+    check("iv se, robust", out["rob"], mod.fit(cov_type="robust", debiased=True).std_errors, 1e-7)
+    check("iv se, cluster", out["clu"], mod.fit(cov_type="clustered", clusters=g, debiased=True).std_errors, 1e-7)
+    f = out["first"].ravel()
+    if not np.isnan(f[: 1 + kx]).all():
+        bad += 1
+        print("  DISAGREE: iv: an exogenous regressor was given a first-stage F")
+    check("iv first-stage F", f[1 + kx:], m.first_stage.diagnostics["f.stat"].to_numpy(), 1e-7)
+    check("iv overid df", out["Jdf"], kz - ke, 0)
+    if kz > ke:
+        check("iv Sargan J", out["J"], m.sargan.stat, 1e-7)
+
+# ---- 3. mle -------------------------------------------------------------------
+jobs, refs = [], []
+for trial in range(24):
+    n = int(rng.integers(80, 600))
+    k = int(rng.integers(2, 5))
+    X = np.column_stack([np.ones(n), rng.standard_normal((n, k - 1))])
+    beta = rng.uniform(-0.8, 0.8, k)
+    kind = ("probit", "logit", "poisson")[trial % 3]
+    if kind == "poisson":
+        y = rng.poisson(np.exp(X @ beta)).astype(float)
+        ll = "poisson.logpmf(y, exp(X * th))"
+    elif kind == "probit":
+        y = (X @ beta + rng.standard_normal(n) > 0).astype(float)
+        ll = "(let q = 2 * y - 1; log(norm.cdf(q .* (X * th), 0, 1)))"
+    else:
+        y = (rng.uniform(size=n) < 1 / (1 + np.exp(-X @ beta))).astype(float)
+        ll = "(let xb = X * th; y .* xb - log(1 + exp(xb)))"
+    setup = (f"let y = {lit(y[:, None])}; let X = {lit(X)}; let f = fn th -> {ll}; "
+             f"let r = mle(f, zeros({k}, 1))")
+    outs = {"b": "r.b", "se": "r.se", "ll": "r.loglik", "n": "r.n", "aic": "r.aic", "bic": "r.bic", "p": "r.p",
+            "g": "max(abs(r.grad))",
+            "rob": 'mle(f, zeros(' + str(k) + ', 1), {cov = "robust"}).se',
+            "opg": 'mle(f, zeros(' + str(k) + ', 1), {cov = "opg"}).se',
+            "tot": 'mle(fn th -> sum(f(th)), zeros(' + str(k) + ', 1)).se'}
+    jobs.append((setup, outs))
+    refs.append((kind, X, y))
+for (kind, X, y), out in zip(refs, run(jobs)):
+    model = {"probit": sm.Probit, "logit": sm.Logit, "poisson": sm.Poisson}[kind](y, X)
+    m = model.fit(disp=0, method="newton", tol=1e-12, maxiter=200)
+    check(f"mle b ({kind})", out["b"], m.params, 2e-6)
+    check(f"mle se, hessian ({kind})", out["se"], m.bse, 2e-6)
+    check(f"mle log likelihood ({kind})", out["ll"], m.llf, 1e-9)
+    check(f"mle aic ({kind})", out["aic"], m.aic, 1e-9)
+    check(f"mle bic ({kind})", out["bic"], m.bic, 1e-9)
+    check(f"mle p ({kind})", out["p"], m.pvalues, 1e-6)
+    check(f"mle se, robust ({kind})", out["rob"], model.fit(disp=0, method="newton", tol=1e-12, maxiter=200,
+                                                              cov_type="HC0").bse, 2e-6)
+    S = model.score_obs(m.params)
+    check(f"mle se, opg ({kind})", out["opg"], np.sqrt(np.diag(np.linalg.inv(S.T @ S))), 2e-6)
+    check(f"mle se, f a single number ({kind})", out["tot"], m.bse, 2e-6)
+    if not out["g"].item() <= 1e-5 * (1 + abs(m.llf)):
+        bad += 1
+        print(f"  DISAGREE: mle ({kind}): the gradient at the estimate is {out['g'].item():.1e}")
+# a normal regression: the estimates are ols's, sigma^2 is e'e / n, and V(b) is sigma^2 inv(X'X) with that sigma^2
+jobs, refs = [], []
+for trial in range(8):
+    n, k = int(rng.integers(30, 200)), int(rng.integers(2, 5))
+    X = np.column_stack([np.ones(n), rng.standard_normal((n, k - 1))])
+    y = X @ rng.standard_normal(k) + 0.7 * rng.standard_normal(n)
+    setup = (f"let y = {lit(y[:, None])}; let X = {lit(X)}; let k = {k}; "
+             f"let r = mle(fn th -> norm.logpdf(y, X * th[(1 : k)'], exp(th[k + 1])), zeros(k + 1, 1))")
+    jobs.append((setup, {"b": "r.b", "se": "r.se", "d": "delta(r, fn th -> exp(th[k + 1])).b",
+                         "dse": "delta(r, fn th -> exp(th[k + 1])).se"}))
+    refs.append((X, y, n, k))
+for (X, y, n, k), out in zip(refs, run(jobs)):
+    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    s2 = np.sum((y - X @ b) ** 2) / n
+    check("mle, normal regression: b", out["b"].ravel()[:k], b, 1e-6)
+    check("mle, normal regression: se(b)", out["se"].ravel()[:k], np.sqrt(s2 * np.diag(np.linalg.inv(X.T @ X))), 1e-6)
+    check("mle, normal regression: sigma by delta", out["d"], np.sqrt(s2), 1e-6)
+    check("mle, normal regression: se(sigma) by delta", out["dse"], np.sqrt(s2 / (2 * n)), 1e-6)
+
+# ---- 4. wald, delta -------------------------------------------------------------
+jobs, refs = [], []
+for trial in range(30):
+    n, k = int(rng.integers(20, 200)), int(rng.integers(3, 7))
+    X = np.column_stack([np.ones(n), rng.standard_normal((n, k - 1))])
+    y = X @ rng.standard_normal(k) + rng.standard_normal(n)
+    m = int(rng.integers(1, k))
+    R = rng.standard_normal((m, k))
+    q = rng.standard_normal(m)
+    setup = f"let r = ols({lit(y[:, None])}, {lit(X)}); let w = wald(r, {lit(R)}, {lit(q[:, None])})"
+    jobs.append((setup, {"W": "w.W", "p": "w.p", "F": "w.F", "pF": "w.pF",
+                         "d": "delta(r, fn b -> [b[1] * b[2]; exp(b[3])]).se",
+                         "W0": f"wald(r, {lit(R)}).W"}))
+    refs.append((X, y, R, q, m))
+for (X, y, R, q, m), out in zip(refs, run(jobs)):
+    res = sm.OLS(y, X).fit()
+    ft = res.wald_test((R, q), use_f=True, scalar=True)
+    ct = res.wald_test((R, q), use_f=False, scalar=True)
+    check("wald W", out["W"], ct.statistic, 1e-8)
+    check("wald p", out["p"], ct.pvalue, 1e-6 if ct.pvalue > 1e-9 else np.inf)
+    check("wald F", out["F"], ft.statistic, 1e-8)
+    check("wald pF", out["pF"], ft.pvalue, 1e-6 if ft.pvalue > 1e-9 else np.inf)
+    check("wald, q left out is zero", out["W0"], res.wald_test((R, np.zeros(m)), use_f=False, scalar=True).statistic, 1e-8)
+    b, V = res.params, res.cov_params()
+    J = np.zeros((2, len(b)))
+    J[0, 0], J[0, 1], J[1, 2] = b[1], b[0], np.exp(b[2])
+    check("delta se", out["d"], np.sqrt(np.diag(J @ V @ J.T)), 1e-9)
+
+for what in sorted(worst):
+    print(f"  {what:<44} {made[what]:>4} checks, worst {worst[what]:.1e}")
+floors = {"ols b": 60, "ols se, cluster": 60, "ols se, hac": 60, "wls se": 60, "iv b": 40, "iv first-stage F": 40,
+          "iv Sargan J": 10, "mle b (probit)": 8, "mle se, robust (poisson)": 8, "mle se, opg (logit)": 8,
+          "wald W": 30, "delta se": 30}
+for what, floor in floors.items():
+    if made.get(what, 0) < floor:
+        bad += 1
+        print(f"  DISAGREE: only {made.get(what, 0)} checks of '{what}' were made; {floor} were meant")
+print("ref_est: " + ("all agree" if bad == 0 else f"{bad} DISAGREE"))
+sys.exit(1 if bad else 0)

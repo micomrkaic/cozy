@@ -1162,3 +1162,47 @@ believed, point it at something broken and read what it prints: the
 count, the words, and the exit code. (2) A tool that edits the source to
 test it restores the source on every way out, and the rite ends by
 comparing the source with the copy that was verified.
+
+
+### Trap: asking the square solver about a triangle (0.2.0)
+
+est.cz checks that regressors are independent. 0.1.92 had just taught `\`
+to refuse a matrix that is singular to working precision and to name the
+column, so the first draft asked it: invert R from the QR of X, and if
+that is refused, report the column. A golden for collinear instruments
+came back with an answer. R was upper triangular with 5e-16 in its last
+diagonal entry, and as a SQUARE system that is not singular at all: scale
+the last row up and it is a perfectly good triangle. 0.1.92's rule scales
+rows precisely so that such systems are answered. What makes X
+rank-deficient is that entry against the length of its COLUMN, which is
+the rectangular rule, and the square rule is right not to apply it.
+
+Law. Two tests that share a name ("singular") answer different questions
+when the object changes kind. Before reusing a check on a derived object
+(R for X, X'X for X), say what the check holds fixed (here: nothing about
+rows) and whether the derivation moved the property somewhere the check
+does not look.
+
+### Trap: the name the package you loaded took (0.2.0)
+
+est.cz loads dist.cz for its t and chi-squared tails, and then called
+`norm(M)` for a Frobenius norm. dist.cz exports `norm`, the normal
+distribution, a record: "value of type Record is not callable", from
+inside a helper, on the first regression. The same file calls
+`norm.cdf` forty lines later.
+
+Law. A package that loads another has that package's exports as its own
+names from the load onwards, builtins included. Grep the loaded package's
+export line for every builtin the new one calls.
+
+### Trap: 1 - cdf (0.2.0)
+
+p-values were first 2 (1 - cdf(|t|)). The reference compared them with
+statsmodels' and half disagreed by 100%: every p below 1e-16 was exactly
+0, where the true value was 1e-30 or 1e-160. The lower tail,
+2 cdf(-|t|), is the same number computed without the subtraction, and
+for the normal erfc is.
+
+Law. A small probability is never one minus a large one. (wald's
+chi-squared and F tails still are, for want of an upper incomplete gamma
+and beta: said in KNOWN_LIMITATIONS.)

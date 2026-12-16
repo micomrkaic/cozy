@@ -1,0 +1,352 @@
+# est.cz — estimation: least squares, instrumental variables, maximum
+# likelihood, each with standard errors (design entry 46).
+#
+#   ols(y, X[, opts])       least squares
+#   iv(y, X, Z[, opts])     two-stage least squares with instruments Z
+#   mle(f, x0[, opts])      maximum likelihood for a log likelihood you write
+#   wald(r, R[, q])         a test of the restrictions R b = q
+#   delta(r, g)             a function of the estimates, by the delta method
+#
+# Each estimator returns a record: b (the estimates, a column), se, V (their
+# covariance matrix), t, p, and table (name, b, se, t, p as columns: view it
+# with table.cz's view). ols and iv add resid, fitted, sigma, r2, n, k, df;
+# mle adds loglik, grad, H, iters, converged, aic, bic.
+#
+# Conventions.
+#   X is what you give it: put a column of ones in it for an intercept.
+#   Covariance (opts.cov), for ols and iv:
+#     "classical"   sigma^2 inv(X'X), sigma^2 = e'e / (n - k). The default.
+#     "robust"      heteroskedasticity-robust, HC1 (the n / (n - k) factor);
+#                   "hc0", "hc1", "hc2", "hc3" by name (iv: hc0 and hc1).
+#     "cluster"     with opts.cluster = a column of group labels; the factor
+#                   is G / (G - 1) * (n - 1) / (n - k), and t uses G - 1.
+#     "hac"         Newey-West, Bartlett weights, opts.lags (default
+#                   floor(4 (n / 100)^(2/9))), no small-sample factor. ols only.
+#   Weights: opts.w, a column of positive weights (ols and iv).
+#   p-values are two-sided, from Student's t with df for ols and iv and from
+#   the normal for mle.
+#   Regressors that are not independent are refused, and the one that is a
+#   combination of the others is named. So is a parameter the likelihood
+#   does not identify. nan in the data is refused: drop the rows first.
+#   mle: f(theta) is the log likelihood, either one number or a column with
+#   one entry an observation. It must flow dual numbers (the gradient and
+#   the Hessian are exact). opts.cov is "hessian" (the default: the inverse
+#   of minus the Hessian), "opg" (outer product of the scores) or "robust"
+#   (the sandwich); the last two need the column form.
+#
+# Cross-checked against statsmodels and linearmodels (tests/ref_est.py); see
+# tests/125_est.test.
+
+load("packages/autodiff.cz")
+load("packages/optim.cz")
+load("packages/dist.cz")
+
+# internal: an option, or its default.
+let es_opt = fn r, k, dflt -> if any(fields(r) == k) then getfield(r, k) else dflt end
+
+# internal: a column of doubles from a vector either way up.
+let es_col = fn v -> if numel(v) == 1 then zeros(1, 1) + v else reshape(1.0 * v, numel(v), 1) end
+
+# internal: default names b1, b2, ...; or the ones given, as a column.
+let es_names = fn opts, k -> (
+  if any(fields(opts) == "names") then (
+    let nm = opts.names;
+    assert(numel(nm) == k, "est: opts.names has " + str(numel(nm)) + " names for " + str(k) + " coefficients");
+    reshape(nm, k, 1)
+  ) else map(fn i -> "b" + str(i), (1 : k)') end
+)
+
+# internal: what a refusal of a singular matrix said about which column.
+let es_which = fn msg -> (
+  let w = strsplit(msg, " ");
+  let at = find((w == "column") | (w == "row"));
+  if numel(at) == 0 then 0 else num(strsplit(w[at[1] + 1], ";")[1]) end
+)
+
+# internal: refuse data with nan in it, saying how many rows.
+let es_finite = fn who, y, X -> (
+  let bad = any(isnan(X), 2) | isnan(y);
+  if any(bad) then error("{}: {} of {} observations have nan in them; drop those rows first", who, sum(bad), numel(y)) end;
+  0
+)
+
+# internal: the pieces of a least-squares fit of y on X by a thin QR:
+# b, inv(X'X), and Q (for leverage). `what` is "regressor" or "instrument".
+# Columns that are not independent are refused by name, by the rule A \ b
+# uses for a rectangular matrix: a column whose part outside the ones
+# before it is under 4 n eps of its length, or, where no one column shows
+# it, the inverse of R (columns scaled to length 1) with a norm above one
+# over that. (R itself cannot be asked: a triangular matrix with one tiny
+# diagonal entry is, as a square system, only badly scaled.)
+let es_fit = fn who, what, y, X, names -> (
+  let n = size(X)[1]; let k = size(X)[2];
+  assert(n > k, who + ": " + str(n) + " observations for " + str(k) + " " + what + "s; more observations are needed");
+  let f = qr(X, "thin");
+  let cn = sqrt(sum(f.R .^ 2, 1));                     # the columns' lengths (those of X)
+  let tol = 4 * n * 2.220446049250313e-16;
+  let zero = find(cn == 0);
+  if numel(zero) > 0 then error("{}: {} {} ({}) is zero; drop it", who, what, zero[1], names[zero[1]]) end;
+  let dep = find(abs(diag(f.R))' <= tol * cn);
+  if numel(dep) > 0 then error("{}: {} {} ({}) is a combination of the {}s before it, to rounding; drop it", who, what, dep[1], names[dep[1]], what) end;
+  let r = try(fn -> inv(f.R ./ (ones(k, 1) * cn)));
+  let heavy = if r.ok then order(sum(r.value .^ 2, 2), "desc")[1] else max(1, es_which(r.error)) end;
+  # (the Frobenius norm written out: `norm` is the normal distribution once dist.cz is loaded)
+  if !r.ok || !(1 / sqrt(sum(sum(r.value .^ 2))) > tol) then error("{}: {} {} ({}) is a combination of the others, to rounding; drop it", who, what, heavy, names[heavy]) end;
+  let Ri = r.value ./ (cn' * ones(1, k));
+  {b = Ri * (f.Q' * y), XtXi = Ri * Ri', Q = f.Q}
+)
+
+# internal: sum_g s_g s_g' for the rows of S grouped by the labels g.
+let es_cluster = fn S, g -> (
+  let idx = order(g);
+  let gs = g[idx];
+  let C = cumsum(S[idx, :]);
+  let n = numel(gs);
+  let brk = find(gs[1 : n - 1] != gs[2 : n]);          # where the label changes
+  let last = [reshape(brk, numel(brk), 1); n];
+  let G = numel(last);
+  let ends = C[last, :];
+  let sums = if G == 1 then ends else ends - [zeros(1, size(S)[2]); ends[1 : G - 1, :]] end;
+  {meat = sums' * sums, G = G}
+)
+
+# internal: the middle of a sandwich for scores S = X .* e (n by k).
+# Returns {meat, scale, df, cov}.
+let es_meat = fn who, cov, S, h, n, k, opts -> (
+  if (cov == "hc0") then {meat = S' * S, scale = 1.0, df = n - k, cov = cov}
+  elseif (cov == "robust") || (cov == "hc1") then {meat = S' * S, scale = n / (n - k), df = n - k, cov = "hc1"}
+  elseif (cov == "hc2") || (cov == "hc3") then (
+    assert(numel(h) == n, who + ": cov = \"" + cov + "\" is for ols; use \"robust\"");
+    let d = if cov == "hc2" then sqrt(1 - h) else 1 - h end;
+    let Sd = S ./ (d * ones(1, k));
+    {meat = Sd' * Sd, scale = 1.0, df = n - k, cov = cov}
+  ) elseif cov == "cluster" then (
+    assert(any(fields(opts) == "cluster"), who + ": cov = \"cluster\" needs opts.cluster, a column of group labels");
+    let g = reshape(opts.cluster, numel(opts.cluster), 1);
+    assert(numel(g) == n, who + ": opts.cluster has " + str(numel(g)) + " labels for " + str(n) + " observations");
+    let c = es_cluster(S, g);
+    assert(c.G > 1, who + ": every observation is in one cluster");
+    {meat = c.meat, scale = c.G / (c.G - 1) * (n - 1) / (n - k), df = c.G - 1, cov = cov}
+  ) elseif cov == "hac" then (
+    let L0 = es_opt(opts, "lags", floor(4 * (n / 100) ^ (2 / 9)));
+    assert((numel(L0) == 1) && (L0 >= 0) && (L0 < n) && (L0 == floor(L0)), who + ": opts.lags must be a whole number between 0 and n - 1");
+    let L = int(L0);
+    let M = S' * S;
+    for j = 1 : L do (
+      let Gj = S[j + 1 : n, :]' * S[1 : n - j, :];
+      M = M + (1 - j / (L + 1)) * (Gj + Gj')
+    ) end;
+    {meat = M, scale = 1.0, df = n - k, cov = cov}
+  ) else error("{}: cov is \"classical\", \"robust\", \"hc0\" to \"hc3\", \"cluster\" or \"hac\", not \"{}\"", who, cov) end
+)
+
+# internal: b, V and the rest into the record every estimator returns.
+# df = inf asks for the normal.
+let es_result = fn b, V, df, names, more -> (
+  let se = sqrt(diag(V));
+  let t = b ./ se;
+  # the lower tail at -|t|: 1 - cdf(|t|) is 0 for every p below 1e-16
+  let p = if df == inf then erfc(abs(t) / sqrt(2)) else 2 * student.cdf(-abs(t), df) end;
+  let r = {b = b, se = se, V = V, t = t, p = p, table = {name = names, b = b, se = se, t = t, p = p}};
+  for f = fields(more)' do (r = setfield(r, f, getfield(more, f))) end;
+  r
+)
+
+# internal: data and options checked and weighted: {y, X, n, k, names, sw}.
+let es_data = fn who, y, X, opts -> (
+  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names");
+  let yc = es_col(y);
+  let n = numel(yc);
+  assert(size(X)[1] == n, who + ": y has " + str(n) + " observations and X has " + str(size(X)[1]) + " rows");
+  let k = size(X)[2];
+  let Xd = 1.0 * X;
+  es_finite(who, yc, Xd);
+  let names = es_names(opts, k);
+  if any(fields(opts) == "w") then (
+    let w = es_col(opts.w);
+    assert(numel(w) == n, who + ": opts.w has " + str(numel(w)) + " weights for " + str(n) + " observations");
+    assert(all(w > 0), who + ": opts.w must be positive");
+    let sw = sqrt(w);
+    {y = yc .* sw, X = Xd .* (sw * ones(1, k)), n = n, k = k, names = names, sw = sw}
+  ) else {y = yc, X = Xd, n = n, k = k, names = names, sw = ones(n, 1)} end
+)
+
+# ols(y, X): least squares of y on the columns of X, by QR. Returns a
+# record with b, se, V, t, p, table, resid, fitted, sigma (the root mean
+# squared error, e'e / (n - k)), r2 (1 - e'e over the variation of y about
+# its mean), n, k, df and cov. opts: cov ("classical", "robust", "hc0" to
+# "hc3", "cluster" with cluster = labels, "hac" with lags), w (weights),
+# names (one for each column of X).
+# e.g. ols([1; 3; 5; 7], [1, 0; 1, 1; 1, 2; 1, 3]).b' %= [1, 2]
+# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5]); abs(r.se[2] - 0.164130) < 1e-6 %= true
+# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5], {cov = "robust"}); r.cov %= "hc1"
+let ols = fn y, X, opts = {} -> (
+  let d = es_data("ols", y, X, opts);
+  let n = d.n; let k = d.k;
+  let f = es_fit("ols", "regressor", d.y, d.X, d.names);
+  let e = d.y - d.X * f.b;
+  let s2 = sum(e .^ 2) / (n - k);
+  let cov = es_opt(opts, "cov", "classical");
+  let m = if cov == "classical" then {scale = s2, df = n - k, cov = cov}
+          else es_meat("ols", cov, d.X .* (e * ones(1, k)), sum(f.Q .^ 2, 2), n, k, opts) end;
+  let V = if cov == "classical" then s2 * f.XtXi else m.scale * (f.XtXi * m.meat * f.XtXi) end;
+  let yw = d.y ./ d.sw; let wbar = sum(d.sw .* d.y) / sum(d.sw .^ 2);
+  let tss = sum((d.y - d.sw * wbar) .^ 2);
+  es_result(f.b, V, m.df, d.names,
+            {resid = e ./ d.sw, fitted = yw - e ./ d.sw, sigma = sqrt(s2), r2 = 1 - sum(e .^ 2) / tss,
+             n = n, k = k, df = m.df, cov = m.cov})
+)
+
+# iv(y, X, Z): two-stage least squares. X holds every regressor and Z every
+# instrument, so a regressor that is its own instrument (the constant, the
+# exogenous ones) is a column of both. Returns what ols returns (resid from
+# the regressors themselves, not their first-stage fits), and first: for
+# each regressor that is not in Z, the F statistic of the instruments that
+# are not regressors in its first stage (nan for the others); and overid:
+# Sargan's statistic {J, df, p}, with df the number of instruments beyond
+# the regressors. opts: cov ("classical", "robust", "hc0", "hc1",
+# "cluster"), w, names.
+# e.g. let z = [1; 2; 3; 4; 5; 6]; let x = [1; 3; 2; 5; 4; 7]; let r = iv(2 * x + 1, [ones(6, 1), x], [ones(6, 1), z]); max(abs(r.b' - [1, 2])) < 1e-9 %= true
+let iv = fn y, X, Z, opts = {} -> (
+  let d = es_data("iv", y, X, opts);
+  let n = d.n; let k = d.k;
+  assert(size(Z)[1] == n, "iv: Z has " + str(size(Z)[1]) + " rows for " + str(n) + " observations");
+  let L = size(Z)[2];
+  assert(L >= k, "iv: " + str(L) + " instruments for " + str(k) + " regressors; at least as many instruments as regressors are needed");
+  assert(!any(any(isnan(Z))), "iv: Z has nan in it; drop those rows first");
+  let Zw = (1.0 * Z) .* (d.sw * ones(1, L));
+  let zf = es_fit("iv", "instrument", d.y, Zw, map(fn i -> "z" + str(i), (1 : L)'));
+  let Xh = zf.Q * (zf.Q' * d.X);                       # first-stage fits
+  let f = es_fit("iv (after the first stage)", "regressor", d.y, Xh, d.names);
+  let e = d.y - d.X * f.b;                             # with X itself
+  let s2 = sum(e .^ 2) / (n - k);
+  let cov = es_opt(opts, "cov", "classical");
+  let m = if cov == "classical" then {scale = s2, df = n - k, cov = cov}
+          else es_meat("iv", cov, Xh .* (e * ones(1, k)), [], n, k, opts) end;
+  let V = if cov == "classical" then s2 * f.XtXi else m.scale * (f.XtXi * m.meat * f.XtXi) end;
+  # first stages: which regressors are instruments already, and the F of the rest of Z for the others
+  let rx = d.X - Xh;
+  let cx = sqrt(sum(d.X .^ 2, 1));
+  let exo = find(sqrt(sum(rx .^ 2, 1)) <= 1e-9 * cx);
+  let first = nan * ones(k, 1);
+  if numel(exo) < k then (
+    let rss_u = sum(rx .^ 2, 1);
+    let rr = if numel(exo) == 0 then d.X else (
+      let xf = qr(d.X[:, exo], "thin"); d.X - xf.Q * (xf.Q' * d.X)) end;
+    let rss_r = sum(rr .^ 2, 1);
+    let q = L - numel(exo);
+    for j = 1 : k do (if !any(exo == j) then (first[j] = ((rss_r[j] - rss_u[j]) / q) / (rss_u[j] / (n - L))) end) end
+  ) end;
+  let pe = zf.Q' * e;
+  let J = n * sum(pe .^ 2) / sum(e .^ 2);
+  let over = if L > k then {J = J, df = L - k, p = 1 - chi2.cdf(J, L - k)} else {J = 0.0, df = 0, p = nan} end;
+  let yw = d.y ./ d.sw; let wbar = sum(d.sw .* d.y) / sum(d.sw .^ 2);
+  es_result(f.b, V, m.df, d.names,
+            {resid = e ./ d.sw, fitted = yw - e ./ d.sw, sigma = sqrt(s2),
+             r2 = 1 - sum(e .^ 2) / sum((d.y - d.sw * wbar) .^ 2),
+             n = n, k = k, df = m.df, cov = m.cov, first = first, overid = over})
+)
+
+# internal: Newton steps on the exact Hessian from x0, each accepted when it
+# makes the gradient smaller. No test on the function: within rounding of
+# the optimum the likelihood cannot tell two points apart (a step that
+# would lower it by 1e-13 of itself), and a search that asks it to, as
+# optim.cz's do, stops with the gradient at 1e-5. Returns {x, g, iters},
+# g the largest entry of the gradient.
+let es_polish = fn nll, x0 -> (
+  let gf = grad(nll); let Hf = hess(nll);
+  let x = x0; let gx = gf(x); let gn = max(abs(gx));
+  let it = 0; let go = gn > 0;
+  while go && (it < 25) do (
+    let s = try(fn -> Hf(x) \ gx);
+    if !s.ok then (go = false) else (
+      let xn = x - s.value;
+      let gxn = gf(xn); let gnn = max(abs(gxn));
+      if gnn < gn then (x = xn; gx = gxn; gn = gnn; it = it + 1) else (go = false) end
+    ) end
+  ) end;
+  {x = x, g = gn, iters = it}
+)
+
+# mle(f, x0): the parameters that maximize the log likelihood f, from the
+# starting point x0, by BFGS with exact gradients and then Newton steps on
+# the exact Hessian. f(theta) returns the log
+# likelihood: one number, or a column with one entry an observation (their
+# sum is maximized). Returns a record with b (the estimates), se, V, t, p
+# (from the normal), table, loglik, grad (at the estimates), H (minus the
+# Hessian of the log likelihood there), iters, converged, k, cov, and, when
+# f returns a column, n, aic and bic. opts: cov ("hessian", "opg",
+# "robust"), names. Refuses to report standard errors where the optimizer
+# did not converge or the Hessian cannot be inverted.
+# e.g. load("dist"); let y = [1.2; 0.7; 2.1; 1.6; 0.9]; let r = mle(fn th -> norm.logpdf(y, th[1], exp(th[2])), [0.0; 0.0]); abs(r.b[1] - 1.3) < 1e-6 %= true
+# e.g. let r = mle(fn th -> -(th[1] - 2) ^ 2 - 2 * (th[2] + 1) ^ 2, [0.0; 0.0]); max(abs(r.se' - [sqrt(0.5), 0.5])) < 1e-8 %= true
+let mle = fn f, x0, opts = {} -> (
+  assert(kind(opts) == "Record", "mle: the options are a record with fields among cov, names");
+  let th0 = es_col(x0);
+  let k = numel(th0);
+  let names = es_names(opts, k);
+  let f0 = f(th0);
+  let per = numel(f0) > 1;                             # one entry an observation
+  let n = numel(f0);
+  let v0 = try(fn -> dualval(sum(f0)));
+  if !v0.ok then error("mle: the log likelihood is not a real number at the starting point (it is {}); start somewhere it is", sum(f0)) end;
+  if isnan(v0.value) || (abs(v0.value) == inf) then error("mle: the log likelihood is {} at the starting point; start somewhere it is finite", v0.value) end;
+  let nll = fn th -> -sum(f(th));
+  # BFGS to get near (it needs gradients only), then es_polish to finish.
+  let o1 = minimize(nll, th0);
+  let o2 = es_polish(nll, o1.x);
+  let fx = dualval(nll(o2.x));
+  if !o1.converged && !(o2.g <= 1e-7 * (1 + abs(fx))) then error("mle: the optimizer did not converge in {} iterations (log likelihood {}, largest gradient entry {}); try another starting point, or rescale the parameters", o1.iters, -fx, o2.g) end;
+  let o = {x = o2.x, fx = fx, iters = o1.iters + o2.iters, converged = true};
+  let b = o.x;
+  let H = hess(nll)(b);
+  let Hi = try(fn -> inv(H));
+  if !Hi.ok then (
+    let j = es_which(Hi.error);
+    if j > 0 then error("mle: the likelihood does not identify parameter {} ({}): the Hessian at the estimates is singular", j, names[j])
+    else error("mle: the Hessian at the estimates cannot be inverted ({})", Hi.error) end
+  ) end;
+  if !try(fn -> chol(H)).ok then error("mle: the Hessian at the estimates is not negative definite: this is a saddle point or a ridge, not a maximum") end;
+  let cov = es_opt(opts, "cov", "hessian");
+  let V = if cov == "hessian" then Hi.value else (
+    assert(per, "mle: cov = \"" + cov + "\" needs f to return a column, one entry an observation");
+    let S = jacobian(fn th -> es_col(f(th)))(b);
+    if cov == "opg" then inv(S' * S)
+    elseif cov == "robust" then Hi.value * (S' * S) * Hi.value
+    else error("mle: cov is \"hessian\", \"opg\" or \"robust\", not \"{}\"", cov) end) end;
+  let more = {loglik = -o.fx, grad = -grad(nll)(b), H = H, iters = o.iters, converged = o.converged, k = k, cov = cov};
+  let more2 = if per then setfield(setfield(setfield(more, "n", n), "aic", 2 * k + 2 * o.fx), "bic", k * log(n) + 2 * o.fx) else more end;
+  es_result(b, 0.5 * (V + V'), inf, names, more2)
+)
+
+# wald(r, R, q): the Wald test of R b = q for an estimate r (anything with
+# b and V), q zero if not given. Returns {W, df, p} with p from chi-squared
+# with as many degrees of freedom as R has rows, and, where r has a finite
+# df (ols, iv), F = W / rows and pF from the F distribution.
+# e.g. let r = ols([1; 3; 5; 7.5], [1, 0; 1, 1; 1, 2; 1, 3]); wald(r, [0, 1], 2).df %= 1
+let wald = fn r, R, q = 0 -> (
+  let k = numel(r.b);
+  assert(size(R)[2] == k, "wald: R has " + str(size(R)[2]) + " columns for " + str(k) + " coefficients");
+  let m = size(R)[1];
+  let d = R * r.b - (if numel(q) == 1 then q * ones(m, 1) else es_col(q) end);
+  let RVR = R * r.V * R';
+  let s = try(fn -> RVR \ d);
+  if !s.ok then error("wald: the restrictions are not independent ({})", s.error) end;
+  let W = sum(d .* s.value);
+  let out = {W = W, df = m, p = 1 - chi2.cdf(W, m)};
+  if any(fields(r) == "df") && (r.df != inf) then setfield(setfield(out, "F", W / m), "pF", 1 - fdist.cdf(W / m, m, r.df)) else out end
+)
+
+# delta(r, g): the function g of the estimates in r, with standard errors
+# by the delta method: {b = g(r.b), se, V = J V J'}, J the exact Jacobian
+# of g at r.b. g takes the column of estimates and returns a number or a
+# column, and must flow dual numbers.
+# e.g. let r = {b = [2.0; 3.0], V = [0.01, 0; 0, 0.04]}; delta(r, fn b -> b[1] * b[2]).se %= [0.5]
+let delta = fn r, g -> (
+  let gc = fn b -> es_col(g(b));
+  let J = jacobian(gc)(r.b);
+  let V = J * r.V * J';
+  {b = gc(r.b), se = sqrt(diag(V)), V = V}
+)
+
+export("ols", "iv", "mle", "wald", "delta")

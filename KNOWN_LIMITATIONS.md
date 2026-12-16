@@ -353,6 +353,39 @@ compiled.
 - **dist's `norm` record still covers the builtin `norm` in the workspace**
   after `load("dist")`. Inside other packages the builtin is the builtin.
 
+## Estimation (est.cz, 0.2.0)
+
+- **What is there is ols, iv (two-stage least squares) and mle.** No GMM,
+  no VAR, no panel estimators (fixed effects are dummies you add, or
+  demeaning you do), no limited-information estimators beyond 2SLS, no
+  bootstrap. Each is a short program on what is there; none is a function.
+- **No formulas and no missing-data handling.** `X` is a matrix you build,
+  with its column of ones; rows with nan are refused with a count, not
+  dropped.
+- **`mle` needs a starting point where the likelihood is finite, and
+  parameters of ordinary size.** It maximizes without constraints: a
+  variance is `exp` of a parameter, a probability a logistic of one, and
+  `delta` brings the standard error back. A likelihood that is flat in
+  some direction is refused ("does not identify parameter k"), by the
+  same test that refuses a singular matrix.
+- **The standard errors of `iv` use `n - k`.** Stata's `ivregress` and
+  linearmodels use `n` unless asked (`small`, `debiased = True`).
+  "hac" is for `ols` only, and has no small-sample factor.
+- **p-values below about 1e-300 are 0, and `wald`'s below 1e-16 are.**
+  The t and normal tails are computed directly; the chi-squared and F
+  tails are one minus the distribution function.
+- **`qr(A, "thin")` is the built-in Householder code on every backend**,
+  in complex arithmetic: 0.9 s for a 100,000 x 20 matrix. `ols` on that
+  matrix takes about that long.
+- **Found while building it, not fixed: optim.cz's searches stop short on
+  a likelihood.** `minimize` and `minimize_newton` accept a step when the
+  function falls by enough. Within rounding of an optimum the function
+  cannot show a fall: on a probit of 577 observations `minimize` stopped
+  after 500 iterations with its gradient at 6e-6, and `minimize_newton`,
+  started there, did not move in 100 (started from zero it arrives in
+  three). `mle` finishes with steps judged by the
+  gradient; the two optimizers are as they were.
+
 ## Language features
 
 - **`try` catches; it does not undo.** What the function did before it

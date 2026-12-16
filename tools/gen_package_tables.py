@@ -176,6 +176,14 @@ SPECS = {
     ("fred.us",                 "numel(fred.us.ids)"),
     ("fred.pandemic",           "datestr(fred.pandemic[1])"),
   ]),
+  "est": ("load(\"packages/est.cz\"); format(5); let y = [1; 2; 2; 4.5; 6; 8.2]; let X = [1, 1; 1, 2; 1, 3; 1, 5; 1, 7; 1, 8]; let z = [1; 2; 3; 4; 5; 6.5]", [
+    ("ols(y, X)",              "ols(y, X).b'"),
+    ("ols(y, X, opts)",        "ols(y, X, {cov = \"robust\"}).se'"),
+    ("iv(y, X, Z[, opts])",    "iv(y, X, [ones(6, 1), z, z .^ 2]).b'"),
+    ("mle(f, x0[, opts])",     "mle(fn th -> norm.logpdf(y, th[1], exp(th[2])), [0.0; 0.0]).b'"),
+    ("wald(r, R[, q])",        "wald(ols(y, X), [0, 1], 1).p"),
+    ("delta(r, g)",            "delta(ols(y, X), fn b -> b[1] / b[2]).se"),
+  ]),
 }
 
 def esc(t): return t.replace("|", "\\|")

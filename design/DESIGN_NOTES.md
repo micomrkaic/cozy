@@ -2581,3 +2581,51 @@ a thousand times more likely).
 NOT COVERED. The sparse solver. inf inside a matrix. Rows more than 300
 orders of magnitude apart (the multiplier underflows; found while writing a
 golden).
+
+
+## 46. Estimation: ols, iv, mle — SHIPPED 0.2.0
+RULED (owner, 2026-12-16): "yes, proceed. i agree with your recommendations",
+of which the first was an estimation package with `ols`, `iv` and `mle`,
+each returning coefficients, standard errors and a covariance matrix, and
+0.2.0 defined as that package shipping.
+
+ONE SHAPE. Every estimator returns a record with b, se, V, t, p and table
+(name, b, se, t, p as columns, which table.cz views). wald and delta take
+anything with b and V, so they work on all three and on a record made by
+hand. X is a matrix: no formulas, no automatic constant.
+LEAST SQUARES BY A THIN QR. b = inv(R) Q'y and inv(X'X) = inv(R) inv(R)',
+with R scaled by the columns' lengths before it is inverted. The normal
+equations square the condition number, and with 0.1.92 inv(X'X) would be
+refused for regressors that X \ y handles. qr(A) returns Q square, m by m,
+so qr(A, "thin") was added to the language for this.
+THE RANK TEST IS THE PACKAGE'S OWN, and is the rule of rectangular A \ b
+(a column's part outside the ones before it against 4 n eps of its
+length; then the norm of the inverse of the scaled R). Asking the square
+solver about R does not work, and the first draft did: an upper
+triangular R with a diagonal entry of 5e-16 is, as a square system, only
+badly scaled (0.1.92 scales its rows), so collinear instruments went
+through. A golden written for the refusal caught it.
+COVARIANCES, and whose convention each follows (all checked against the
+library named, to 1e-10):
+  classical  s^2 inv(X'X), s^2 = e'e / (n - k)            statsmodels OLS
+  hc0..hc3   White's and MacKinnon-White's; "robust" is hc1  statsmodels
+  cluster    G/(G-1) (n-1)/(n-k), t on G - 1               statsmodels, Stata
+  hac        Bartlett weights, no small-sample factor      statsmodels
+  iv         n - k throughout (Stata's `small`)            linearmodels, debiased
+MLE. BFGS on exact gradients to get near, then Newton steps on the exact
+Hessian, each accepted when it makes the gradient smaller. The second
+stage exists because optim.cz's searches test the function, and within
+rounding of an optimum the function has nothing to say (KNOWN_LIMITATIONS,
+"Estimation"). V is the inverse of minus the Hessian; with f returning one
+entry an observation, the scores are an exact Jacobian and "opg" and
+"robust" follow. A Hessian that cannot be inverted is refused with the
+parameter named, by 0.1.92's test; one that is not negative definite is
+refused as a saddle.
+P-VALUES from the lower tail (2 cdf(-|t|), erfc for the normal): 1 - cdf
+is zero for every p below 1e-16, and the reference said so on its first
+run.
+CONSIDERED AND SET ASIDE. A formula interface and tables as input (a
+second design, for a ruling). Dropping rows with nan (silent loss of
+observations; refused with a count). GMM, VAR, panel estimators (not
+asked). Fixing optim.cz's line searches here (they are pinned by goldens
+of their own; reported).

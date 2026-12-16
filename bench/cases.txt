@@ -190,3 +190,13 @@ time: many(1000)
 == solve 50 x 50
 rng(1); let A = rand(50, 50) + 50 * eye(50); let b = rand(50, 1)
 time: A \ b
+
+# ---- added at 0.2.0 ----
+== est: ols with robust errors, 2000 x 5
+load("est"); rng(1); let n = 2000; let X = [ones(n, 1), randn(n, 4)]; let y = X * ones(5, 1) + randn(n, 1)
+time: ols(y, X, {cov = "robust"})
+
+== est: probit by mle, 400 observations
+load("est"); rng(3); let n = 400; let X = [ones(n, 1), randn(n, 1)]; let y = float(X * [0.3; 0.8] + randn(n, 1) > 0)
+let probit = fn b -> (let q = 2 * y - 1; log(norm.cdf(q .* (X * b), 0, 1)))
+time: mle(probit, [0.0; 0.0])
