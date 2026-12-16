@@ -1067,3 +1067,98 @@ disturbance is: here a count of page faults settled in one run that it
 was not the program. (2) A benchmark for a program should be sized so
 that the program is what it times. (3) Choose the threshold after
 measuring the spread (1.5, from 1.15), not before.
+
+### Trap: the threshold with a tail (0.1.92)
+
+"Refuse a matrix that is singular to rounding" needs a number and a line.
+The first number was the smallest pivot over the size of its column, and
+on a few hundred matrices singular before rounding it sat far below the
+line. On forty thousand, 0.3% were above it, the worst by a factor of
+750. The second number was the diagonal of R, which was
+already the shipped rank test of 0.1.89 ("600 of 600 refused"): 0.9%
+above the line at n = 3, the worst by four million. Both fail the same
+way. A low-rank matrix whose first few columns are themselves nearly
+dependent leaves a last pivot that is rounding MAGNIFIED by the condition
+of those columns, and the 600 of 0.1.89 were all made by adding one
+dependent column to a well-conditioned matrix. The shipped test had been
+answering 12 of every 7200 rectangular matrices of low rank.
+
+The number that has no tail is the norm of the inverse, because the
+factorization is backward stable: what it inverts is within rounding of
+the matrix, whatever its leading block is like.
+
+Laws. (1) A threshold is tested on its distribution, not on a pass count:
+enough cases to see one in a thousand, from families that differ in
+MECHANISM, and the largest value printed, not just "all below". (2) Ask
+what could make the statistic large while the property holds; here the
+answer was sitting in the definition of a pivot. (3) A constant borrowed
+from a convention is a hypothesis. The line was first 4 n eps, as for
+rank; measured, the noise does not grow with n at all, and that line
+refused nine in ten regular matrices of condition 1e14 at n = 100.
+
+### Trap: singular, or in different units (0.1.92)
+
+The first statistic without a tail scaled the columns to unit length and
+took the norm of the inverse. It refused [1, 1; 1e-20, 2e-20], whose rows
+are in different units and whose solution elimination gets right; and it
+would have refused the X'X of two regressors sixteen orders of magnitude
+apart, which is to say dollars and interest rates.
+
+Law. Singularity does not change when a row or a column is multiplied by
+a number, so a test for it must not either. Try the test on a diagonal
+matrix with entries 300 orders apart before trying it on anything
+interesting. (Scaling by powers of two costs no digit, which matters:
+scaling by anything else perturbs the matrix by exactly the amount the
+test is trying to measure.)
+
+### Trap: the check that cost more than the work (0.1.92)
+
+The first version of the test read the matrix three times through the
+general element accessor, taking a hypot each time, to look for a nan,
+the largest entry and the norm. `make bench`, one release old, compared
+against its baseline: "solve general 300 ... x 2.31 <-- slower". 3.6 ms
+of looking for a 2.7 ms solve. Read once, into the buffer the kernel was
+going to get anyway: 1.12. Then OpenBLAS still showed 1.27, and that was
+90,000 divisions by the same number.
+
+The benchmark's 35 cases did not hold what came next, and three timing
+scripts written on suspicion did. A 5 x 5 solve in a loop: 76% slower
+(thirty probes hashed each time, frexp and ldexp for every row and
+column, three calls to malloc). A 50 x 50 solve: 42% slower, because the
+kernel gave each extra right-hand side a second inner loop of unknown
+short length in every row operation. A badly scaled but sound 300 x 300
+system: ten times slower, 27.8 ms, because the cheap first stage asked
+its question of the unscaled matrix and so sent every such system to the
+expensive second. Each is a case in bench/cases.txt now.
+
+Laws. (1) "A pass over the matrix is negligible next to the solve" was
+said before it was measured, twice. Run the benchmark before and after
+any change on a kernel's path. (2) A benchmark holds the cases somebody
+thought of. A change to a hot path needs its own: the small size in a
+loop, the middle size, and the input that takes the slow branch. Then
+they go into the benchmark. (3) When a check has a cheap stage and a dear
+one, measure how often sound inputs reach the dear one; here it was
+"whenever the units differ".
+
+### Trap: five checkers that could not be trusted, in one release (0.1.92)
+
+(1) A fourth part was added to tests/ref_lstsq.py after the line that
+exits on failure: its DISAGREE lines printed and the script said "all
+agree". (2) tests/ref_singular.py printed "2706 refused of 2706" using the
+number of cases for both numbers. (3) Its failure path sliced a value that
+is None when Cozy answers, so the first real failure was a traceback. (4)
+The harness that plants defects looked for "error" in the build output to
+see whether a plant compiled, and every compile line says -Werror: twelve
+plants reported "did not build" and none had been tested. (5) The same
+harness, later, stopped on a plant whose text had gone stale and left the
+plant before it in eval.c. `make test` was then run on the planted source
+and passed; `make refs` did not. Each of the first four was found the
+same way, by running the checker somewhere it had to fail: against the
+binary of an older release, or against a planted defect.
+
+Laws. (1) This is "Trap: 0 of 0 verified" again, and it will be again.
+The first green from a new checker is not evidence. Before it is
+believed, point it at something broken and read what it prints: the
+count, the words, and the exit code. (2) A tool that edits the source to
+test it restores the source on every way out, and the rite ends by
+comparing the source with the copy that was verified.

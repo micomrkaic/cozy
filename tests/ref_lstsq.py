@@ -16,6 +16,12 @@ Not run by `make test`: it needs numpy.
      compared with numpy's minimum-norm solution. The set includes
      polynomial regressors to degree 12 and Hilbert matrices to 10 x 10.
   3. nan in the data is nan in the answer, not a refusal.
+  4. (0.1.92) A matrix of LOW RANK is refused too: an integer product or a
+     product of two random rectangles, of rank 1 to n - 1, tall and wide.
+     Here the columns before the first dependent one can themselves be
+     nearly dependent, and the diagonal of R, which is all part 1 needs,
+     does not always show it: 12 of 7200 such matrices were answered by
+     0.1.91. The refusal must name a column (a row, when wide) that exists.
 
     python3 tests/ref_lstsq.py
 
@@ -176,6 +182,37 @@ if res[0][0] != "ok" or not np.all(np.isnan(res[0][1])):
     print("  NAN: wanted nan in every coefficient, got", res[0])
 else:
     print("ref_lstsq: nan in the data is nan in the answer")
+
+# ---- 4. low rank: refused ---------------------------------------------------
+cases, shapes = [], []
+for (m, n) in ((4, 3), (6, 3), (8, 4), (10, 5), (20, 8), (40, 12), (3, 4), (3, 6), (4, 8), (5, 10), (8, 20)):
+    for kind in ("int", "prod"):
+        for _ in range(180):
+            small = min(m, n)
+            r = int(rng.integers(1, small))
+            if kind == "int":
+                A = (rng.integers(-9, 10, (m, r)) @ rng.integers(-9, 10, (r, n))).astype(float)
+            else:
+                A = rng.standard_normal((m, r)) @ rng.standard_normal((r, n))
+            cases.append((A, rng.standard_normal((m, 1))))
+            shapes.append((m, n))
+res = run(cases)
+low = 0
+for (m, n), (st, x) in zip(shapes, res):
+    what, most = ("column", n) if m > n else ("row", m)
+    mm = re.search(rf"{what} (\d+) is ", x) if st == "err" else None
+    if st != "err" or "rank-deficient" not in x:
+        bad += 1
+        print(f"  DISAGREE: {m} x {n} of low rank was answered")
+    elif not mm or not 1 <= int(mm.group(1)) <= most:
+        bad += 1
+        print(f"  DISAGREE: {m} x {n} of low rank: the refusal names no {what} that exists: {x[:100]}")
+    else:
+        low += 1
+print(f"ref_lstsq: {low} of {len(res)} matrices of low rank refused, a column or row named")
+if len(res) < 3000:
+    bad += 1
+    print("  DISAGREE: fewer low-rank cases than were meant")
 
 if bad:
     sys.exit(f"ref_lstsq: {bad} FAILURES")

@@ -982,8 +982,67 @@ static int t0_chol(const Cplx *A, uint32_t N, Cplx *L)
  * shims — no golden recaptures. Upstream measured 2.0x on 1000x1000
  * (bandwidth-bound); the win belongs to tier0 native and, above all,
  * to the browser build, which has no other backend. */
+/* A few right-hand sides (eval.c always adds three probes to the caller's:
+ * design entry 45) ride at the end of each row of the matrix, so that the
+ * one inner loop of the elimination carries them. Kept apart, each cost a
+ * second loop of unknown short length for every row operation: a 50 x 50
+ * system with four right-hand sides took 45.6 microseconds against 32.1 with
+ * one. Riding, and with the back substitution done a row at a time for all
+ * of them, the four take 21.0. The arithmetic and its order are those of
+ * the plain routine below, so the answers are the same to the bit. */
+#define T0_RIDE 16
+static int t0_solve_d_ride(double *LU, double *X, uint32_t n, uint32_t m)
+{
+    size_t w = (size_t)n + m;
+    double small[1200];
+    double *W = (size_t)n * w <= sizeof small / sizeof small[0] ? small : malloc((size_t)n * w * sizeof *W);
+    if (!W) abort();
+    for (uint32_t i = 0; i < n; i++) {
+        memcpy(W + (size_t)i * w, LU + (size_t)i * n, (size_t)n * sizeof *W);
+        memcpy(W + (size_t)i * w + n, X + (size_t)i * m, (size_t)m * sizeof *W);
+    }
+    int rc = 0;
+    for (uint32_t k = 0; k < n && rc == 0; k++) {
+        uint32_t piv = k;
+        double best = fabs(W[(size_t)k * w + k]);
+        for (uint32_t i = k + 1; i < n; i++) {
+            double mag = fabs(W[(size_t)i * w + k]);
+            if (mag > best) { best = mag; piv = i; }
+        }
+        if (best == 0.0) { rc = 1; break; }                   /* singular */
+        if (piv != k)
+            for (size_t j = 0; j < w; j++) { double t = W[(size_t)k * w + j]; W[(size_t)k * w + j] = W[(size_t)piv * w + j]; W[(size_t)piv * w + j] = t; }
+        double akk = W[(size_t)k * w + k];
+        const double *restrict rk = &W[(size_t)k * w];
+        for (uint32_t i = k + 1; i < n; i++) {
+            double *restrict ri = &W[(size_t)i * w];
+            double f = ri[k] / akk;
+            for (size_t j = k; j < w; j++) ri[j] -= f * rk[j];
+        }
+    }
+    if (rc == 0)
+        /* Back substitution, a row at a time and every right-hand side at once:
+         * the m numbers that row j contributes sit side by side. For each
+         * right-hand side the subtractions come in the same order (j rising)
+         * as in the plain routine. */
+        for (int64_t ii = (int64_t)n - 1; ii >= 0; ii--) {
+            uint32_t i = (uint32_t)ii;
+            double *restrict xi = &W[(size_t)i * w + n];
+            for (uint32_t j = i + 1; j < n; j++) {
+                double f = W[(size_t)i * w + j];
+                const double *restrict xj = &W[(size_t)j * w + n];
+                for (uint32_t c = 0; c < m; c++) xi[c] -= f * xj[c];
+            }
+            double d = W[(size_t)i * w + i];
+            for (uint32_t c = 0; c < m; c++) { xi[c] /= d; X[(size_t)i * m + c] = xi[c]; }
+        }
+    if (W != small) free(W);
+    return rc;
+}
+
 static int t0_solve_d(double *LU, double *X, uint32_t n, uint32_t m)
 {
+    if (m >= 1 && m <= T0_RIDE) return t0_solve_d_ride(LU, X, n, m);
     for (uint32_t k = 0; k < n; k++) {
         uint32_t piv = k;
         double best = fabs(LU[(size_t)k*n+k]);

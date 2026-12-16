@@ -1012,6 +1012,40 @@ cozy> pinv(X) * [1; 2; 3; 4; 6]
   0.888889 ]
 ```
 
+A square system is held to the same standard. A matrix that would be
+singular if its entries were exact, and is not quite because they were
+rounded, has no solution worth the name: elimination meets a pivot of
+1e-17 where the true one is zero and returns numbers of size 1e15. Cozy
+refuses it, in the same words whichever linear-algebra backend it was
+built with, and `inv` does too:
+
+```
+cozy> [1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]
+error: left division: matrix is singular to working precision: column 3 is a combination of the columns before it; pinv(A) * b gives the minimum-norm least-squares solution
+cozy> inv(0.1 * [1, 2, 3; 4, 5, 6; 7, 8, 9])
+error: inv: matrix is singular to working precision: column 3 is a combination of the columns before it; pinv(A) is the pseudo-inverse
+```
+
+Badly scaled is not singular. Rows or columns in wildly different units
+are scaled away before the question is asked, so these are answered:
+
+```
+cozy> [1, 1; 1e-20, 2e-20] \ [1; 1]
+[ -1e+20
+   1e+20 ]
+cozy> [1, 0.5e16; 0.5e16, 1e32] \ [1; 1e16]     # the X'X of regressors sixteen orders apart
+[     0.666667
+   6.66667e-17 ]
+```
+
+The line: with the rows and then the columns scaled so that the largest
+entry of each is between 1/2 and 1, the matrix is refused when
+`1 / norm(inv(A))` (the Frobenius norm) is at most `16 eps`, which is
+when it is that close to a matrix that is exactly singular. In terms of
+a condition number the line is between 1e15 and 1e16, at any size: a
+Hilbert matrix of order 11 is answered, one of order 12 is not. A nan
+anywhere in the matrix makes every entry of the answer nan.
+
 The decompositions return records, so the pieces have names:
 
 | Call | Returns | Identity |
@@ -2516,8 +2550,8 @@ cozy> clear("scatter"); who
 | `norm(x) \| norm(x, p)` | vector p-norm (p = 1 or 2, default 2); matrix Frobenius norm |
 | `trace(A)` | sum of the diagonal |
 | `det(A)` | determinant via LU. Takes a matrix of duals or hyper-duals: det keeps its derivatives at a singular matrix (it is a polynomial in the entries) |
-| `inv(A)` | matrix inverse (solves A \ I). Takes a matrix of duals or hyper-duals, as A \ B and B / A do: d inv(A) = -inv(A) dA inv(A) |
-| `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular |
+| `inv(A)` | matrix inverse (solves A \ I). A matrix that is singular to working precision is refused, as by A \ b, and the dependent column named; a nan in A makes every entry nan. Takes a matrix of duals or hyper-duals, as A \ B and B / A do: d inv(A) = -inv(A) dA inv(A) |
+| `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular. It does not see through bad scaling, as the test in A \ b does: rcond([1, 0; 0, 1e-20]) is 1e-20 and the system is sound |
 | `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U. A sparse A gives {L, U, p, q} with sparse triangular factors and A[p, q] = L*U (the columns are reordered too, to keep the factors sparse); lusolve uses it |
 | `lusolve(F, B)` | solve A x = B from F = lu(A) of a sparse A: the factorization is done once and each call is two triangular solves. B is a column, or a matrix of right-hand sides |
 | `qr(A)` | Householder QR -> {Q, R} (real or complex) |

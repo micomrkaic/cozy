@@ -48,9 +48,9 @@ zeros(3, 0) \ [1; 2; 3]
 => [nan; nan]
 [1, inf; 1, 2; 1, 3] \ [1; 2; 2]
 => [nan; nan]
-# --- a square system singular only to rounding: refused, or answered with 1e15, by backend ---
-let r = try(fn -> [1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]); if r.ok then max(abs(r.value)) > 1e10 else contains(r.error, "singular") end
-=> true
+# --- a square system singular only to rounding: refused on every backend since 0.1.92 (tests/124_singular.test) ---
+[1, 2, 3; 4, 5, 6; 7, 8, 9] \ [1; 2; 4]
+=> !left division: matrix is singular to working precision: column 3 is a combination of the columns before it
 rcond([1, 2, 3; 4, 5, 6; 7, 8, 9]) < 1e-15
 => true
 [1, 2; 2, 4] \ [1; 2]

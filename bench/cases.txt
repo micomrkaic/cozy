@@ -173,3 +173,20 @@ time: ode45(lv, [0, 20], [10; 5])
 load("dist"); rng(11)
 let lp = fn th -> -0.5 * (th[1] ^ 2 + (th[2] - th[1] ^ 2) ^ 2)
 time: mcmc.metropolis(lp, [0.0; 0.0], 2000)
+
+# ---- added at 0.1.92, with the test for singular systems (design entry 45) ----
+# The first draft of that test sent every badly scaled system to its slow
+# second stage (27.8 ms here), and its probes cost a small solve 70%.
+== solve badly scaled 300
+rng(1); let n = 300; let M = rand(n, n) + n * eye(n); let d = 10 .^ (16 * rand(n, 1) - 8)
+let A = (d * ones(1, n)) .* M .* (ones(n, 1) * d'); let b = rand(n, 1)
+time: A \ b
+
+== solve 5 x 5, a thousand times
+rng(1); let A = rand(5, 5) + 5 * eye(5); let b = rand(5, 1)
+let many = fn k -> (for i = 1 : k do A \ b end; 0)
+time: many(1000)
+
+== solve 50 x 50
+rng(1); let A = rand(50, 50) + 50 * eye(50); let b = rand(50, 1)
+time: A \ b
