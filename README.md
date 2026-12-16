@@ -87,7 +87,10 @@ Dynare: models in Dynare's notation, solved to first order with exact
 derivatives), **nowcast** (a mixed-frequency dynamic factor model:
 EM estimation, nowcasts with standard errors, and the exact news
 decomposition of each data release), **fred** (series from the St. Louis
-Fed's FRED database into nowcasting panels, with a US starter set), and
+Fed's FRED database into nowcasting panels, with a US starter set), **est**
+(least squares, instrumental variables and maximum likelihood, each with
+standard errors: classical, robust, clustered, Newey-West; checked against
+statsmodels and linearmodels), and
 **demo** — the guided tour: load it and watch the greatest hits compute live.
 
 ## As a library
@@ -116,7 +119,7 @@ make BACKEND=accelerate    # Apple Accelerate on macOS
 
 `buildinfo().backend` reports which backend a binary carries. The same
 goldens pass on each. What they cost is recorded: `bench/baseline.json`
-holds the time of 38 cases on tier0 and on OpenBLAS (0.1.92, two-core
+holds the time of 40 cases on tier0 and on OpenBLAS (0.2.0, two-core
 x86-64), and `make bench` times them again and compares. `eig(rand(300))`
 takes 0.30 s on tier0 and 0.04 s on OpenBLAS, a 300 x 300 product 5.2 ms
 and 1.1 ms; the interpreter, the packages and whole-array arithmetic cost

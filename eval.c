@@ -10245,9 +10245,63 @@ static Value bi_ksmooth(Interp *I, Value *args, uint32_t nargs)
     return out;
 }
 
+/* qr(A, "thin"): Q with min(m, n) columns and R with as many rows, for a
+ * matrix with far more rows than columns (a regression's X: 100,000 by 20).
+ * The full Q of qr(A) is m by m, which for that matrix is 160 GB. The
+ * reflectors are kept and applied, last first, to the leading columns of the
+ * identity: O(m n^2) work and m n numbers. */
+static Value qr_thin(Interp *I, Value A)
+{
+    uint32_t m, nn; Cplx *R = to_cplx(I, A, &m, &nn, "qr");
+    bool ro = arr_real(A);
+    uint32_t r = nn < m ? nn : m;
+    Cplx   *V    = calloc((size_t)(m && r ? (size_t)m * r : 1), sizeof *V);   /* reflector k in column k */
+    double *beta = calloc(r ? r : 1, sizeof *beta);
+    Cplx   *Q    = calloc((size_t)(m && r ? (size_t)m * r : 1), sizeof *Q);
+    if (!V || !beta || !Q) abort();
+    for (uint32_t k = 0; k < r; k++) {
+        double nrm = 0; for (uint32_t i = k; i < m; i++) { double a = c_abs(R[(size_t)i*nn+k]); nrm += a*a; }
+        nrm = sqrt(nrm);
+        if (nrm == 0.0) continue;
+        Cplx xk = R[(size_t)k*nn+k]; double axk = c_abs(xk);
+        Cplx alpha = axk > 0 ? c_scale(-nrm/axk, xk) : (Cplx){ -nrm, 0 };
+        for (uint32_t i = k; i < m; i++) V[(size_t)i*r+k] = R[(size_t)i*nn+k];
+        V[(size_t)k*r+k] = c_sub(V[(size_t)k*r+k], alpha);
+        double vn2 = 0; for (uint32_t i = k; i < m; i++) { double a = c_abs(V[(size_t)i*r+k]); vn2 += a*a; }
+        if (vn2 == 0.0) continue;
+        beta[k] = 2.0 / vn2;
+        for (uint32_t j = k; j < nn; j++) {           /* R <- H R */
+            Cplx w = {0,0}; for (uint32_t i = k; i < m; i++) w = c_add(w, c_mul(c_conj(V[(size_t)i*r+k]), R[(size_t)i*nn+j]));
+            w = c_scale(beta[k], w);
+            for (uint32_t i = k; i < m; i++) R[(size_t)i*nn+j] = c_sub(R[(size_t)i*nn+j], c_mul(V[(size_t)i*r+k], w));
+        }
+    }
+    for (uint32_t i = 0; i < r; i++) Q[(size_t)i*r+i] = (Cplx){1,0};
+    for (int64_t kk = (int64_t)r - 1; kk >= 0; kk--) {          /* Q = H_1 ... H_r [I; 0] */
+        uint32_t k = (uint32_t)kk;
+        if (beta[k] == 0.0) continue;
+        for (uint32_t j = k; j < r; j++) {
+            Cplx w = {0,0}; for (uint32_t i = k; i < m; i++) w = c_add(w, c_mul(c_conj(V[(size_t)i*r+k]), Q[(size_t)i*r+j]));
+            w = c_scale(beta[k], w);
+            for (uint32_t i = k; i < m; i++) Q[(size_t)i*r+j] = c_sub(Q[(size_t)i*r+j], c_mul(V[(size_t)i*r+k], w));
+        }
+    }
+    Cplx *Rt = malloc((size_t)(r && nn ? (size_t)r * nn : 1) * sizeof *Rt);  /* the top r rows; what is below is rounding */
+    if (!Rt) abort();
+    for (uint32_t i = 0; i < r; i++)
+        for (uint32_t j = 0; j < nn; j++) Rt[(size_t)i*nn+j] = j >= i ? R[(size_t)i*nn+j] : (Cplx){0,0};
+    Value Qv = from_cplx(Q, m, r, ro), Rv = from_cplx(Rt, r, nn, ro);
+    free(R); free(V); free(beta); free(Q); free(Rt);
+    return record2("Q", Qv, "R", Rv);
+}
+
 static Value bi_qr(Interp *I, Value *args, uint32_t n)
 {
-    (void)n;
+    if (n == 2) {
+        if (args[1].kind != VAL_STRING || as_str(args[1])->len != 4 || memcmp(as_str(args[1])->data, "thin", 4) != 0)
+            runtime_error(I, "qr: the second argument, if given, is \"thin\" (Q with min(m, n) columns): qr(A, \"thin\")");
+        return qr_thin(I, args[0]);
+    }
     uint32_t m, nn; Cplx *R = to_cplx(I, args[0], &m, &nn, "qr");
     bool ro = arr_real(args[0]);
     Cplx *Q = calloc((size_t)(m ? m*m : 1), sizeof *Q);
@@ -13532,7 +13586,7 @@ EnvObj *globals_new(void)
     def_builtin(e, "linspace",bi_linspace,3, 3);
     def_builtin(e, "lu",      bi_lu,      1, 1);
     def_builtin(e, "lusolve", bi_lusolve, 2, 2);
-    def_builtin(e, "qr",      bi_qr,      1, 1);
+    def_builtin(e, "qr",      bi_qr,      1, 2);
     def_builtin(e, "chol",    bi_chol,    1, 1);
     def_builtin(e, "ksmooth", bi_ksmooth, 2, 3);
     def_builtin(e, "eig",     bi_eig,     1, 1);

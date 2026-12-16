@@ -174,7 +174,7 @@ shell escape: `!ls -la`.
 
 ```
 cozy> ls("packages")
-["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "table.cz"; "ts.cz"; "tutor.cz"]
+["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "est.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "table.cz"; "ts.cz"; "tutor.cz"]
 cozy> cd("packages");
 cozy> load("dist.cz"); norm.cdf(0, 0, 1)
 0.5
@@ -2554,7 +2554,7 @@ cozy> clear("scatter"); who
 | `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular. It does not see through bad scaling, as the test in A \ b does: rcond([1, 0; 0, 1e-20]) is 1e-20 and the system is sound |
 | `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U. A sparse A gives {L, U, p, q} with sparse triangular factors and A[p, q] = L*U (the columns are reordered too, to keep the factors sparse); lusolve uses it |
 | `lusolve(F, B)` | solve A x = B from F = lu(A) of a sparse A: the factorization is done once and each call is two triangular solves. B is a column, or a matrix of right-hand sides |
-| `qr(A)` | Householder QR -> {Q, R} (real or complex) |
+| `qr(A) \| qr(A, "thin")` | Householder QR -> {Q, R} (real or complex). qr(A) has Q square, m by m. qr(A, "thin") has Q with min(m, n) columns and R with as many rows: the one to use when A has far more rows than columns (a regression's X) |
 | `chol(A)` | Cholesky factor L (lower), L*L' = A (SPD / Hermitian PD). Reads the lower triangle of A. Takes a matrix of duals or hyper-duals: 2 * sum(log(diag(chol(S)))) is log det(S) with its derivatives |
 | `ksmooth(Y, model[, opts])` | simultaneous Kalman smoother: solves J X = h for the state path of {F, Q, H = [H0, ..., Hp], R[, a0, P0, c, d]}; NaN in Y is missing -> {x, sd, P, P1.., loglik, logdetJ, nobs, lags}; opts {cov, wy, wx, stats (EM sums), fit (yhat, ysd)} |
 | `eig(A)` | eigendecomposition -> {values, vectors}; Hermitian (ascending real) or general (complex) |

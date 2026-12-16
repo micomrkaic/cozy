@@ -6,7 +6,7 @@
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,
 symbolic differentiation, time series, DSGE models, nowcasting, FRED data, systems of equations,
-differential equations, tables, and a guided tour — all written in Cozy itself.*
+differential equations, tables, estimation with standard errors, and a guided tour — all written in Cozy itself.*
 
 A package is a file of `let` definitions; `load("packages/name.cz")` runs it
 in the current session and its bindings persist. Records of closures act as
@@ -1832,6 +1832,118 @@ In the table, `o = {dir = "tests/data/fred"}` (the snapshot).
 | `fred.panel(ids, opts)` | `size(fred.panel(["GDPC1"; "INDPRO"], {dir = "tests/data/fred", start = date(2024, 1, 1)}).Y)` | `[2, 34]` |
 | `fred.us` | `numel(fred.us.ids)` | `9` |
 | `fred.pandemic` | `datestr(fred.pandemic[1])` | `"2020-03-01"` |
+
+## 20. est.cz — estimation: least squares, instruments, maximum likelihood
+
+Design entry 46. Three estimators, each returning its estimates with
+standard errors, a covariance matrix, t statistics and p-values:
+`ols(y, X)`, `iv(y, X, Z)` and `mle(f, x0)`; and two things to do with
+any of them, `wald` (test restrictions) and `delta` (a function of the
+estimates). `X` is what you give it: an intercept is a column of ones.
+
+```
+cozy> load("packages/est.cz"); load("packages/table.cz")
+cozy> rng(1); let n = 200; let x = randn(n, 1); let firm = floor(20 * rand(n, 1));
+cozy> let y = 1 + 2 * x + (1 + abs(x)) .* randn(n, 1);
+cozy> let r = ols(y, [ones(n, 1), x], {names = ["const", "x"]});
+cozy> view(r.table)
+name          b        se        t            p
+const  0.702948  0.129267  5.43796  1.57719e-07
+x       1.82272  0.129834  14.0388  1.58115e-31
+cozy> format(4); [r.r2, r.sigma, r.df]
+[0.4988, 1.828, 198.0]
+cozy> format(4); ols(y, [ones(n, 1), x], {cov = "robust"}).se'
+[0.1284, 0.1663]
+cozy> format(4); ols(y, [ones(n, 1), x], {cov = "cluster", cluster = firm}).se'
+[0.1320, 0.1160]
+cozy> ols(y, [ones(n, 1), x, 2 * x + 1], {names = ["const", "x", "twice x plus one"]})
+error: ols: regressor 3 (twice x plus one) is a combination of the regressors before it, to rounding; drop it
+```
+
+`r.table` is a table (table.cz); `r.b`, `r.se`, `r.V`, `r.t` and `r.p`
+are the same numbers as columns and a matrix, and `r.resid` and
+`r.fitted` come with them. The covariance is chosen by `cov`:
+`"classical"` (the default), `"robust"` (heteroskedasticity-robust with
+the `n / (n - k)` factor, which is `"hc1"`; `"hc0"`, `"hc2"` and `"hc3"`
+by name), `"cluster"` with `cluster` a column of labels (numbers or
+strings), and `"hac"` (Newey-West, with `lags`). `w` gives weights.
+Regressors that are not independent are refused, by name, as the last
+line shows; nan in the data is refused with a count of the rows.
+
+**Instrumental variables.** `iv(y, X, Z)` is two-stage least squares.
+`X` holds every regressor and `Z` every instrument, so the constant and
+any other regressor that is its own instrument is a column of both:
+
+```
+cozy> load("packages/est.cz")
+cozy> rng(4); let n = 500; let z = randn(n, 2); let u = randn(n, 1);
+cozy> let x = z * [1; 0.5] + 0.8 * u + randn(n, 1); let y = 1 + 2 * x + u;
+cozy> format(4); ols(y, [ones(n, 1), x]).b'
+[1.035, 2.275]
+cozy> let r = iv(y, [ones(n, 1), x], [ones(n, 1), z]); format(4); [r.b', r.se']
+[1.051, 2.051, 0.04337, 0.03503]
+cozy> format(4); r.first'
+[nan, 244.8]
+cozy> format(4); [r.overid.J, r.overid.df, r.overid.p]
+[0.1501, 1.000, 0.6985]
+```
+
+Least squares is biased here (2.275 for a true 2); the instruments
+remove it. `first` is the first-stage F statistic of each regressor that
+is not in `Z`, for the instruments that are not regressors: the usual
+warning of weak instruments is a value under about 10. `overid` is
+Sargan's test of the instruments beyond the ones needed. Standard errors
+use `n - k`, as `ols` does; `cov` may be `"robust"` or `"cluster"`.
+
+**Maximum likelihood.** `mle(f, x0)` maximizes a log likelihood you
+write. `f(theta)` returns one number, or a column with one entry an
+observation. Nothing else is asked for: the gradient and the Hessian are
+exact (dual numbers flow through `f`), and the standard errors are the
+inverse of minus the Hessian at the maximum. A probit:
+
+```
+cozy> load("packages/est.cz"); load("packages/table.cz")
+cozy> rng(3); let n = 400; let X = [ones(n, 1), randn(n, 1)]; let y = float(X * [0.3; 0.8] + randn(n, 1) > 0);
+cozy> let probit = fn b -> (let q = 2 * y - 1; log(norm.cdf(q .* (X * b), 0, 1)));
+cozy> let r = mle(probit, [0.0; 0.0], {names = ["const", "x"]});
+cozy> view(r.table)
+name          b         se        t            p
+const  0.482272  0.0763558  6.31611  2.68227e-10
+x      0.894373  0.0919719  9.72442  2.37265e-22
+cozy> format(6); r.loglik
+-205.869
+cozy> format(4); mle(probit, [0.0; 0.0], {cov = "robust"}).se'
+[0.07559, 0.09252]
+cozy> let me = delta(r, fn b -> norm.pdf(b[1], 0, 1) * b[2]); format(4); [me.b, me.se]
+[0.3176, 0.03045]
+cozy> format(4); wald(r, [0, 1], 1).p
+0.2508
+cozy> mle(fn b -> probit([b[1] + b[2]; b[3]]), [0.0; 0.0; 0.0], {names = ["a", "b", "slope"]})
+error: mle: the likelihood does not identify parameter 2 (b): the Hessian at the estimates is singular
+```
+
+With `f` returning a column, `cov = "robust"` is the sandwich and
+`cov = "opg"` the outer product of the scores, and `n`, `aic` and `bic`
+are in the result. `delta(r, g)` gives a function of the estimates with
+its standard error (here the effect of `x` on the probability at
+`x = 0`), by the exact Jacobian of `g`. `wald(r, R, q)` tests `R b = q`.
+A parameter the likelihood does not identify is refused by name, as in
+the last line, where only the sum of the first two matters.
+
+Checked against statsmodels and linearmodels (`tests/ref_est.py`): `ols`
+with its six covariance estimators and with weights; `iv` with three,
+the first-stage F and Sargan's statistic; `mle` on probit, logit and
+Poisson models with all three covariances; `wald` and `delta`. Every
+number agrees to 1e-10 or better.
+
+| Function | Worked example | Result |
+|---|---|---|
+| `ols(y, X)` | `ols(y, X).b'` | `[-0.28051, 0.97627]` |
+| `ols(y, X, opts)` | `ols(y, X, {cov = "robust"}).se'` | `[0.41957, 0.10130]` |
+| `iv(y, X, Z[, opts])` | `iv(y, X, [ones(6, 1), z, z .^ 2]).b'` | `[-0.30362, 0.98161]` |
+| `mle(f, x0[, opts])` | `mle(fn th -> norm.logpdf(y, th[1], exp(th[2])), [0.0; 0.0]).b'` | `[3.9500, 0.93430]` |
+| `wald(r, R[, q])` | `wald(ols(y, X), [0, 1], 1).p` | `0.80042` |
+| `delta(r, g)` | `delta(ols(y, X), fn b -> b[1] / b[2]).se` | `[0.46035]` |
 
 ## Writing your own
 

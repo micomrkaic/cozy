@@ -1,5 +1,57 @@
 # Cozy changelog
 
+## 0.2.0 — estimation: ols, iv and mle, with standard errors
+
+Design entry 46. The third of the three pieces the owner approved on
+2026-12-16, and what 0.2.0 was defined as.
+
+### Packages
+- **est.cz** (`load("est")`): three estimators, each returning a record
+  with `b`, `se`, `V`, `t`, `p` and a `table` to `view`.
+  - `ols(y, X[, opts])`: least squares by QR. `cov` is "classical",
+    "robust" (HC1), "hc0" to "hc3", "cluster" (with `cluster` = labels)
+    or "hac" (Newey-West, `lags`); `w` gives weights; `names` names the
+    coefficients. Also `resid`, `fitted`, `sigma`, `r2`, `n`, `k`, `df`.
+  - `iv(y, X, Z[, opts])`: two-stage least squares, with the first-stage
+    F of each endogenous regressor and Sargan's test of the instruments
+    beyond the ones needed.
+  - `mle(f, x0[, opts])`: maximum likelihood for a log likelihood you
+    write, returning one number or one entry an observation. The gradient
+    and the Hessian are exact; `cov` is "hessian", "opg" or "robust" (the
+    sandwich). Also `loglik`, `grad`, `H`, `aic`, `bic`.
+  - `wald(r, R[, q])` tests `R b = q`; `delta(r, g)` gives a function of
+    the estimates with its standard error, by the exact Jacobian.
+- Regressors or instruments that are not independent are refused by
+  name ("regressor 3 (x plus one) is a combination of the regressors
+  before it"), and so is a parameter a likelihood does not identify.
+
+### Language
+- **`qr(A, "thin")`**: Q with min(m, n) columns and R with as many rows.
+  The Q of `qr(A)` is m by m, which for a regression of 100,000
+  observations is 80 GB.
+
+### Testing
+- tests/ref_est.py (20 reference scripts now) against statsmodels 0.15
+  and linearmodels 7.1: `ols` with six covariance estimators and with
+  weights on 60 data sets, `iv` on 40, `mle` on 24 probit, logit and
+  Poisson models and 8 normal regressions, `wald` and `delta` on 30.
+  Every number agrees to 1e-10 or better. 27 planted defects in the
+  package: 27 fail it.
+- tests/125_est.test: 77 goldens, the refusals among them. Five planted
+  defects in `qr(A, "thin")`: four failed the goldens as they stood;
+  the fifth (rounding left below the diagonal of R) passed them and
+  the reference, and has a golden now. Three in the package's rank
+  test: each fails a golden.
+- bench/cases.txt: two cases for the package (`ols` with robust errors
+  on 2000 x 5, a probit by `mle` on 400 observations: 1.1 ms and
+  1.0 ms on both backends); 40 cases, baselines recorded again.
+
+### Documentation
+- PACKAGES.md, section 20, with three worked sessions.
+- KNOWN_LIMITATIONS.md: "Estimation", with what is not there.
+- CHARTER.md: the three pieces are shipped; nothing is in hand.
+- PLAYBOOK.md: three traps.
+
 ## 0.1.92 — singular to working precision is refused; nan in a matrix is nan
 
 Design entry 45. Two rulings of the owner (2026-12-16), each ending a
