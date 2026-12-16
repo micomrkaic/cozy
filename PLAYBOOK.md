@@ -1224,3 +1224,34 @@ script, say in the limitations file that it came from the manual, and
 ship the file that lets someone who has the program close the gap
 (tests/stata/est_check.do). Two manuals for one command disagreed on
 what they stated; only the program settles that.
+
+### Trap: one seed, one machine (0.2.1)
+
+tests/ref_singular.py passed everywhere for two releases and then failed
+on CI, on a pull request that had not touched what it tests. Its
+matrices come from a seeded generator, which looked deterministic; but
+numpy builds them with LAPACK (a QR of random normals), and LAPACK's last
+digit depends on the processor. A different runner drew different
+matrices. Run locally on a second seed, it failed. On twelve seeds, eight
+failed: a residual bar too tight for what elimination promises, floors
+on counts that only one seed met, and a real one-in-a-thousand event of
+the rule itself that "2706 of 2706" had not been large enough, or varied
+enough, to contain.
+
+Laws. (1) A randomized check is run on many seeds before its first green
+is believed, and its seed is an input (REF_SEED) so that anyone can. One
+seed measures one draw. (2) "N of N" from one seed is not "always". A
+claim of always in the documents needs the number of draws behind it
+and the mechanisms they covered; 0.1.92's own trap, "the threshold with
+a tail", said so one release before this. (3) Generated inputs that pass
+through a numerical library are not reproducible across machines. Either
+store them or make every check hold for whatever is drawn. (4) A check
+whose bar the reference implementation itself cannot clear is measuring
+the bar: compare with the reference's own figure.
+
+(The same afternoon, the harness that plants defects in eval.c, kept from
+0.1.92, "restored" eval.c from the copy it had verified then: two
+releases old, without `qr(A, "thin")`. The rite's last step, comparing
+the source with the copy just taken, caught it. Law (5): a harness
+restores the file it found, read at its own start, never a copy stored
+by an earlier run.)

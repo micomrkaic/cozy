@@ -114,10 +114,21 @@ compiled.
   columns, by powers of two until the largest entry of each is between 1/2
   and 1; refuse when `1 / norm(inv(A))` of that matrix is at most
   `16 eps`. What follows from it:
-  - A matrix that is singular before rounding is refused: 2706 of 2706
-    made six ways, sizes 2 to 200, on both backends
-    (`tests/ref_singular.py`). Their distance from singular, measured
-    this way, is at most 2.4 eps at any size.
+  - A matrix that is singular before rounding is refused, almost
+    always: 2706 of 2706 made six ways, sizes 2 to 200, on both backends
+    (`tests/ref_singular.py`), at a distance from singular of at most
+    2.4 eps measured this way. "Almost" was found at 0.2.1, by running
+    that script on 60 sets of random matrices where 0.1.92 had run one.
+    A row that comes out small by cancellation (`M - u (u' M)` where `u`
+    is nearly a unit vector) carries the rounding of the large numbers
+    it was made from, and the scaling then counts that row in full: one
+    such matrix stood 16.8 eps from singular, just past the line, and
+    was answered. Of 21,000 singular matrices built that way, 16 were;
+    each within a factor of four of the line by the rule computed
+    independently. The other way round, of 3,000 matrices of condition
+    1e13 whose rows and columns were then spread over 16 orders of
+    magnitude, 2 were refused (the powers of two that scale them back do
+    not undo the spreading exactly). `rcond(A)` asks beforehand.
   - Bad scaling is not singularity: `[1, 1; 1e-20, 2e-20]`, a diagonal
     matrix over 300 orders of magnitude, and the `X'X` of regressors 16
     orders apart are all answered.

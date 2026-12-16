@@ -36,6 +36,24 @@ reported: "make compatible with stata".
   planted defects, one for each branch changed: all fail it.
 - tests/125_est.test: 91 goldens (77); four moved with the conventions.
 
+### Fixed (a test that depended on the machine, and a claim it had supported)
+- **tests/ref_singular.py failed on CI for this release**, on a part of
+  0.1.92 this release does not touch. Its matrices are random and built
+  with numpy's LAPACK, so they differ in the last digit between machines;
+  0.1.92 had run it with one seed on one machine. Run on other seeds
+  (`REF_SEED`), 8 of the first 12 failed. Three causes, none a wrong
+  answer by `\`: a residual bar that elimination does not promise when
+  rows are 16 orders apart (LAPACK's own residual misses it the same
+  way; the bar is now LAPACK's on the same system); counts of generated
+  cases with floors set at their value for one seed; and matrices that,
+  as stored, are at the line and may go either way. The last is a fact
+  about the rule and is in KNOWN_LIMITATIONS.md now: of 21,000 matrices
+  singular before rounding and made by a cancellation, 16 were answered.
+  The script agrees on seeds 1 to 60, and the 20 planted defects of
+  0.1.92 were run against it again.
+- tests/run_refs.py prints a failing script's complaints, not only its
+  last line: on a CI runner the log file is gone with the machine.
+
 ### Documentation
 - KNOWN_LIMITATIONS.md, "Estimation": the conventions are from Stata's
   manuals and not yet from Stata, and which two rest on a manual's

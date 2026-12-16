@@ -124,6 +124,13 @@ def main():
         print(f"  {s.stem:<14} {'ok  ' if rc == 0 else 'FAIL'} {secs:6.1f} s  {last[:110]}")
         if rc != 0:
             failed.append(s.stem)
+            # what it complained of, here: on a CI runner the log file is gone with the machine (0.2.1)
+            said = [ln for ln in (LOGS / (s.stem + ".log")).read_text().splitlines()
+                    if "DISAGREE" in ln or "Error" in ln or "Traceback" in ln]
+            for ln in said[:12]:
+                print("      " + ln.strip()[:300])
+            if len(said) > 12:
+                print(f"      ... and {len(said) - 12} more lines")
     for s, lack in skipped:
         print(f"  {s.stem:<14} {'FAIL' if require else 'skip'}          needs {', '.join(lack)}")
 
