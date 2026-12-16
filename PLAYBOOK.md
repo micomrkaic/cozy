@@ -1300,3 +1300,33 @@ Law. A recommendation to the owner is a claim like any other. Before
 "it already does the standard thing" is said, the check that would be
 written to hold it is written and run; five agreeing cases are where
 that check starts.
+
+### Trap: the routine the answer did not depend on (0.2.5)
+
+The sparse singular test sharpens its estimate by inverse iteration,
+which needs a solve with the transposed matrix, so one was written. Four
+defects planted in it (a triangular factor skipped, a permutation
+forgotten) passed 600 reference cases and every golden. Nothing was
+wrong with the tests of the VERDICT: the iteration reaches the null
+direction from almost any vector, and a wrong transposed solve returns
+almost any vector. The routine was correct or not, and nothing that
+used it could say.
+
+Then the check written for it (an identity, in the sanitizer build)
+passed two of the four as well: the sanitizer run of the goldens counted
+only the sanitizers' own reports, and an abort from a self-check was
+"clean". The same had been true of KINDTRAP since 0.1.72, which only the
+kind sweep ever saw.
+
+Laws. (1) A robust algorithm hides defects in its own parts: the better
+it tolerates a bad step, the less its output says about whether the
+step is right. A part of one is tested by an identity of its own (for a
+transpose: <A x, y> = <x, A' y>), not through the whole. (2) "The
+planted defect passed" has three readings: the tests are weak, the code
+is dead, or the code is not needed for what is tested. Say which before
+adding tests; the third asks whether the code should be there at all
+(here it stays: it is what makes the verdict at the line the dense
+solve's, 167 of 167, where the worst wrong one gave 118). (3) A new
+check is planted against too, and the plant must fail THROUGH THE SUITE,
+not in a run by hand: the harness that runs a check decides what counts
+as its failing.

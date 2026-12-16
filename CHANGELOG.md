@@ -1,5 +1,47 @@
 # Cozy changelog
 
+## 0.2.5 — the sparse solve refuses a matrix that is singular to working precision
+
+Design entry 51. The owner's ruling on the recommendation for the sparse
+solver: "yes, build".
+
+### Changed
+- **`S \ b` with a sparse `S` that is singular to working precision is
+  refused**, naming a column: "left division: the sparse matrix is
+  singular to working precision: column 4 is a combination of the
+  others". Until now only an exactly zero pivot was refused, and a
+  singular matrix whose pivots came out as 1e-17 was answered with
+  numbers of size 1e16. The rule is the dense solve's (0.1.92); it is
+  applied by an estimate from the factors, which never refuses a matrix
+  the dense solve would answer. Answers that were sound are unchanged to
+  the bit. `lu(S)` is unchanged.
+
+### Performance
+- The test costs one more pair of triangular solves: a tridiagonal
+  system of 20000 unknowns takes 2.5 ms where it took 1.9, a 60 x 60 grid
+  12.5 ms where it took 12.0. Baselines recorded again.
+
+### Testing
+- tests/ref_spsingular.py (22 reference scripts now), with the dense
+  solve as the reference: 188 matrices singular before rounding, all
+  refused by both; 168 regular, answered alike; 167 at the line, decided
+  alike; 55 that the probe cannot see and 56 that it barely sees,
+  refused.
+- tests/128_sparse_singular.test: 15 goldens.
+- Fourteen planted defects in eval.c and splu.c. Ten in the test: all
+  fail the reference or a golden, one of them only after a fifth part
+  was added to the reference. Four in the new transposed solve passed
+  everything: the estimate does not depend on that routine being right,
+  only sharp. It is now checked directly, by a dot-product identity in
+  the sanitizer build on every sparse solve.
+- tests/run.sh --asan counts an abort from a self-check ("cozy trap:",
+  "KINDTRAP") as a failure. It counted only the sanitizers' own reports,
+  so such an abort in a golden was "clean".
+
+### Found, not fixed
+- A matrix literal of about 70,000 rows crashes the interpreter (a
+  segmentation fault; 0.2.4 as well). In KNOWN_LIMITATIONS.md.
+
 ## 0.2.4 — inf inside a matrix: measured and checked; it differs by backend
 
 Design entry 50. No behaviour changes. The owner asked for the standard
