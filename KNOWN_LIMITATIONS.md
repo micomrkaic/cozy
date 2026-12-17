@@ -274,11 +274,14 @@ compiled.
   pair of triangular solves and two passes over the matrix: 0.6 ms on a
   tridiagonal system of 20000 unknowns that took 1.9 (the worst case, a
   solve that is nearly free), 0.5 ms on a 60 x 60 grid that takes 12.
-- **A matrix or column literal of about 70,000 rows crashes Cozy**
-  (found at 0.2.5, not fixed): `[1.5; 1.5; ...]` with 50,625 rows is
-  read, with 70,000 the process dies with a segmentation fault, on
-  0.2.4 as well. Data of that size comes from `readcsv`, `zeros` and
-  assignment, not from a literal, which is how it went unseen.
+- **What one function, or one statement, can hold.** A literal of any
+  length is read (a million numbers in 0.26 s; until 0.2.8 one of 65,536
+  crashed). The limits that remain are refused in words: a record
+  literal of more than 65,535 fields; more than 65,536 different names,
+  or functions written inside, in one function or statement; and a jump
+  of more than 65,535 bytes of compiled code, which a literal of 21,843
+  numbers inside an `if`, a loop, `&&`, `||` or a default argument
+  needs. Set the literal in a variable first.
 - **`eigs` finds a few eigenvalues at the edge of the spectrum, or near a
   shift.** Interior eigenvalues need the shift (which factors `A - sigma
   I`; a complex shift needs a dense matrix). A matrix that is not symmetric
@@ -462,19 +465,48 @@ compiled.
 - **`qr(A, "thin")` is the built-in Householder code on every backend**,
   in complex arithmetic: 0.9 s for a 100,000 x 20 matrix. `ols` on that
   matrix takes about that long.
-- **`minimize` and `minimize_newton` stop at a gradient of 1e-8 of the
-  starting one, not at rounding.** (0.2.2. Until then the tolerance was
-  1e-8 of `1 + |f|`: 16 of 300 likelihoods ran out of iterations just
-  above it, and `1e9 + (x - 3)^2` was "converged" at its starting point,
-  three away from the minimum.) On 300 likelihoods that leaves the
+- **`minimize`, `minimize_newton` and `minimize_box` stop at a gradient
+  of 1e-8 of the starting one, not at rounding.** (0.2.2. Until then the
+  tolerance was 1e-8 of `1 + |f|`: 16 of 300 likelihoods ran out of
+  iterations just above it, and `1e9 + (x - 3)^2` was "converged" at its
+  starting point, three away from the minimum. Until 0.2.8 it was 1e-8
+  of one plus the starting norm, which a function scaled down by a
+  million met while still far away.) A search started very near a
+  minimum is therefore asked for more than it can deliver, and ends on
+  the other exit below, converged. On 300 likelihoods that leaves the
   estimates within 2.4e-8 of statsmodels', relative. `mle` adds Newton
   steps judged by the gradient alone and gets to 4e-15. `converged` can
   also be true with the gradient above the tolerance: when no step can
   move `x` and the fall the direction promised is under rounding in `f`,
   the function is at its minimum as far as it can be evaluated. A jump in
   `f` across the path ends the search with `converged = false`, where it
-  used to spend the 500 iterations. `minimize_box` and `minimize_con`
-  have their own tests, which are as they were.
+  used to spend the 500 iterations. A gradient that is not finite at the
+  starting point ends it at once, not converged.
+- **`minimize_box` is a quasi-Newton method, and stores a matrix.** It
+  keeps an n by n inverse Hessian, as `minimize` does: fine for hundreds
+  of variables, not for tens of thousands. Measured (0.2.8,
+  `tests/ref_optim.py` part 3, twelve seeds): 480 bounded quadratics
+  with condition numbers to 1000 converge in at most 51 iterations (180
+  with 20 to 40 variables and a third of them on bounds), within 7e-7 of
+  the exact answer. A minimum that is flat to fourth order is found to
+  1e-3, as by `minimize`.
+- **`minimize_con` reads the constraints in the units you write them.**
+  A constraint counts as satisfied within 1e-7, absolutely: write
+  constraints whose values are of order 1. The objective's units do not
+  matter since 0.2.8 (it is weighed by its gradient at the starting
+  point); if that gradient is zero or not finite there, the objective is
+  taken as it is. Measured (`tests/ref_optim.py` part 4, twelve seeds,
+  360 quadratics and 80 portfolios against exact answers): the augmented
+  Lagrangian is within 7.5e-6 in at most 389 iterations; SLSQP, on the
+  NLopt build, within 3.8e-8 in at most 49.
+- **A large constant on the objective costs SLSQP half its digits.**
+  With 1e9 added to `f`, `f`'s value carries 1e-7 of rounding noise,
+  and SLSQP judges its steps by that value: on the NLopt build
+  `minimize_con` is then within 2.4e-4 at worst, and for about one
+  problem in fifteen spends its 20000 evaluations and reports
+  `converged = false`. The augmented Lagrangian (the default build, and
+  `minimize_con_al` on any) accepts steps by the gradient there and is
+  unaffected. Subtract the constant.
 
 ## Language features
 

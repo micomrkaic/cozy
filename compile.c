@@ -263,21 +263,38 @@ static uint32_t emit_jump(Chunk *c, uint8_t op, uint32_t line)
 static void patch_jump(Interp *I, AstNode *n, Chunk *c, uint32_t at)
 {
     uint32_t off = c->code_len - (at + 2);
-    if (off > 0xffff) compile_error(I, n, "branch too large for the VM");
+    if (off > 0xffff) compile_error(I, n, "branch too large for the VM (65535 bytes of code at most): set a long literal in a variable before it");
     c->code[at] = (uint8_t)(off & 0xff); c->code[at + 1] = (uint8_t)(off >> 8);
 }
 static void emit_loop(Interp *I, AstNode *n, Chunk *c, uint32_t loop_start, uint32_t line)
 {
     chunk_emit(c, OP_LOOP, line);
     uint32_t off = c->code_len + 2 - loop_start;
-    if (off > 0xffff) compile_error(I, n, "loop body too large for the VM");
+    if (off > 0xffff) compile_error(I, n, "loop body too large for the VM (65535 bytes of code at most): set a long literal in a variable before it");
     chunk_emit_u16(c, (uint16_t)off, line);
+}
+/* An operand that names a constant is 16 bits. Until 0.2.8 a chunk's
+ * 65537th constant was emitted as its index modulo 65536: a function with
+ * that many literals read the wrong one and said nothing, and a matrix
+ * literal of 65536 numbers took a number for its shape and crashed. Past
+ * 65535 the index is 32 bits, under its own opcode. */
+static void emit_const_op(Chunk *c, uint8_t op, uint8_t op_long, uint32_t idx, uint32_t line)
+{
+    if (idx <= 0xffff) { chunk_emit(c, op, line); chunk_emit_u16(c, (uint16_t)idx, line); }
+    else               { chunk_emit(c, op_long, line); chunk_emit_u32(c, idx, line); }
 }
 static void emit_const(Chunk *c, Value v, uint32_t line)
 {
-    uint32_t idx = chunk_add_const(c, v);
-    chunk_emit(c, OP_CONST, line);
-    chunk_emit_u16(c, (uint16_t)idx, line);
+    emit_const_op(c, OP_CONST, OP_CONST_LONG, chunk_add_const(c, v), line);
+}
+/* The other 16-bit operands (a name, a nested function) have no long form:
+ * a chunk that would need one is refused, once, when it is complete. */
+static void check_operands(Interp *I, AstNode *n, const Chunk *c)
+{
+    if (c->nname > 0x10000)
+        compile_error(I, n, "more than 65536 different names in one function or statement (%u)", c->nname);
+    if (c->nproto > 0x10000)
+        compile_error(I, n, "more than 65536 functions written inside one function or statement (%u)", c->nproto);
 }
 static void emit_name_op_g(Chunk *c, uint8_t op, const char *s, uint32_t len, uint32_t line)
 {
@@ -487,6 +504,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
                     chunk_emit(c, OP_CALL, L); chunk_emit(c, 1, L);
                 }
                 I->line_borrows_src = true;   /* fan-out records borrow keys too */
+                if (cnt > 0xffff) compile_error(I, rhs, "a record literal has at most 65535 fields (this one has %u)", cnt);
                 chunk_emit(c, OP_RECORD, L); chunk_emit_u16(c, (uint16_t)cnt, L);
                 for (uint32_t k = 0; k < cnt; k++) {
                     AstNode *f = rhs->as.list.items[k];
@@ -537,7 +555,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
                     chunk_emit(c, OP_RED_STEP, L);                  /* take it; next element and back, or on */
                     chunk_emit(c, cc->locals[var].slot, L);
                     uint32_t back = c->code_len + 2 - body_start;
-                    if (back > 0xffff) compile_error(I, n, "loop body too large for the VM");
+                    if (back > 0xffff) compile_error(I, n, "loop body too large for the VM (65535 bytes of code at most): set a long literal in a variable before it");
                     chunk_emit_u16(c, (uint16_t)back, L);
                     patch_jump(I, n, c, done);
                     end_scope(cc, false, L);
@@ -818,8 +836,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
             for (uint32_t ci = 0; ci < row->as.list.count; ci++)
                 compile_node(I, cc, row->as.list.items[ci]);
         }
-        uint32_t k = chunk_add_const(c, shape);
-        chunk_emit(c, OP_MATRIX, L); chunk_emit_u16(c, (uint16_t)k, L);
+        emit_const_op(c, OP_MATRIX, OP_MATRIX_LONG, chunk_add_const(c, shape), L);
         break;
     }
 
@@ -854,6 +871,7 @@ static void compile_node(Interp *I, Compiler *cc, AstNode *n)
     case AST_RECORD: {
         I->line_borrows_src = true;   /* record keys are non-owning src pointers */
         uint32_t cnt = n->as.list.count;
+        if (cnt > 0xffff) compile_error(I, n, "a record literal has at most 65535 fields (this one has %u)", cnt);
         for (uint32_t k = 0; k < cnt; k++)
             compile_node(I, cc, n->as.list.items[k]->as.recfield.value);
         chunk_emit(c, OP_RECORD, L); chunk_emit_u16(c, (uint16_t)cnt, L);
@@ -919,6 +937,7 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
     }
     compile_node(I, &fc, n->as.lambda.body);              /* body leaves one value */
     chunk_emit(proto, OP_RETURN, n->line);                /* every chunk ends by returning it */
+    check_operands(I, n, proto);
     proto->nlocals = (uint32_t)fc.max_slots - (np + 1);   /* its lets, loop variables, pipes */
 
     for (int i = 0; i < fc.nupvals; i++) {                /* push captures, in order */
@@ -957,6 +976,7 @@ bool vm_compile(Interp *I, AstNode *stmt, Chunk *out)
     /* Every chunk ends in OP_RETURN (here and in compile_lambda), so the VM
      * does not ask "is this the end?" before each instruction (0.1.39). */
     chunk_emit(out, OP_RETURN, stmt->line);
+    check_operands(I, stmt, out);
     memcpy(I->jmp, saved, sizeof(jmp_buf));
     return true;
 }

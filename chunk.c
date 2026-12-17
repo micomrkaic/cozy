@@ -43,6 +43,12 @@ void chunk_emit_u16(Chunk *c, uint16_t w, uint32_t line)
     chunk_emit(c, (uint8_t)(w >> 8),   line);
 }
 
+void chunk_emit_u32(Chunk *c, uint32_t w, uint32_t line)
+{
+    chunk_emit_u16(c, (uint16_t)(w & 0xffff), line);
+    chunk_emit_u16(c, (uint16_t)(w >> 16),    line);
+}
+
 uint32_t chunk_add_const(Chunk *c, Value v)
 {
     if (c->nconst == c->cconst) {
@@ -105,7 +111,7 @@ static void dis_name(FILE *out, const Chunk *c, uint16_t idx)
     else                fprintf(out, "name#%u?", idx);
 }
 
-static void dis_const(FILE *out, const Chunk *c, uint16_t idx)
+static void dis_const(FILE *out, const Chunk *c, uint32_t idx)
 {
     fprintf(out, "#%-3u ; ", idx);
     if (idx < c->nconst) value_print(out, c->consts[idx]);
@@ -190,6 +196,10 @@ void chunk_disassemble(FILE *out, const Chunk *c, const char *title)
         case OP_GET_UPVALUE:{ uint8_t s = U8(); fprintf(out, "GET_UPVALUE    up %u", s); break; }
         case OP_SET_UPVALUE:{ uint8_t s = U8(); fprintf(out, "SET_UPVALUE    up %u", s); break; }
         case OP_MATRIX:     { uint16_t k = U16(); fputs("MATRIX         shape ", out); dis_const(out, c, k); break; }
+        case OP_CONST_LONG: { uint32_t k = U16(); k |= (uint32_t)U16() << 16;
+                              fputs("CONST_LONG     ", out); dis_const(out, c, k); break; }
+        case OP_MATRIX_LONG:{ uint32_t k = U16(); k |= (uint32_t)U16() << 16;
+                              fputs("MATRIX_LONG    shape ", out); dis_const(out, c, k); break; }
         case OP_INDEX:      { uint8_t a = U8(); uint8_t m = U8();
                               fprintf(out, "INDEX          argc=%u colonmask=%u", a, m); break; }
         case OP_END_PUSH:   { uint8_t a = U8(); fprintf(out, "END_PUSH       argc=%u", a); break; }

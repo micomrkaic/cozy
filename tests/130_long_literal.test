@@ -1,0 +1,72 @@
+# 0.2.8: a chunk's constants past the 65536th. Until then an operand that named a constant was 16 bits and the
+# index was emitted modulo 65536: a matrix literal of 65536 numbers took a number for its shape and the process
+# died (KNOWN_LIMITATIONS since 0.2.5), and a function with more than 65536 literals read the wrong one and
+# said nothing. The sources are built here and run with eval: a golden line of 400,000 characters helps nobody.
+let src = fn n, sep -> "[" + strjoin(map(fn k -> str(k), (1:n)'), sep) + "]"; let v = eval(src(65535, ";")); [numel(v), size(v)[2], v[65535], float(sum(v) == 65535 * 65536 / 2)]
+=> [65535, 1, 65535, 1]
+.. let v = eval(src(65536, ";")); [numel(v), size(v)[2], v[65536], float(sum(v) == 65536 * 65537 / 2)]
+=> [65536, 1, 65536, 1]
+.. let v = eval(src(65537, ",")); [numel(v), size(v)[1], v[65537], float(sum(v) == 65537 * 65538 / 2)]
+=> [65537, 1, 65537, 1]
+.. let v = eval(src(70000, ";")); [numel(v), size(v)[2], v[1], v[2], v[69999], v[70000], float(all(v == (1:70000)'))]
+=> [70000, 1, 1, 2, 69999, 70000, 1]
+.. let v = eval(src(300000, ",")); [numel(v), float(all(v == 1:300000))]
+=> [300000, 1]
+# rows of several: the shape constant is past the 65536th as well
+let m = eval("[" + strjoin(map(fn k -> str(k) + ", " + str(k) + ".5, -" + str(k), (1:30000)'), "; ") + "]"); [size(m), m[30000, 2], sum(m[:, 3]) + sum(m[:, 1])]
+=> [30000, 3, 30000.5, 0]
+# strings
+let s = eval("[" + strjoin(map(fn k -> "\"s" + str(k) + "\"", (1:70000)'), ", ") + "]"); [str(numel(s)), s[1], s[65536], s[65537], s[70000]]
+=> ["70000", "s1", "s65536", "s65537", "s70000"]
+# the wrong constant, silently: this gave 5 (the fifth constant) where the last literal is 123456789
+let f = eval("fn x -> (" + strjoin(map(fn k -> "x + " + str(k), (1:65540)'), "; ") + "; 123456789)"); f(0)
+=> 123456789
+.. let g = eval("fn x -> (" + strjoin(map(fn k -> "x + " + str(k), (1:65540)'), "; ") + "; [x, 7; 8, 9] + 65000.5)"); g(1)
+=> [65001.5, 65007.5; 65008.5, 65009.5]
+# a long literal after 65536 other constants in the same function, and a short one
+let src = fn n, sep -> "[" + strjoin(map(fn k -> str(k), (1:n)'), sep) + "]"; let h = eval("fn x -> (" + strjoin(map(fn k -> "x + " + str(k), (1:65540)'), "; ") + "; numel(" + src(70000, ";") + ") + numel([x; x]))"); h(0)
+=> 70002
+# what has no long form is refused, in words
+try(fn -> eval("{" + strjoin(map(fn k -> "f" + str(k) + " = 1", (1:65536)'), ", ") + "}")).error
+=> "eval: a record literal has at most 65535 fields (this one has 65536)"
+numel(fields(eval("{" + strjoin(map(fn k -> "f" + str(k) + " = 1", (1:3000)'), ", ") + "}")))
+=> 3000
+try(fn -> eval("fn -> (" + strjoin(map(fn k -> "g" + str(k), (1:65537)'), "; ") + ")")).error
+=> "eval: more than 65536 different names in one function or statement (65537)"
+try(fn -> eval("fn -> (" + strjoin(map(fn k -> "(fn x -> x)", (1:65537)'), "; ") + ")")).error
+=> "eval: more than 65536 functions written inside one function or statement (65537)"
+# a jump over a long literal: refused since the VM was written, and never tested
+let src = fn n, sep -> "[" + strjoin(map(fn k -> str(k), (1:n)'), sep) + "]"; try(fn -> eval("if true then " + src(70000, ";") + " else 1 end")).error
+=> "eval: branch too large for the VM (65535 bytes of code at most): set a long literal in a variable before it"
+.. try(fn -> eval("for k = 1:2 do numel(" + src(70000, ";") + ") end")).error
+=> "eval: loop body too large for the VM (65535 bytes of code at most): set a long literal in a variable before it"
+.. try(fn -> eval("sum[k = 1:3] (numel(" + src(70000, ";") + ") + k)")).error
+=> "eval: loop body too large for the VM (65535 bytes of code at most): set a long literal in a variable before it"
+.. eval("let big = " + src(70000, ";") + "; let t = 0; for k = 1:2 do (t = t + numel(big)) end; t")
+=> 140000
+# 0.2.8: a function defined on a line that then runs a program of its own (eval, run, load) kept names that
+# pointed into the line, and the line was freed: the sanitizer run reads these as a use after free, and the
+# long literals above read them as "undefined name" with a name of noise
+let f = fn x -> sin(x) + cos(x) - sin(x) - cos(x) + x; eval("2")
+=> 2
+.. f(1)
+=> 1
+let f = fn x -> numel(str(x)) + abs(x); let r = {alpha = 1, beta = 2}; run("tests/data/only_data.cz", "quiet"); sum(only_data)
+=> 6
+.. [f(-12), r.alpha + r.beta]
+=> [13, 3]
+let f = fn x -> floor(x) + ceil(x); load("tests/data/only_data.cz"); sum(only_data)
+=> 6
+.. f(2.5)
+=> 5
+let f = fn x -> floor(x) - ceil(x); eval("eval(\"3\")"); load("tests/data/pkg_a.cz"); eval("4")
+=> 4
+.. f(2.5)
+=> -1
+# the last sizes that are allowed
+kind(eval("fn -> (" + strjoin(map(fn k -> "g" + str(k), (1:65536)'), "; ") + ")"))
+=> "Closure"
+numel(fields(eval("{" + strjoin(map(fn k -> "f" + str(k) + " = " + str(k), (1:65535)'), ", ") + "}")))
+=> 65535
+eval("{" + strjoin(map(fn k -> "f" + str(k) + " = " + str(k), (1:65535)'), ", ") + "}").f65535
+=> 65535

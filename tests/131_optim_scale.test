@@ -1,0 +1,68 @@
+# 0.2.8: minimize_box and minimize_con, reviewed. tests/ref_optim.py parts 3 and 4 hold the measurements (480
+# bounded quadratics, 60 bounded likelihoods, 360 constrained quadratics and 80 portfolios, against exact
+# answers); these are the small cases, with what each gave before.
+#
+# minimize_box was projected steepest descent with a step of at most 1: (0.012, 0.002) after 2000 iterations
+load("optim"); let f = fn x -> (x[1] - 3)^2 + (x[2] - 0.5)^2 + x[1] * x[2]; let r = minimize_box(fn x -> 1e-6 * f(x), [0.0; 0.0], [0.0; 0.0], [2.0; 1.0]); [r.x', float(r.converged), float(r.iters < 10)]
+=> [2, 0, 1, 1]
+.. let r = minimize_box(fn x -> 1e9 + 1e6 * f(x), [0.0; 0.0], [0.0; 0.0], [2.0; 1.0]); [r.x', float(r.converged), float(r.iters < 10)]
+=> [2, 0, 1, 1]
+.. let r = minimize_box(f, [0.3; 0.9], [0.0; 0.0], [2.0; 1.0]); [r.x', float(r.converged), float(r.iters < 10)]
+=> [2, 0, 1, 1]
+# Rosenbrock with its minimum on a bound: (0.5, 0.250023) and not converged after 2000 iterations
+load("optim"); let r = minimize_box(fn x -> (1 - x[1])^2 + 100 * (x[2] - x[1]^2)^2, [-1.2; 1.0], [-1.5; -1.0], [0.5; 2.0]); [float(max(abs(r.x - [0.5; 0.25])) < 1e-9), float(r.converged), float(r.iters < 60)]
+=> [1, 1, 1]
+# no bound, one bound, a variable with no room
+load("optim"); let r = minimize_box(fn x -> sum((x - [1; 2; 3]) .^ 2), [0.0; 0.0; 0.0], [-inf; -inf; -inf], [inf; 1.5; inf]); [r.x', float(r.converged)]
+=> [1, 1.5, 3, 1]
+load("optim"); let r = minimize_box(fn x -> sum((x - [1; 2; 3]) .^ 2) + x[1] * x[2], [0.0; 0.7; 0.0], [-5.0; 0.7; -5.0], [5.0; 0.7; 5.0]); [float(max(abs(r.x - [0.65; 0.7; 3])) < 1e-9), float(r.converged)]
+=> [1, 1]
+# the answer is the corner it starts on: nothing to do, and it says so
+load("optim"); let r = minimize_box(fn x -> sum(x) + sum(x .* x), [0.0; 0.0], [0.0; 0.0], [1.0; 1.0]); [r.x', r.iters, float(r.converged)]
+=> [0, 0, 0, 1]
+load("optim"); let r = maximize_box(fn x -> -(x[1] - 3)^2 - x[2]^2, [0.0; 1.0], [0.0; -1.0], [2.0; 1.0]); [float(max(abs(r.x - [2; 0])) < 1e-9), r.fx, float(r.converged)]
+=> [1, -1, 1]
+# a jump in f across the path: the search stops below it and says it has not converged (it said "converged", at 3)
+load("optim"); let r = minimize_box(fn x -> if real(x[1]) < 1 then (x[1] - 3)^2 else 100 + (x[1] - 3)^2 end, [0.0], [-5.0], [5.0]); [float(r.x[1] <= 1), float(r.x[1] > 0.99), float(r.converged), float(r.iters < 60)]
+=> [1, 1, 0, 1]
+# minimize on a function a millionth the size: 3.5 from the minimum after 500 iterations, not converged
+load("optim"); let q = fn x -> (x[1] - 3)^2 + 100 * (x[2] + 1)^2 + x[1] * x[2]; let a = minimize(q, [0.0; 0.0]); let b = minimize(fn x -> 1e-6 * q(x), [0.0; 0.0]); [float(max(abs(a.x - b.x)) < 1e-5), float(b.converged), float(b.iters < 30), float(a.converged)]
+=> [1, 1, 1, 1]
+.. let c = minimize_newton(fn x -> 1e-6 * q(x), [0.0; 0.0]); [float(max(abs(a.x - c.x)) < 1e-5), float(c.converged), c.iters]
+=> [1, 1, 1]
+# a gradient that is not finite where the search starts: no direction, and not "converged" (all four said true)
+load("optim"); let f = fn x -> -sqrt(x[1]) + x[1]^2; [float(minimize(f, [0.0]).converged), float(minimize_newton(f, [0.0]).converged), float(minimize_box(f, [0.0], [0.0], [2.0]).converged), float(minimize_con_al(f, [0.0], {ineq = fn x -> [x[1] - 2]}).converged)]
+=> [0, 0, 0, 0]
+.. let r = minimize_box(f, [0.5], [0.0], [2.0]); [float(abs(r.x[1] - 0.25^(2 / 3)) < 1e-8), float(r.converged)]
+=> [1, 1]
+# a gradient of exactly zero at the start is a minimum as far as anyone can tell
+load("optim"); let r = minimize(fn x -> x[1]^2 + x[2]^4, [0.0; 0.0]); [r.iters, float(r.converged)]
+=> [0, 1]
+# minimize_con: the variance of a portfolio of daily returns, weights that sum to 1 and are not negative.
+# With no weight at zero the answer is S \ 1 over its sum. The penalty started at 100 whatever the size of f,
+# and this came back "converged" at (0.3536, 0.3513, 0.2951) after 8500 iterations.
+load("optim"); let S = 1e-4 * [4, 3.9, 0.5; 3.9, 4.2, 0.3; 0.5, 0.3, 9]; let v = fn w -> sum(w .* (S * w)); let u = S \ [1; 1; 1]; let w = u / sum(u); let r = minimize_con_al(v, [1; 1; 1] / 3, {eq = fn w -> [sum(w) - 1], ineq = fn w -> -w}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged), float(r.iters < 200)]
+=> [1, 1, 1]
+.. let r = minimize_con(v, [1; 1; 1] / 3, {eq = fn w -> [sum(w) - 1], ineq = fn w -> -w}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged)]
+=> [1, 1]
+.. let r = minimize_con(fn w -> 1e8 * v(w), [1; 1; 1] / 3, {eq = fn w -> [sum(w) - 1], ineq = fn w -> -w}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged)]
+=> [1, 1]
+.. let r = maximize_con(fn w -> -v(w), [0.2; 0.3; 0.5], {eq = fn w -> [sum(w) - 1]}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged)]
+=> [1, 1]
+# one weight at zero: assets 1 and 2 alike, 2 a little worse, so it is left out
+load("optim"); let S = 1e-4 * [4, 4.2, 0.5; 4.2, 5, 0.3; 0.5, 0.3, 9]; let v = fn w -> sum(w .* (S * w)); let u = S[[1, 3], [1, 3]] \ [1; 1]; let w = [u[1]; 0; u[2]] / sum(u); let r = minimize_con_al(v, [1; 1; 1] / 3, {eq = fn w -> [sum(w) - 1], ineq = fn w -> -w}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged)]
+=> [1, 1]
+.. let r = minimize_con(v, [1; 1; 1] / 3, {eq = fn w -> [sum(w) - 1], ineq = fn w -> -w}); [float(max(abs(r.x - w)) < 1e-6), float(r.converged)]
+=> [1, 1]
+# inequalities that end up with room: the answer is the free minimum, and the search started outside them
+load("optim"); let r = minimize_con_al(fn x -> (x[1] - 1)^2 + 10 * (x[2] + 2)^2 + x[1] * x[2], [9.0; 9.0], {ineq = fn x -> [x[1] + x[2] - 4; x[1] - 5]}); let m = minimize(fn x -> (x[1] - 1)^2 + 10 * (x[2] + 2)^2 + x[1] * x[2], [0.0; 0.0]); [float(max(abs(r.x - m.x)) < 1e-6), float(r.converged)]
+=> [1, 1]
+# Newton on a function 1e-8 the size that is not a quadratic (a quadratic it solves in one step whatever the test)
+load("optim"); let rb = fn x -> (1 - x[1])^2 + 100 * (x[2] - x[1]^2)^2; let c = minimize_newton(fn x -> 1e-8 * rb(x), [-1.2; 1.0]); [float(max(abs(c.x - [1; 1])) < 1e-6), float(c.converged), float(c.iters < 40)]
+=> [1, 1, 1]
+.. let a = minimize(fn x -> 1e-8 * rb(x), [-1.2; 1.0]); [float(max(abs(a.x - [1; 1])) < 1e-5), float(a.converged), float(a.iters < 60)]
+=> [1, 1, 1]
+# started again from its own answer: asked for 1e-8 of a gradient that is already at rounding, the search ends
+# on "no step, and f is flat", converged, without wandering
+load("optim"); let q = fn x -> (x[1] - 3)^2 + 100 * (x[2] + 1)^2 + x[1] * x[2] + exp(x[1] / 5); let a = minimize(q, [0.0; 0.0]); let b = minimize(q, a.x); let c = minimize_newton(q, a.x); let e = minimize_box(q, a.x, [-9.0; -9.0], [9.0; 9.0]); [float(b.converged), float(c.converged), float(e.converged), float(max([b.iters, c.iters, e.iters]) < 30), float(max(abs(b.x - a.x)) + max(abs(c.x - a.x)) + max(abs(e.x - a.x)) < 1e-7)]
+=> [1, 1, 1, 1, 1]
