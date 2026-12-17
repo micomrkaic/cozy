@@ -154,14 +154,14 @@ VAR, panel estimators and limited-dependent-variable models as functions
 of their own are not here (a probit is five lines with `mle`).
 
 The owner's rulings of 2026-12-16 on what 0.2.0 left open: est.cz
-follows Stata's conventions (0.2.1, entry 47); the line searches of
+follows Stata's conventions (0.2.1, entry 47; Stata itself, run by the
+owner, confirmed all but one factor, corrected at 0.2.7); the line searches of
 optim.cz are fixed (0.2.2, entry 48); the estimators have a table form
 and `missing = "drop"` (0.2.3, entry 49); `inf` inside a matrix is
 measured (0.2.4, entry 50), found to differ by backend, and ruled
 (0.2.6: nan in every entry, as for a nan); the sparse solve refuses what is
-singular to working precision (0.2.5, entry 51); a reference check of `inf` inside a matrix, and the singular
-test for the sparse solver are approved ("yes, build"), each its own pull
-request. The singular line stays where it is.
+singular to working precision (0.2.5, entry 51). The singular line stays
+where it is.
 
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in

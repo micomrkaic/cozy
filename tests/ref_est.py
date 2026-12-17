@@ -128,7 +128,9 @@ def ivregress(y, X, Z, cov, small, g=None, L=0):
         sums = np.array([S[g == c].sum(0) for c in labels])
         M = sums.T @ sums
         if small:
-            adj *= len(labels) / (len(labels) - 1)
+            # (N - 1) / (N - k) * G / (G - 1), as regress: what Stata computes (run at 0.2.7; the manual had
+            # been read as N / (N - k) * G / (G - 1), and Stata's numbers were sqrt(60 / 59) smaller)
+            adj = (n - 1) / (n - k) * len(labels) / (len(labels) - 1)
             df = len(labels) - 1
     return b, np.sqrt(np.diag(adj * A @ M @ A)), df
 
@@ -246,6 +248,8 @@ for (y, exog, endog, inst, g, kx, ke, kz, L), out in zip(refs, run(jobs)):
     check("iv se, classical, small (linearmodels)", out["se classical true"],
           mod.fit(cov_type="unadjusted", debiased=True).std_errors, 1e-8)
     check("iv se, robust (linearmodels)", out["se robust false"], mod.fit(cov_type="robust", debiased=False).std_errors, 1e-7)
+    check("iv se, cluster, small (linearmodels)", out["se cluster true"],
+          mod.fit(cov_type="clustered", clusters=g, debiased=True).std_errors, 1e-7)
     check("iv se, robust, small (linearmodels)", out["se robust true"], mod.fit(cov_type="robust", debiased=True).std_errors, 1e-7)
     check("iv se, hac (linearmodels)", out["se hac false"],
           mod.fit(cov_type="kernel", kernel="bartlett", bandwidth=L, debiased=False).std_errors, 1e-7)
@@ -403,10 +407,12 @@ for (y, X, XX, ZZ, w, g), out in zip(refs, run(jobs)):
     check("drop: iv se", out["ivse"], sei, 1e-8)
     check("drop: iv rows used", out["ivused"], np.flatnonzero(oki) + 1, 0)
 
-# ---- 5. Stata itself, when its numbers are in the repository -------------------------
+# ---- 5. Stata itself ---------------------------------------------------------------------
 # tests/stata/est_check.do writes est_check_stata.txt when somebody runs it in Stata;
-# est_check.cz prints the same lines from est.cz. Until the file is committed this
-# part says so and compares nothing: the conventions above are from the manuals.
+# est_check.cz prints the same lines from est.cz. Two files of Stata's numbers:
+#   est_check_stata_float.txt  55 numbers of the owner's run of 2026-12-17, in which Stata held the data
+#                              as float. est.cz is run here on the data rounded the same way.
+#   est_check_stata.txt        all 101, in doubles, once the do-file as it is now has been run.
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATA = os.path.join(HERE, "stata", "est_check_stata.txt")
 # loaded by path: tests/run_refs.py reads the imports at the top level as libraries the script needs
@@ -432,8 +438,37 @@ if os.path.exists(STATA):
         print(f"  DISAGREE: Stata's file has {count} numbers; est_check.do writes 101")
     print(f"  Stata's own numbers: {count} compared")
 else:
-    print("  Stata's own numbers: NOT COMPARED (tests/stata/est_check_stata.txt is not in the repository; "
-          "run tests/stata/est_check.do in Stata to make it)")
+    print("  Stata's own numbers, in doubles: NOT COMPARED (tests/stata/est_check_stata.txt is not in the "
+          "repository; run tests/stata/est_check.do in Stata to make it)")
+
+# the run in which Stata held the data as float: the same regressions on the data rounded to float
+with open(os.path.join(HERE, "stata", "est_check.csv")) as fh:
+    table = [line.strip().split(",") for line in fh if line.strip()]
+with open(os.path.join(TMP, "est_check_float.csv"), "w") as fh:
+    fh.write(",".join(table[0]) + "\n")
+    for row in table[1:]:
+        # a column of whole numbers is a byte or an int in Stata, and exact; the others are float
+        fh.write(",".join(v if float(v) == int(float(v)) else repr(float(np.float32(float(v)))) for v in row) + "\n")
+with open(os.path.join(HERE, "stata", "est_check.cz")) as fh:
+    script = fh.read()
+if script.count('"tests/stata/est_check.csv"') != 1:
+    bad += 1
+    print("  DISAGREE: tests/stata/est_check.cz no longer reads tests/stata/est_check.csv in one place")
+float_script = os.path.join(TMP, "est_check_float.cz")
+with open(float_script, "w") as fh:
+    fh.write(script.replace('"tests/stata/est_check.csv"', '"' + os.path.join(TMP, "est_check_float.csv") + '"'))
+mine = subprocess.run([COZY, float_script], capture_output=True, text=True, cwd=os.path.dirname(HERE), timeout=600)
+float_file = os.path.join(TMP, "est_check_cozy_float.txt")
+with open(float_file, "w") as fh:
+    fh.write(mine.stdout)
+lines = stata_compare.read(float_file)
+theirs = stata_compare.read(os.path.join(HERE, "stata", "est_check_stata_float.txt"))
+if len(theirs) != 55 or not any(k[0] == "iv_cluster_small" and k[1] == "se" for k in theirs):
+    bad += 1
+    print(f"  DISAGREE: tests/stata/est_check_stata_float.txt has {len(theirs)} numbers, not the 55 of the run")
+for key, want in theirs.items():
+    # 13 digits were printed; measured worst 1.0e-12
+    check("Stata's own numbers, data as float", lines.get(key, np.nan), want, 1e-10)
 
 for what in sorted(worst):
     print(f"  {what:<44} {made[what]:>4} checks, worst {worst[what]:.1e}")
@@ -443,6 +478,7 @@ floors = {"ols b": 60, "ols se, cluster": 60, "ols se, hac": 60, "wls se": 60, "
           "wald W": 30, "delta se": 30, "ols se, hac (newey's formula)": 60,
           "iv se, cluster, small": 40, "iv se, hac": 40, "iv se, hac, small": 40, "iv p, robust": 40,
           "iv p, cluster, small": 40, "iv se, hac (linearmodels)": 40, "iv sigma": 40,
+          "Stata's own numbers, data as float": 55, "iv se, cluster, small (linearmodels)": 40,
           "drop: ols se": 30, "drop: rows used": 30, "drop: ols se, cluster": 30, "drop: iv se": 30, "drop: wls rows used": 30}
 for what, floor in floors.items():
     if made.get(what, 0) < floor:

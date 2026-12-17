@@ -166,8 +166,9 @@ compiled.
   backends for 112 of 112 systems, `tests/ref_singular.py` part 8), a
   matrix that is not square (least squares carries nan as before), and
   `lu`, `det` and `rcond`, which answer as they did. `fsolve` stops,
-  not converged, at a point where its Jacobian is not finite. The ends of the number format fail the
-  same quiet way. Rows more than about 300 orders
+  not converged, at a point where its Jacobian is not finite.
+- **At the ends of the number format a solve can be wrong and not say
+  so.** Rows more than about 300 orders
   of magnitude apart: the multiplier that eliminates the small row
   underflows to zero. Subnormal entries: `[1e-310, 0; 0, 2e-310] \
   [1e-310; 1e-310]` is `[1; 0.5]` on the built-in kernels and `[nan; inf]`
@@ -427,19 +428,27 @@ compiled.
   `delta` brings the standard error back. A likelihood that is flat in
   some direction is refused ("does not identify parameter k"), by the
   same test that refuses a singular matrix.
-- **The conventions are Stata's, taken from its manuals and not yet from
-  Stata.** `ols` is `regress` and `newey`, `iv` is `ivregress 2sls` (with
-  `small = true` for its `small`), `mle`'s "robust" is `ml`'s
-  `vce(robust)`. `tests/ref_est.py` checks every one against the manuals'
-  formulas written out in numpy, and against statsmodels and linearmodels
-  where they follow the same convention. No session of this project has
-  Stata: `tests/stata/est_check.do` runs the same 16 regressions there
-  and writes a file the reference script compares with once it is
-  committed. Until then two things rest on the manual's wording alone:
-  the factor for `iv` with clusters and `small`, `n / (n - k) * G / (G -
-  1)` (the current [R] ivregress; `regress` uses `(n - 1) / (n - k)`),
-  and the same factor `n / (n - k)` for "hac" with `small` (the manual
-  does not say).
+- **The conventions are Stata's, and Stata has been asked once.** `ols`
+  is `regress` and `newey`, `iv` is `ivregress 2sls` (with `small = true`
+  for its `small`), `mle`'s "robust" is `ml`'s `vce(robust)`. They were
+  taken from the manuals at 0.2.1; no session of this project has Stata.
+  The owner ran `tests/stata/est_check.do` (16 regressions, 101 numbers)
+  on 2026-12-17. One convention was wrong and is corrected (0.2.7): `iv`
+  with clusters and `small` uses `(n - 1) / (n - k) * G / (G - 1)`, as
+  `regress`, not `n / (n - k) * G / (G - 1)`. Everything else agreed.
+  What that run does and does not establish:
+  - That do-file read the data as float. 46 numbers agreed with est.cz
+    to 1e-8 all the same; the other 55 are in
+    `tests/stata/est_check_stata_float.txt`, and est.cz on the data
+    rounded to float gives each to the 13 digits printed
+    (`tests/ref_est.py` part 5, every run).
+  - A run in doubles of all 101 has not been made. The do-file now reads
+    doubles; its output, `est_check_stata.txt`, is compared whenever it
+    is in the repository.
+  - One data set, 60 rows, 12 clusters of 5. The version of Stata is not
+    recorded. Weights, `missing = "drop"`, `wald` and `delta` are not in
+    the do-file; they are checked against statsmodels, linearmodels and
+    written-out formulas only.
 - **Where est.cz and Stata differ on purpose.** `lags` for "hac" has a
   default, `floor(4 (n / 100)^(2/9))`; `newey` requires `lag()` and
   `ivregress`'s hac uses `n - 2` lags when given none. The first-stage F

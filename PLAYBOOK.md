@@ -1345,3 +1345,31 @@ that matter are the loops: grep the packages for the builtin inside a
 A loop's exit is written so that a nan leaves it, or the loop is not
 entered with one. (3) A test runner gives every input a time limit: a
 check that cannot fail by not ending fails nothing, it stops the rite.
+
+### Trap: the reference written from the same reading (0.2.7)
+
+est.cz's cluster factor for `iv` with `small` was wrong for six
+releases with a reference script agreeing to 1e-13 on 40 random
+problems. The reference was the manual's formula written out in numpy
+by the session that had written the same formula in Cozy: it checked the
+typing, not the reading. An independent implementation (linearmodels)
+disagreed, was known to disagree, and was set aside as "another
+convention". Stata, when run, sided with it.
+
+The do-file had its own defect: it read the CSV as float, so 52 numbers
+that were right looked wrong in the eighth digit, next to three that
+were wrong in the third.
+
+Laws. (1) A formula transcribed twice by one reader is one opinion. It
+checks arithmetic. Only the program, or an implementation written by
+somebody else, checks a convention. (2) When an independent
+implementation disagrees with the reading of a manual, that is a
+finding to put before the owner in the pull request, with both numbers,
+not a note in a design entry. (3) A comparison with another program is
+only as exact as what that program was given: ask of every import which
+type it stores. (4) Noise is measured, not named: "single precision"
+was a guess until the data were rounded to float here and the 55
+numbers came out to 13 digits. That turned a failed comparison into a
+permanent check. (5) Sort a list of disagreements by size before
+reading it: the three that mattered were five orders of magnitude from
+the rest.

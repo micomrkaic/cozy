@@ -1897,7 +1897,9 @@ Sargan's test of the instruments beyond the ones needed. The conventions
 are those of Stata's `ivregress 2sls`: the variance divides by `n`, the
 statistics are z with p from the normal (`r.df` is `inf`), and `"robust"`,
 `"cluster"` and `"hac"` carry no small-sample factor. `small = true` is
-`ivregress`'s `small`: `n - k`, the factors, and t.
+`ivregress`'s `small`: `n - k`, t, and the factors `n / (n - k)` on
+`"robust"` and `"hac"`, `(n - 1) / (n - k) * G / (G - 1)` on `"cluster"`
+(t on `G - 1`). Stata itself was run on these (0.2.7).
 
 **A table and names.** Both estimators also take a table (a record of
 columns, as `readtable` and table.cz make) and the names of its columns:
