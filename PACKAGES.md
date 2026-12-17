@@ -1899,6 +1899,29 @@ statistics are z with p from the normal (`r.df` is `inf`), and `"robust"`,
 `"cluster"` and `"hac"` carry no small-sample factor. `small = true` is
 `ivregress`'s `small`: `n - k`, the factors, and t.
 
+**A table and names.** Both estimators also take a table (a record of
+columns, as `readtable` and table.cz make) and the names of its columns:
+`ols(t, "y", ["x1", "x2"])`, and `iv(t, "y", exogenous, endogenous,
+instruments)` in the order of Stata's `ivregress y exog (endog = inst)`.
+The constant is added, last and named `_cons`, unless `const = false`;
+the coefficients are named by their columns; `cluster` and `w` may name
+columns. Rows with nan are refused with a count unless `missing = "drop"`
+asks for them to be dropped, and the result then says how many were.
+
+```
+cozy> load("est"); load("table")
+cozy> rng(4); let n = 500; let z = randn(n, 2); let u = randn(n, 1);
+cozy> let x = z * [1; 0.5] + 0.8 * u + randn(n, 1); let y = 1 + 2 * x + u;
+cozy> let t = {y = y, x = x, z1 = z[:, 1], z2 = z[:, 2]};
+cozy> let r = iv(t, "y", [], "x", ["z1", "z2"]); format(4); view(r.table)
+name       b       se      t           p
+x      2.051  0.03496  58.66           0
+_cons  1.051  0.04328  24.29  2.577e-130
+cozy> let ym = y; ym[3] = 0 / 0; let t2 = {y = ym, x = x, z1 = z[:, 1], z2 = z[:, 2]};
+cozy> let r2 = iv(t2, "y", [], "x", ["z1", "z2"], {missing = "drop"}); [r2.n, r2.dropped]
+[499, 1]
+```
+
 **Maximum likelihood.** `mle(f, x0)` maximizes a log likelihood you
 write. `f(theta)` returns one number, or a column with one entry an
 observation. Nothing else is asked for: the gradient and the Hessian are

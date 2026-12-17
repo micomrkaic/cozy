@@ -80,7 +80,7 @@ let es_which = fn msg -> (
 # internal: refuse data with nan in it, saying how many rows.
 let es_finite = fn who, y, X -> (
   let bad = any(isnan(X), 2) | isnan(y);
-  if any(bad) then error("{}: {} of {} observations have nan in them; drop those rows first", who, sum(bad), numel(y)) end;
+  if any(bad) then error("{}: {} of {} observations have nan in them; drop those rows first, or ask with missing = \"drop\"", who, sum(bad), numel(y)) end;
   0
 )
 
@@ -175,7 +175,7 @@ let es_result = fn b, V, df, names, more -> (
 
 # internal: data and options checked and weighted: {y, X, n, k, names, sw}.
 let es_data = fn who, y, X, opts -> (
-  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names, small");
+  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names, small, missing, const");
   let yc = es_col(y);
   let n = numel(yc);
   assert(size(X)[1] == n, who + ": y has " + str(n) + " observations and X has " + str(size(X)[1]) + " rows");
@@ -192,16 +192,101 @@ let es_data = fn who, y, X, opts -> (
   ) else {y = yc, X = Xd, n = n, k = k, names = names, sw = ones(n, 1)} end
 )
 
-# ols(y, X): least squares of y on the columns of X, by QR. Returns a
-# record with b, se, V, t, p, table, resid, fitted, sigma (the root mean
-# squared error, e'e / (n - k)), r2 (1 - e'e over the variation of y about
-# its mean), n, k, df and cov. opts: cov ("classical", "robust", "hc0" to
-# "hc3", "cluster" with cluster = labels, "hac" with lags), w (weights),
-# names (one for each column of X).
-# e.g. ols([1; 3; 5; 7], [1, 0; 1, 1; 1, 2; 1, 3]).b' %= [1, 2]
-# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5]); abs(r.se[2] - 0.164130) < 1e-6 %= true
-# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5], {cov = "robust"}); r.cov %= "hc1"
-let ols = fn y, X, opts = {} -> (
+# internal: a name or a row or column of names, as a column of strings (none: 0 by 1 of nothing).
+let es_strs = fn who, what, v -> (
+  if kind(v) == "String" then reshape([v], 1, 1)
+  elseif numel(v) == 0 then []
+  else (assert(elt(v) == "String", who + ": " + what + " are column names: a string, or [\"x1\", \"x2\"]"); reshape(v, numel(v), 1)) end
+)
+
+# internal: column `name` of table t as a column of doubles.
+let es_tcol = fn who, t, name -> (
+  if !any(fields(t) == name) then error("{}: the table has no column \"{}\"; it has {}", who, name, strjoin(fields(t)', ", ")) end;
+  let v = getfield(t, name);
+  if elt(v) == "String" then error("{}: column \"{}\" holds strings; a regressor is numbers (one 0/1 column for each category but one)", who, name) end;
+  if elt(v) == "Bool" then es_col(float(v)) else es_col(1.0 * v) end
+)
+
+# internal: the columns named in `names`, side by side (n by 0 for none).
+let es_tcols = fn who, t, names, n -> (
+  let M = zeros(n, 0);
+  for j = 1 : numel(names) do (
+    let c = es_tcol(who, t, names[j]);
+    assert(numel(c) == n, who + ": column \"" + names[j] + "\" has " + str(numel(c)) + " rows and the dependent variable has " + str(n));
+    M = [M, c]
+  ) end;
+  M
+)
+
+# internal: the table form. y and the regressors by name from table t; the
+# constant is added (last, named "_cons", as Stata lists it) unless
+# opts.const = false; opts.cluster and opts.w may name columns. Returns
+# {y, X, Z, opts}, opts with names filled in. endog and inst are empty for ols.
+let es_table = fn who, t, yname, exog, endog, inst, opts -> (
+  assert(kind(opts) == "Record", who + ": the options are a record");
+  assert(kind(yname) == "String", who + ": after the table comes the name of the dependent variable, a string");
+  let y = es_tcol(who, t, yname);
+  let n = numel(y);
+  let ex = es_strs(who, "the regressors", exog);
+  let en = es_strs(who, "the endogenous regressors", endog);
+  let zn = es_strs(who, "the instruments", inst);
+  let cst = es_opt(opts, "const", true);
+  assert(kind(cst) == "Bool", who + ": opts.const is true or false");
+  let one = if cst then ones(n, 1) else zeros(n, 0) end;
+  let Xex = es_tcols(who, t, ex, n);
+  let X = [es_tcols(who, t, en, n), Xex, one];
+  let Z = [es_tcols(who, t, zn, n), Xex, one];
+  assert(size(X)[2] > 0, who + ": no regressors: name some, or leave the constant in");
+  let nm0 = if numel(en) == 0 then ex elseif numel(ex) == 0 then en else [en; ex] end;
+  let nm = if !cst then nm0 elseif numel(nm0) == 0 then reshape(["_cons"], 1, 1) else [nm0; "_cons"] end;
+  let o1 = if any(fields(opts) == "names") then opts else setfield(opts, "names", nm) end;
+  let o2 = if any(fields(o1) == "cluster") && (kind(o1.cluster) == "String") then (
+    if !any(fields(t) == o1.cluster) then error("{}: opts.cluster names \"{}\", which is not a column of the table", who, o1.cluster) end;
+    setfield(o1, "cluster", getfield(t, o1.cluster))) else o1 end;
+  let o3 = if any(fields(o2) == "w") && (kind(o2.w) == "String") then setfield(o2, "w", es_tcol(who, t, o2.w)) else o2 end;
+  {y = y, X = X, Z = Z, opts = o3}
+)
+
+# internal: opts.missing. "refuse" (the default) leaves the data alone, and
+# the estimator then refuses nan with a count. "drop" removes every row with
+# nan in y, X, Z (if there is one), the weights or numeric cluster labels,
+# as Stata does without being asked. With cov = "hac" the rows kept must be
+# consecutive: a gap in time is not a lag. Returns {y, X, Z, opts, used,
+# dropped}; used is the kept rows' numbers in the data given.
+let es_missing = fn who, y, X, Z, hasZ, opts -> (
+  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names, small, missing, const");
+  let how = es_opt(opts, "missing", "refuse");
+  assert((kind(how) == "String") && ((how == "refuse") || (how == "drop")), who + ": opts.missing is \"refuse\" or \"drop\"");
+  let yc = es_col(y);
+  let n = numel(yc);
+  let all_rows = {y = y, X = X, Z = Z, opts = opts, used = (1 : n)', dropped = 0};
+  if (how == "refuse") || (size(X)[1] != n) || (hasZ && (size(Z)[1] != n)) then all_rows
+  else (
+    let bad = isnan(yc) | any(isnan(1.0 * X), 2);
+    if hasZ then (bad = bad | any(isnan(1.0 * Z), 2)) end;
+    let hasw = any(fields(opts) == "w") && (numel(opts.w) == n);
+    if hasw then (bad = bad | isnan(es_col(opts.w))) end;
+    let hasg = any(fields(opts) == "cluster") && (numel(opts.cluster) == n);
+    if hasg && (elt(opts.cluster) != "String") then (bad = bad | isnan(es_col(1.0 * opts.cluster))) end;
+    if !any(bad) then all_rows
+    else (
+      let keep = find(!bad);
+      let m = numel(keep);
+      assert(m > 0, who + ": every observation has nan in it");
+      let kc = reshape(keep, m, 1);
+      if (es_opt(opts, "cov", "classical") == "hac") && (kc[m] - kc[1] != m - 1) then error("{}: cov = \"hac\" with missing = \"drop\": the {} rows with nan are not all at the ends, and dropping them would put observations that are not neighbours in time side by side; fill the gaps, or estimate on a stretch without them", who, n - m) end;
+      let o1 = if hasw then setfield(opts, "w", es_col(opts.w)[kc]) else opts end;
+      let o2 = if hasg then setfield(o1, "cluster", reshape(opts.cluster, n, 1)[kc]) else o1 end;
+      {y = yc[kc], X = X[kc, :], Z = if hasZ then Z[kc, :] else Z end, opts = o2, used = kc, dropped = n - m}
+    ) end
+  ) end
+)
+
+# internal: used and dropped onto a result.
+let es_rows = fn r, m -> setfield(setfield(r, "used", m.used), "dropped", m.dropped)
+
+# internal: ols on a column and a matrix; the checks, the fit, the covariance.
+let es_ols = fn y, X, opts -> (
   let d = es_data("ols", y, X, opts);
   let n = d.n; let k = d.k;
   let f = es_fit("ols", "regressor", d.y, d.X, d.names);
@@ -218,18 +303,8 @@ let ols = fn y, X, opts = {} -> (
              n = n, k = k, df = m.df, cov = m.cov})
 )
 
-# iv(y, X, Z): two-stage least squares. X holds every regressor and Z every
-# instrument, so a regressor that is its own instrument (the constant, the
-# exogenous ones) is a column of both. Returns what ols returns (resid from
-# the regressors themselves, not their first-stage fits), and first: for
-# each regressor that is not in Z, the F statistic of the instruments that
-# are not regressors in its first stage (nan for the others); and overid:
-# Sargan's statistic {J, df, p}, with df the number of instruments beyond
-# the regressors. The conventions are ivregress's: e'e / n and z unless
-# opts.small = true. opts: cov ("classical", "robust", "hc0", "hc1",
-# "cluster", "hac" with lags), small, w, names.
-# e.g. let z = [1; 2; 3; 4; 5; 6]; let x = [1; 3; 2; 5; 4; 7]; let r = iv(2 * x + 1, [ones(6, 1), x], [ones(6, 1), z]); max(abs(r.b' - [1, 2])) < 1e-9 %= true
-let iv = fn y, X, Z, opts = {} -> (
+# internal: iv on a column and two matrices.
+let es_iv = fn y, X, Z, opts -> (
   let d = es_data("iv", y, X, opts);
   let n = d.n; let k = d.k;
   let small = es_opt(opts, "small", false);
@@ -271,12 +346,73 @@ let iv = fn y, X, Z, opts = {} -> (
              n = n, k = k, df = m.df, cov = m.cov, small = small, first = first, overid = over})
 )
 
+# ols(y, X[, opts]): least squares of y on the columns of X, by QR. Returns a
+# record with b, se, V, t, p, table, resid, fitted, sigma (the root mean
+# squared error, e'e / (n - k)), r2 (1 - e'e over the variation of y about
+# its mean), n, k, df and cov. opts: cov ("classical", "robust", "hc0" to
+# "hc3", "cluster" with cluster = labels, "hac" with lags), w (weights),
+# names (one for each column of X).
+# ols(t, "y", ["x1", "x2"][, opts]) is the table form: t a record of
+# columns (readtable, table.cz); the constant is added, last and named
+# "_cons", unless opts.const = false; the coefficients are named by their
+# columns; opts.cluster and opts.w may name columns. In either form
+# opts.missing = "drop" drops the rows with nan in them (the default
+# refuses them), and the result has used (the rows kept) and dropped.
+# e.g. ols([1; 3; 5; 7], [1, 0; 1, 1; 1, 2; 1, 3]).b' %= [1, 2]
+# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5]); abs(r.se[2] - 0.164130) < 1e-6 %= true
+# e.g. let r = ols([1; 2; 2; 4.5], [1, 1; 1, 2; 1, 3; 1, 5], {cov = "robust"}); r.cov %= "hc1"
+# e.g. let t = {y = [1; 3; 5; 7], x = [0; 1; 2; 3]}; ols(t, "y", "x").b' %= [2, 1]
+# e.g. let t = {y = [1; 3; 5; 7], x = [0; 1; 2; 3]}; ols(t, "y", "x").table.name' %= ["x", "_cons"]
+# e.g. ols([1; 3; 0/0; 7], [1, 0; 1, 1; 1, 2; 1, 3], {missing = "drop"}).used' %= [1, 2, 4]
+let ols = fn a, b, c = {}, d = {} -> (
+  if kind(a) == "Record" then (
+    let t = es_table("ols", a, b, c, [], [], d);
+    let m = es_missing("ols", t.y, t.X, t.Z, false, t.opts);
+    es_rows(es_ols(m.y, m.X, m.opts), m)
+  ) else (
+    assert((kind(d) == "Record") && (numel(fields(d)) == 0), "ols: ols(y, X, opts), or ols(table, \"y\", [\"x1\", \"x2\"], opts)");
+    let m = es_missing("ols", a, b, [], false, c);
+    es_rows(es_ols(m.y, m.X, m.opts), m)
+  ) end
+)
+
+# iv(y, X, Z[, opts]): two-stage least squares. X holds every regressor and Z every
+# instrument, so a regressor that is its own instrument (the constant, the
+# exogenous ones) is a column of both. Returns what ols returns (resid from
+# the regressors themselves, not their first-stage fits), and first: for
+# each regressor that is not in Z, the F statistic of the instruments that
+# are not regressors in its first stage (nan for the others); and overid:
+# Sargan's statistic {J, df, p}, with df the number of instruments beyond
+# the regressors. The conventions are ivregress's: e'e / n and z unless
+# opts.small = true. opts: cov ("classical", "robust", "hc0", "hc1",
+# "cluster", "hac" with lags), small, w, names.
+# iv(t, "y", exogenous, endogenous, instruments[, opts]) is the table form,
+# in the order of ivregress y exog (endog = inst): names of columns of t
+# ([] for none); the constant is added unless opts.const = false, and the
+# coefficients come endogenous first, then exogenous, then "_cons", as
+# ivregress lists them. opts.missing = "drop" as for ols.
+# e.g. let z = [1; 2; 3; 4; 5; 6]; let x = [1; 3; 2; 5; 4; 7]; let r = iv(2 * x + 1, [ones(6, 1), x], [ones(6, 1), z]); max(abs(r.b' - [1, 2])) < 1e-9 %= true
+# e.g. let t = {z = [1; 2; 3; 4; 5; 6], x = [1; 3; 2; 5; 4; 7]}; let t2 = setfield(t, "y", 2 * t.x + 1); let r = iv(t2, "y", [], "x", "z"); max(abs(r.b' - [2, 1])) < 1e-9 %= true
+let iv = fn a, b, c, d = {}, e = {}, f = {} -> (
+  if kind(a) == "Record" then (
+    let t = es_table("iv", a, b, c, d, e, f);
+    let m = es_missing("iv", t.y, t.X, t.Z, true, t.opts);
+    es_rows(es_iv(m.y, m.X, m.Z, m.opts), m)
+  ) else (
+    assert((kind(e) == "Record") && (numel(fields(e)) == 0) && (numel(fields(f)) == 0), "iv: iv(y, X, Z, opts), or iv(table, \"y\", exogenous, endogenous, instruments, opts)");
+    let m = es_missing("iv", a, b, c, true, d);
+    es_rows(es_iv(m.y, m.X, m.Z, m.opts), m)
+  ) end
+)
+
 # internal: Newton steps on the exact Hessian from x0, each accepted when it
 # makes the gradient smaller. No test on the function: within rounding of
 # the optimum the likelihood cannot tell two points apart (a step that
-# would lower it by 1e-13 of itself), and a search that asks it to, as
-# optim.cz's do, stops with the gradient at 1e-5. Returns {x, g, iters},
-# g the largest entry of the gradient.
+# would lower it by 1e-13 of itself). minimize stops at a gradient of 1e-8
+# of the one it started from, which leaves the estimates right to about
+# 6e-7 (measured, tests/ref_est.py with this step taken out); this takes
+# them to rounding, 4e-15. Returns {x, g, iters}, g the largest entry of
+# the gradient.
 let es_polish = fn nll, x0 -> (
   let gf = grad(nll); let Hf = hess(nll);
   let x = x0; let gx = gf(x); let gn = max(abs(gx));
@@ -316,7 +452,7 @@ let mle = fn f, x0, opts = {} -> (
   if !v0.ok then error("mle: the log likelihood is not a real number at the starting point (it is {}); start somewhere it is", sum(f0)) end;
   if isnan(v0.value) || (abs(v0.value) == inf) then error("mle: the log likelihood is {} at the starting point; start somewhere it is finite", v0.value) end;
   let nll = fn th -> -sum(f(th));
-  # BFGS to get near (it needs gradients only), then es_polish to finish.
+  # BFGS to get there (it needs gradients only), then es_polish for the last digits.
   let o1 = minimize(nll, th0);
   let o2 = es_polish(nll, o1.x);
   let fx = dualval(nll(o2.x));

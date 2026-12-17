@@ -171,7 +171,7 @@ recipe is in PLAYBOOK.md).
 ```sh
 make test        # goldens + verified transcripts + doc lattice; the verdict is the exit code
 make test-asan   # the same corpus under ASan/UBSan; fails on any leak
-make refs        # the reference scripts (19): against numpy, scipy, pandas, sympy, ArviZ, Dynare
+make refs        # the reference scripts (21): against numpy, scipy, pandas, sympy, ArviZ, statsmodels, linearmodels, Dynare
 make bench       # 38 timings, compared with the recorded baseline for this backend
 ```
 

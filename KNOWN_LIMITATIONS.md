@@ -370,9 +370,21 @@ compiled.
   no VAR, no panel estimators (fixed effects are dummies you add, or
   demeaning you do), no limited-information estimators beyond 2SLS, no
   bootstrap. Each is a short program on what is there; none is a function.
-- **No formulas and no missing-data handling.** `X` is a matrix you build,
-  with its column of ones; rows with nan are refused with a count, not
-  dropped.
+- **No formulas; a table and names instead (0.2.3).** `ols(t, "y", ["x1",
+  "x2"])` and `iv(t, "y", exog, endog, instruments)` take columns of a
+  table by name, add the constant and name the coefficients. There is
+  no `y ~ x1 + x2`, no interactions, no factor variables: a category is
+  one 0/1 column for each level but one, which you make (a column of
+  strings is refused as a regressor, saying so). `mle` has no table
+  form: its likelihood is a function you write.
+- **Rows with nan are refused unless you ask** (`missing = "drop"`).
+  Stata drops them without being asked; here the result of a regression
+  on fewer rows than it was given says so (`dropped`, `used`), and the
+  default refuses with a count. With `cov = "hac"` rows are dropped only
+  from the two ends: an interior gap would make neighbours of
+  observations that are not. `resid` and `fitted` are for the rows used.
+  A missing cluster label that is a string (`""`) is not recognized as
+  missing: only nan is.
 - **`mle` needs a starting point where the likelihood is finite, and
   parameters of ordinary size.** It maximizes without constraints: a
   variance is `exp` of a parameter, a probability a logistic of one, and
@@ -405,14 +417,19 @@ compiled.
 - **`qr(A, "thin")` is the built-in Householder code on every backend**,
   in complex arithmetic: 0.9 s for a 100,000 x 20 matrix. `ols` on that
   matrix takes about that long.
-- **Found while building it, not fixed: optim.cz's searches stop short on
-  a likelihood.** `minimize` and `minimize_newton` accept a step when the
-  function falls by enough. Within rounding of an optimum the function
-  cannot show a fall: on a probit of 577 observations `minimize` stopped
-  after 500 iterations with its gradient at 6e-6, and `minimize_newton`,
-  started there, did not move in 100 (started from zero it arrives in
-  three). `mle` finishes with steps judged by the
-  gradient; the two optimizers are as they were.
+- **`minimize` and `minimize_newton` stop at a gradient of 1e-8 of the
+  starting one, not at rounding.** (0.2.2. Until then the tolerance was
+  1e-8 of `1 + |f|`: 16 of 300 likelihoods ran out of iterations just
+  above it, and `1e9 + (x - 3)^2` was "converged" at its starting point,
+  three away from the minimum.) On 300 likelihoods that leaves the
+  estimates within 2.4e-8 of statsmodels', relative. `mle` adds Newton
+  steps judged by the gradient alone and gets to 4e-15. `converged` can
+  also be true with the gradient above the tolerance: when no step can
+  move `x` and the fall the direction promised is under rounding in `f`,
+  the function is at its minimum as far as it can be evaluated. A jump in
+  `f` across the path ends the search with `converged = false`, where it
+  used to spend the 500 iterations. `minimize_box` and `minimize_con`
+  have their own tests, which are as they were.
 
 ## Language features
 
