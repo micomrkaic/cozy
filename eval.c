@@ -2076,9 +2076,13 @@ static Value mldivide(Interp *I, Value A, Value B)
         if (!isfinite(big)) has_inf = true;
         else if (big > 0.0 && !solve_pow2(big, &rinv[i])) wild = true;   /* let stage two do it, with ldexp */
     }
-    if (has_nan) { SOLVE_FREE(); return solve_all_nan(real_in, n, m); }
+    /* nan in A: every entry of the answer is nan (ruled at 0.1.92). inf in A: the same (ruled at 0.2.6).
+     * What elimination makes of an inf depended on the kernel: OpenBLAS gave LAPACK's answer, the built-in
+     * kernels that or nan throughout, one time in ten (tests/ref_singular.py part 8, design entry 50), and
+     * LAPACK's own answer depends on the BLAS once a nan has arisen in it. One answer on every machine. */
+    if (has_nan || has_inf) { SOLVE_FREE(); return solve_all_nan(real_in, n, m); }
     for (uint32_t j = 0; j < n; j++) cinv[j] = 0.0;           /* columns of the row-scaled matrix: largest entries first */
-    if (!has_inf && !wild)
+    if (!wild)
         for (uint32_t i = 0; i < n; i++) {
             double r = 1.0 / rinv[i];
             if (real_fast)
@@ -2111,7 +2115,7 @@ static Value mldivide(Interp *I, Value A, Value B)
     if ((real_fast ? cozy_linalg()->solve_d(LUd, Xd, n, mp) : cozy_linalg()->solve(LU, X, n, mp)) != 0) {
         SOLVE_FREE();
         uint32_t which = 0; DepKind how = DEP_OTHERS;         /* an exactly zero pivot: say which column */
-        bool known = !has_inf && solve_singular(a, &which, &how);
+        bool known = solve_singular(a, &which, &how);
         solve_refuse(I, known, which, how);
     }
     SolveSeen seen = { 0.0 };
@@ -2143,9 +2147,7 @@ static Value mldivide(Interp *I, Value A, Value B)
         }
     SOLVE_FREE();
 #undef SOLVE_FREE
-    /* An inf in A is not this test's business: no scaling mends it, and what
-     * elimination makes of it stands (KNOWN_LIMITATIONS, "inf inside a matrix"). */
-    if (suspect && !has_inf) {
+    if (suspect) {
         uint32_t which; DepKind how;
         if (solve_singular(a, &which, &how)) { value_release(out); solve_refuse(I, true, which, how); }
     }

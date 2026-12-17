@@ -152,23 +152,21 @@ compiled.
     took 0.16.
   The sparse solve applies the same rule since 0.2.5, by other means:
   see "The sparse direct solve" below.
-- **`inf` inside a matrix: what elimination makes of it, which depends
-  on the backend.** `[1, 2; 1/0, 4] \ [1; 1]` is `[-0; 0.5]` and `[1, 2;
-  3, 1/0] \ [1; 1]` is `[nan; -0]`. Neither is refused: no scaling mends
-  an infinite entry, and no ruling says what the answer should be (`nan`
-  is ruled: every entry of the answer is nan). Measured at 0.2.4 on 720
-  systems and inverses, nine times over (`tests/ref_singular.py`, part
-  8): with OpenBLAS the answer is LAPACK's every time (numpy's, entry for
-  entry). On the built-in kernels it is LAPACK's in 86 to 91 of a
-  hundred and nan in every entry in the rest (never anything else):
-  their row operations divide by the pivot where LAPACK multiplies by
-  its reciprocal, and `inf / inf` spreads. An `inf` in `b` alone, or a
-  whole row of `inf`, gives LAPACK's answer on both. Once a nan has
-  arisen during LAPACK's own elimination, which row it pivots on next
-  is the BLAS's choice, so "LAPACK's answer" is itself not one thing
-  across machines. Two rules would make it one: nan in every entry (as
-  for nan), or the built-in kernels rewritten to LAPACK's order of
-  operations. Neither is ruled. The ends of the number format fail the
+- **An `inf` inside the matrix gives nan in every entry of the answer**
+  (ruled at 0.2.6), for `A \ b`, `b / A` and `inv(A)` of a square matrix,
+  real or complex, on every backend: the rule for a nan in the matrix,
+  extended. Until then it was what elimination made of the inf, and that
+  depended on the backend: measured at 0.2.4 on 720 systems, OpenBLAS
+  gave LAPACK's answer every time and the built-in kernels gave it nine
+  times in ten and nan throughout otherwise. What the rule gives up:
+  `[2, 0; 0, inf] \ [1; 1]` was `[0.5; 0]` and is `[nan; nan]`. A 1 by 1
+  matrix is a matrix: `[inf] \ [1]` is `[nan]`, where `1 / inf` (two
+  numbers) is 0 as it always was. Not covered by the rule: an `inf` in
+  `b` alone (what the elimination makes of it; LAPACK's answer on both
+  backends for 112 of 112 systems, `tests/ref_singular.py` part 8), a
+  matrix that is not square (least squares carries nan as before), and
+  `lu`, `det` and `rcond`, which answer as they did. `fsolve` stops,
+  not converged, at a point where its Jacobian is not finite. The ends of the number format fail the
   same quiet way. Rows more than about 300 orders
   of magnitude apart: the multiplier that eliminates the small row
   underflows to zero. Subnormal entries: `[1e-310, 0; 0, 2e-310] \

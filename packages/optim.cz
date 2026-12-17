@@ -362,7 +362,9 @@ let fsolve = fn f, x0, opts = {} -> (
     # zero to 13 digits against the size of its own terms: all that
     # rounding leaves of a system whose equations are large numbers
     if all(isfinite(J)) && (max(abs(F)) <= 1e-13 * max(abs(J) * abs(x))) then (converged = true) end;
-    if converged then (stuck = false) else (if !(gn > 0) then (stuck = true) else (
+    # a Jacobian with an inf or a nan in it gives no step (0.2.6: J \ F is then nan in every entry, and
+    # the search below, which until then was handed a step of zero, did not end): stop here, not converged
+    if converged then (stuck = false) else (if !(gn > 0) || !all(isfinite(J)) then (stuck = true) else (
       let Jg = J * g;
       let pc = -(gn * gn / op_dot(Jg, Jg)) * g;
       let nt = try(fn -> -(J \ F));
