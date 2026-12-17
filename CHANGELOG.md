@@ -1,5 +1,26 @@
 # Cozy changelog
 
+## 0.2.4 — inf inside a matrix: measured and checked; it differs by backend
+
+Design entry 50. No behaviour changes. The owner asked for the standard
+behaviour to be recommended; the recommendation ("keep it: it is what
+LAPACK does") was made on five cases and the check approved afterwards
+shows it was wrong for one system in ten on the built-in kernels.
+
+### Testing
+- tests/ref_singular.py, part 8: 720 systems and inverses with `inf` in
+  the matrix or in `b`, against numpy's LAPACK. With OpenBLAS: LAPACK's
+  answer every time. On the built-in kernels: LAPACK's answer in 86 to
+  91 of a hundred, nan in every entry in the rest, never anything else.
+  Nine seeds on each backend. A planted "inf gives nan everywhere" fails.
+
+### Documentation
+- KNOWN_LIMITATIONS.md: the `inf` entry says what was measured, and that
+  a rule is not yet made.
+- design entry 50: three candidate rules; nan in every entry is
+  recommended.
+- PLAYBOOK.md: one trap.
+
 ## 0.2.3 — ols and iv take a table and names; missing = "drop"
 
 Design entry 49. The owner asked what to do about "no formulas, and rows

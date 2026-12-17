@@ -2751,3 +2751,43 @@ Seventeen planted defects: each fails one or the other.
 NOT DONE. mle has no table form. A string "" as a missing cluster label.
 A `dummies` function for categories (parked: trigger is the first
 session that makes them by hand twice).
+
+## 50. inf inside a matrix: measured, checked, not ruled — SHIPPED 0.2.4 (the check); OPEN (the rule)
+
+RULING SOUGHT (owner, 2026-12-16): "recommend standard behavior". The
+recommendation given that morning was "keep what it does now, which is
+the standard: on five cases the built-in kernels give exactly what
+LAPACK gives". The reference check then approved ("yes, build") is what
+showed the recommendation to rest on too few cases.
+MEASURED (720 systems and inverses with inf in A or b, sizes 2 to 10,
+nine seeds, against numpy's LAPACK):
+  OpenBLAS backend     LAPACK's answer, entry for entry, 720 of 720.
+  built-in kernels     LAPACK's answer in 616 to 652; nan in every entry
+                       in the other 68 to 104. Never a third thing.
+  inf in b only, or a whole row of inf: LAPACK's answer on both.
+WHY THEY DIFFER. LAPACK scales a pivot column by the pivot's reciprocal
+(1 / inf = 0, so multipliers are 0 and the inf stays where it was); the
+built-in kernel's row operations divide, and inf / inf is nan, which the
+back substitution carries everywhere. Not verified line by line: this is
+the reading of the two codes, and the all-or-nothing pattern fits it.
+WHAT "STANDARD" IS. LAPACK does not define the result either: once a nan
+arises inside its elimination, the next pivot is whatever the BLAS's
+idamax makes of a nan, which differs between BLAS builds. SciPy refuses
+inf outright (check_finite); MATLAB and Julia return what their LAPACK
+returns.
+THE CHECK (tests/ref_singular.py, part 8) holds what is true now: on
+OpenBLAS, LAPACK's answer wherever LAPACK's own has no nan in it, and a
+count of the rest; on the built-in kernels, LAPACK's answer or nan
+throughout, with the share of nan bounded at twice what was measured (a
+planted "inf gives nan everywhere" is 314 of 720 and fails).
+THE RULE, for the owner. Three candidates:
+  (a) nan in every entry of the answer when A holds an inf, on every
+      backend: one line, the same as the nan ruling, and the only one
+      that is the same on every machine. Loses [2, 0; 0, inf] \ [1; 1] =
+      [0.5; 0].
+  (b) the built-in kernels rewritten to LAPACK's order of operations: a
+      kernel change (rounding of every solve moves in the last digit; the
+      benchmark and 0.1.92's references rerun), and still BLAS-dependent
+      where a nan arises.
+  (c) leave it: documented, measured, checked.
+Recommended: (a).

@@ -152,12 +152,24 @@ compiled.
     took 0.16.
   The sparse solver is not covered: it refuses an exactly zero pivot and
   nothing else.
-- **`inf` inside a matrix: what elimination makes of it.**
-  `[1, 2; 1/0, 4] \ [1; 1]` is `[-0; 0.5]` and `[1, 2; 3, 1/0] \ [1; 1]`
-  is `[nan; -0]`. Neither is refused and neither is checked: no scaling
-  mends an infinite entry, and no ruling says what the answer should be.
-  (`nan` is ruled: every entry of the answer is nan.) The ends of the
-  number format fail the same quiet way. Rows more than about 300 orders
+- **`inf` inside a matrix: what elimination makes of it, which depends
+  on the backend.** `[1, 2; 1/0, 4] \ [1; 1]` is `[-0; 0.5]` and `[1, 2;
+  3, 1/0] \ [1; 1]` is `[nan; -0]`. Neither is refused: no scaling mends
+  an infinite entry, and no ruling says what the answer should be (`nan`
+  is ruled: every entry of the answer is nan). Measured at 0.2.4 on 720
+  systems and inverses, nine times over (`tests/ref_singular.py`, part
+  8): with OpenBLAS the answer is LAPACK's every time (numpy's, entry for
+  entry). On the built-in kernels it is LAPACK's in 86 to 91 of a
+  hundred and nan in every entry in the rest (never anything else):
+  their row operations divide by the pivot where LAPACK multiplies by
+  its reciprocal, and `inf / inf` spreads. An `inf` in `b` alone, or a
+  whole row of `inf`, gives LAPACK's answer on both. Once a nan has
+  arisen during LAPACK's own elimination, which row it pivots on next
+  is the BLAS's choice, so "LAPACK's answer" is itself not one thing
+  across machines. Two rules would make it one: nan in every entry (as
+  for nan), or the built-in kernels rewritten to LAPACK's order of
+  operations. Neither is ruled. The ends of the number format fail the
+  same quiet way. Rows more than about 300 orders
   of magnitude apart: the multiplier that eliminates the small row
   underflows to zero. Subnormal entries: `[1e-310, 0; 0, 2e-310] \
   [1e-310; 1e-310]` is `[1; 0.5]` on the built-in kernels and `[nan; inf]`

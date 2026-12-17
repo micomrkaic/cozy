@@ -1286,3 +1286,17 @@ Law. When several changes cure one symptom, each needs a test that only
 it can pass: plant each defect alone, and where a plant survives, the
 measure that separates it (here an iteration count) becomes the check,
 with its limit set from a measurement and not from the code's own cap.
+
+### Trap: five cases, and "exactly" (0.2.4)
+
+Asked what a matrix with an inf in it should give, the answer was "keep
+what it does now, which is the standard", on the strength of five
+systems where the built-in kernels and numpy agreed. The reference check
+written afterwards ran 720: the built-in kernels return nan in every
+entry for one in ten of them, where LAPACK returns numbers. The same day
+as "one seed, one machine", and the same mistake at a smaller size.
+
+Law. A recommendation to the owner is a claim like any other. Before
+"it already does the standard thing" is said, the check that would be
+written to hold it is written and run; five agreeing cases are where
+that check starts.
