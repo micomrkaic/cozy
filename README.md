@@ -119,7 +119,7 @@ make BACKEND=accelerate    # Apple Accelerate on macOS
 
 `buildinfo().backend` reports which backend a binary carries. The same
 goldens pass on each. What they cost is recorded: `bench/baseline.json`
-holds the time of 40 cases on tier0 and on OpenBLAS (0.2.0, two-core
+holds the time of 40 cases on tier0 and on OpenBLAS (0.2.5, two-core
 x86-64), and `make bench` times them again and compares. `eig(rand(300))`
 takes 0.30 s on tier0 and 0.04 s on OpenBLAS, a 300 x 300 product 5.2 ms
 and 1.1 ms; the interpreter, the packages and whole-array arithmetic cost
@@ -171,7 +171,7 @@ recipe is in PLAYBOOK.md).
 ```sh
 make test        # goldens + verified transcripts + doc lattice; the verdict is the exit code
 make test-asan   # the same corpus under ASan/UBSan; fails on any leak
-make refs        # the reference scripts (21): against numpy, scipy, pandas, sympy, ArviZ, statsmodels, linearmodels, Dynare
+make refs        # the reference scripts (22): against numpy, scipy, pandas, sympy, ArviZ, statsmodels, linearmodels, Dynare
 make bench       # 38 timings, compared with the recorded baseline for this backend
 ```
 

@@ -150,8 +150,8 @@ compiled.
     50 x 50 one 21 microseconds, not 32. The smallest pay: a 5 x 5 solve
     takes 0.54 microseconds where it took 0.41, a 2 x 2 one 0.28 where it
     took 0.16.
-  The sparse solver is not covered: it refuses an exactly zero pivot and
-  nothing else.
+  The sparse solve applies the same rule since 0.2.5, by other means:
+  see "The sparse direct solve" below.
 - **`inf` inside a matrix: what elimination makes of it, which depends
   on the backend.** `[1, 2; 1/0, 4] \ [1; 1]` is `[-0; 0.5]` and `[1, 2;
   3, 1/0] \ [1; 1]` is `[nan; -0]`. Neither is refused: no scaling mends
@@ -252,8 +252,34 @@ compiled.
   nonzeros are scattered at random fills in under ANY ordering: 20000
   unknowns with three entries a row took 145 s here and 37 to 104 s in
   SuperLU; that is `cg` territory. `lu(S)` costs about twice `S \ b`
-  (it builds the factors as values). There is no sparse Cholesky, no
-  condition estimate, and the right-hand side is dense.
+  (it builds the factors as values). There is no sparse Cholesky, and
+  the right-hand side is dense.
+- **`S \ b` refuses a sparse matrix that is singular to working
+  precision, by an estimate** (0.2.5). The rule is the dense one, but a
+  sparse matrix cannot afford the dense test's QR: the solve reads how
+  much the right-hand sides and one probe grew, and for a suspect pushes
+  that up with three steps of inverse iteration on the factors it has.
+  Everything it finds is a lower bound on the number the dense rule
+  reads, so it never refuses a matrix `dense(S) \ b` would answer; it
+  could answer one the dense solve would refuse. Measured against the
+  dense solve on seven sets of matrices (`tests/ref_spsingular.py`): of
+  188 singular before rounding, refused 188 each time; of 167 at the line
+  (a tridiagonal matrix shifted to within 1e-9 to 1e-17 of an
+  eigenvalue), decided as the dense solve decides, 167; of 55 to 59 built
+  so that the probe cannot see the null direction, all refused (the
+  caller's right-hand side sees it). The refusal names the column that
+  weighs most in the dependency, where the dense one names the first
+  dependent column when it can: `[0.1, 0.2, 0.3; 0.4, 0.5, 0.6; 0.7,
+  0.8, 0.9]` is "column 2" sparse and "column 3" dense, both true.
+  `lu(S)` does not test: it returns the factors. The cost is one more
+  pair of triangular solves and two passes over the matrix: 0.6 ms on a
+  tridiagonal system of 20000 unknowns that took 1.9 (the worst case, a
+  solve that is nearly free), 0.5 ms on a 60 x 60 grid that takes 12.
+- **A matrix or column literal of about 70,000 rows crashes Cozy**
+  (found at 0.2.5, not fixed): `[1.5; 1.5; ...]` with 50,625 rows is
+  read, with 70,000 the process dies with a segmentation fault, on
+  0.2.4 as well. Data of that size comes from `readcsv`, `zeros` and
+  assignment, not from a literal, which is how it went unseen.
 - **`eigs` finds a few eigenvalues at the edge of the spectrum, or near a
   shift.** Interior eigenvalues need the shift (which factors `A - sigma
   I`; a complex shift needs a dense matrix). A matrix that is not symmetric

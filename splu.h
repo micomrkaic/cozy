@@ -20,6 +20,9 @@ typedef struct {
 int  splu_factor(uint32_t n, const uint32_t *rowptr, const uint32_t *colind, const double *vals, SpLU *F);
 /* Solve A x = b in place: b (n entries) becomes x; work has n entries. */
 void splu_solve(const SpLU *F, double *b, double *work);
+/* A' y = b, in place: the transposed system from the same factors (0.2.5, for the
+ * estimate of the inverse's norm). */
+void splu_solve_t(const SpLU *F, double *b, double *work);
 void splu_free(SpLU *F);
 
 #endif

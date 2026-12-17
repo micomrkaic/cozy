@@ -247,3 +247,24 @@ void splu_solve(const SpLU *F, double *b, double *w)
     }
     for (uint32_t k = 0; k < n; k++) b[F->q[k]] = w[k];
 }
+
+/* A' y = b from the factors of A. P A Q = L U, so A' = Q U' L' P: undo Q,
+ * solve with U' (lower triangular; U is stored by columns with its diagonal
+ * last, so column j of U is row j of U'), then with L' (upper, unit
+ * diagonal first), and undo P. */
+void splu_solve_t(const SpLU *F, double *b, double *w)
+{
+    uint32_t n = F->n;
+    for (uint32_t k = 0; k < n; k++) w[k] = b[F->q[k]];
+    for (uint32_t j = 0; j < n; j++) {                         /* U' s = Q' b */
+        double s = w[j];
+        for (uint32_t p = F->Up[j]; p + 1 < F->Up[j + 1]; p++) s -= F->Ux[p] * w[F->Ui[p]];
+        w[j] = s / F->Ux[F->Up[j + 1] - 1];
+    }
+    for (uint32_t j = n; j-- > 0; ) {                          /* L' r = s */
+        double s = w[j];
+        for (uint32_t p = F->Lp[j] + 1; p < F->Lp[j + 1]; p++) s -= F->Lx[p] * w[F->Li[p]];
+        w[j] = s;
+    }
+    for (uint32_t k = 0; k < n; k++) b[F->p[k]] = w[k];
+}

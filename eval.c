@@ -10884,6 +10884,61 @@ static void sp_rhs(Interp *I, Value B, uint32_t n, const char *who)
         runtime_error(I, "%s: dimensions disagree: the matrix is %ux%u and the right-hand side has %u rows",
                       who, n, n, as_arr(B)->rows);
 }
+/* 0.2.5: singular to working precision, for the sparse solve. The rule is
+ * the dense one (design entry 45): of the matrix scaled by powers of two,
+ * rows then columns, until each largest entry is in [1/2, 1), the inverse
+ * must not be as large as 1 / SOLVE_LINE. The dense test settles it with a
+ * QR of its own; a sparse matrix cannot afford one, so this one works from
+ * the factors it already has:
+ *   - the screen: how much the caller's own right-hand sides (up to
+ *     SOLVE_OWN) and one probe grew in the solve, in the scaled matrix's
+ *     terms. That is one extra pair of triangular solves. Growth within
+ *     SOLVE_ZONE of the line makes the matrix a suspect.
+ *   - for a suspect, the growth is pushed up by inverse iteration on S'S
+ *     (a solve and a transposed solve a step, at most three steps): it
+ *     converges on ||S^-1||_2 from below.
+ * Every number so found is a LOWER bound on ||S^-1||_2, which is at most
+ * the Frobenius norm the dense rule reads. So a refusal here is one the
+ * dense rule makes too; an answer here may be one it would have refused,
+ * where the iteration had not arrived (tests/ref_sparse.py counts them).
+ * Not tested, as in the dense solve: a matrix with an inf in it, and one
+ * with a row or column whose scale is not an ordinary double. */
+static double sp_norm2(const double *v, uint32_t n)
+{
+    double s = 0.0;
+    for (uint32_t i = 0; i < n; i++) s += v[i] * v[i];
+    return sqrt(s);
+}
+/* The powers of two that scale S: rs for the rows, cs for the columns of
+ * the row-scaled matrix. false if some row or column cannot be scaled. */
+static bool sp_scales(const SpObj *S, double *rs, double *cs)
+{
+    uint32_t n = S->rows;
+    const double *a = (const double *)S->vals;
+    for (uint32_t j = 0; j < n; j++) cs[j] = 0.0;
+    for (uint32_t i = 0; i < n; i++) {
+        double big = 0.0;
+        for (uint32_t p = S->rowptr[i]; p < S->rowptr[i + 1]; p++) { double v = fabs(a[p]); if (!(v <= big)) big = v; }
+        if (!solve_pow2(big, &rs[i])) return false;
+        double r = 1.0 / rs[i];
+        for (uint32_t p = S->rowptr[i]; p < S->rowptr[i + 1]; p++) {
+            double v = fabs(a[p]) * r;
+            if (v > cs[S->colind[p]]) cs[S->colind[p]] = v;
+        }
+    }
+    for (uint32_t j = 0; j < n; j++) if (!solve_pow2(cs[j], &cs[j])) return false;
+    return true;
+}
+/* x <- S^-1 x for the scaled matrix S = R A C, R = 1/rs, C = 1/cs: A^-1 of
+ * (rs .* x), then cs .* that. Returns the 2-norm of the result. */
+static double sp_scaled_solve(const SpLU *F, const double *rs, const double *cs, double *x, double *w)
+{
+    uint32_t n = F->n;
+    for (uint32_t i = 0; i < n; i++) x[i] *= rs[i];
+    splu_solve(F, x, w);
+    for (uint32_t i = 0; i < n; i++) x[i] *= cs[i];
+    return sp_norm2(x, n);
+}
 static Value sp_solve(Interp *I, SpObj *S, Value B)
 {
     sp_square_real(I, S, "left division");
@@ -10896,14 +10951,84 @@ static Value sp_solve(Interp *I, SpObj *S, Value B)
     if (rc) runtime_error(I, "left division: out of memory");
     Value out = val_array(ELT_FLOAT, n, C);
     double *o = (double *)as_arr(out)->data;
-    double *col = malloc(((size_t)n + 1) * sizeof *col), *w = malloc(((size_t)n + 1) * sizeof *w);
-    if (!col || !w) abort();
+    double *buf = malloc((5 * (size_t)n + 5) * sizeof *buf);
+    if (!buf) abort();
+    double *col = buf, *w = buf + n + 1, *rs = w + n + 1, *cs = rs + n + 1, *y = cs + n + 1;
+    bool test = n > 0 && sp_scales(S, rs, cs);
+    double grew = 0.0;                                         /* the most a right-hand side grew, scaled */
     for (uint32_t c = 0; c < C; c++) {
+        double bn = 0.0;
         for (uint32_t i = 0; i < n; i++) col[i] = real_at(B, (size_t)i * C + c);
+        if (test && c < SOLVE_OWN) { for (uint32_t i = 0; i < n; i++) { double v = col[i] / rs[i]; bn += v * v; } bn = sqrt(bn); }
         splu_solve(&F, col, w);
         for (uint32_t i = 0; i < n; i++) o[(size_t)i * C + c] = col[i];
+        if (test && c < SOLVE_OWN && bn > 0.0 && isfinite(bn)) {
+            double xn = 0.0;
+            for (uint32_t i = 0; i < n; i++) { double v = col[i] * cs[i]; xn += v * v; }
+            xn = sqrt(xn) / bn;
+            if (!(xn <= grew)) grew = xn;
+        }
     }
-    free(col); free(w); splu_free(&F);
+    if (test) {
+        for (uint32_t i = 0; i < n; i++) y[i] = solve_probe(i, 0);
+        double pn = sp_norm2(y, n);
+        double g = sp_scaled_solve(&F, rs, cs, y, w) / pn;     /* y = S^-1 p */
+        if (!(g <= grew)) grew = g;
+        bool finite = isfinite(grew);
+#ifdef COZY_KIND_TRAP
+        /* The sanitizer build checks the transposed solve where it can be checked: on a matrix that is
+         * nowhere near singular, <A^-1 x, w> = <x, A^-T w> to rounding. The iteration below would not
+         * show a wrong splu_solve_t: any vector with a share of the null direction grows (0.2.5: four
+         * planted defects in it passed the reference). */
+        if (finite && grew < 1e6) {
+            double *t = malloc((3 * (size_t)n + 3) * sizeof *t);
+            if (!t) abort();
+            double *xa = t, *wa = t + n + 1, *za = wa + n + 1, lhs = 0.0, rhs = 0.0, sc = 0.0;
+            for (uint32_t i = 0; i < n; i++) { xa[i] = solve_probe(i, 1); wa[i] = solve_probe(i, 2); za[i] = wa[i]; }
+            double xn = sp_norm2(xa, n), wn = sp_norm2(wa, n);
+            splu_solve_t(&F, za, w);                               /* za = A^-T w */
+            rhs = 0.0; for (uint32_t i = 0; i < n; i++) rhs += xa[i] * za[i];
+            double zn = sp_norm2(za, n);
+            splu_solve(&F, xa, w);                                 /* xa = A^-1 x */
+            for (uint32_t i = 0; i < n; i++) lhs += xa[i] * wa[i];
+            sc = sp_norm2(xa, n) * wn + xn * zn;
+            if (!(fabs(lhs - rhs) <= 1e-7 * sc)) {
+                fprintf(stderr, "cozy trap: splu_solve_t is not the transpose of splu_solve: %g against %g (n = %u)\n", lhs, rhs, n);
+                abort();
+            }
+            free(t);
+        }
+#endif
+        if (!finite || grew * (SOLVE_LINE * SOLVE_ZONE) >= 1.0) {
+            /* a suspect: inverse iteration on S'S from the probe's solution */
+            for (int step = 0; finite && step < 3; step++) {
+                double yn = sp_norm2(y, n);
+                if (!(yn > 0.0) || !isfinite(yn)) { finite = isfinite(yn); break; }
+                for (uint32_t i = 0; i < n; i++) y[i] *= cs[i];             /* z = S^-T y = rs .* A^-T (cs .* y) */
+                splu_solve_t(&F, y, w);
+                for (uint32_t i = 0; i < n; i++) y[i] *= rs[i];
+                double zn = sp_norm2(y, n);
+                if (!(zn > 0.0) || !isfinite(zn)) { finite = isfinite(zn); break; }
+                for (uint32_t i = 0; i < n; i++) y[i] /= zn;                /* a unit vector */
+                double g2 = sp_scaled_solve(&F, rs, cs, y, w);              /* ||S^-1 x||, ||x|| = 1 */
+                if (!isfinite(g2)) { finite = false; break; }
+                bool more = g2 > 2.0 * grew;
+                if (g2 > grew) grew = g2;
+                if (!more) break;
+            }
+            if (!finite || 1.0 / grew <= SOLVE_LINE) {
+                uint32_t at = 0;
+                bool named = finite;
+                if (named) for (uint32_t i = 1; i < n; i++) if (fabs(y[i]) > fabs(y[at])) at = i;
+                free(buf); splu_free(&F); value_release(out);
+                if (named)
+                    runtime_error(I, "left division: the sparse matrix is singular to working precision: "
+                                     "column %u is a combination of the others", at + 1);
+                runtime_error(I, "left division: the sparse matrix is singular to working precision");
+            }
+        }
+    }
+    free(buf); splu_free(&F);
     return out;
 }
 /* A triangular factor stored by columns, as a sparse value (CSR). */

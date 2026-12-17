@@ -66,10 +66,11 @@ run_one() {
     fi
 
     if [[ $ASAN == 1 ]]; then                # memory-safety sweep only
-        if grep -qE 'AddressSanitizer|LeakSanitizer|runtime error:' "$errf"; then
+        # 'cozy trap:' is what a self-check compiled into the sanitizer build prints before it aborts (0.2.5)
+        if grep -qE 'AddressSanitizer|LeakSanitizer|runtime error:|cozy trap:|KINDTRAP' "$errf"; then
             failed=$((failed+1))
             printf '%sASAN%s %s\n      %s\n' "$RED" "$RST" "$file" "$input"
-            grep -E 'SUMMARY|ERROR|runtime error:' "$errf" | head -2 | sed 's/^/      /'
+            grep -E 'SUMMARY|ERROR|runtime error:|cozy trap:|KINDTRAP' "$errf" | head -2 | sed 's/^/      /'
         else passed=$((passed+1)); fi
         return
     fi

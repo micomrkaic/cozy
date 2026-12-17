@@ -2791,3 +2791,62 @@ THE RULE, for the owner. Three candidates:
       where a nan arises.
   (c) leave it: documented, measured, checked.
 Recommended: (a).
+
+## 51. Singular to working precision, for the sparse solve — SHIPPED 0.2.5
+
+RULING (owner, 2026-12-16): asked what was recommended for the sparse
+solver, which refused an exactly zero pivot and nothing else; to "the
+same rule as the dense solve, by a condition estimate from the factors",
+"yes, build".
+THE RULE is entry 45's: the matrix scaled by powers of two, rows then
+columns, until each largest entry is in [1/2, 1); refuse when one over
+the norm of its inverse is at most SOLVE_LINE (16 eps).
+THE MEANS differ. The dense solve settles a suspect with a QR of its
+own. Here:
+  screen   how much each of the caller's right-hand sides (up to 8) and
+           one fixed probe grew in the solve, in the scaled matrix's
+           terms: ||cs .* x|| / ||b ./ rs||. The probe costs one more
+           pair of triangular solves. Growth within SOLVE_ZONE (1e4) of
+           the line makes a suspect.
+  suspect  inverse iteration on S'S, from the probe's solution: a
+           transposed solve (new: splu_solve_t) and a solve a step, at
+           most three steps, stopping when the growth no longer doubles.
+           For a matrix with one small singular value it has arrived
+           after the first.
+  verdict  refuse when the largest growth seen reaches 1 / SOLVE_LINE.
+           The column named is the largest entry of the last iterate:
+           the column that weighs most in the dependency.
+ONE-SIDED BY CONSTRUCTION. Each growth is ||S^-1 x|| / ||x|| for some x:
+a lower bound on the 2-norm of the inverse, which is at most the
+Frobenius norm the dense rule reads. So what this refuses, the dense
+rule refuses. The reverse can fail (the iteration short of the norm, or
+the Frobenius norm above the 2-norm by several small singular values),
+and the reference counts it: none in seven sets.
+NOT COPIED from the dense solve: three probes (one, plus the caller's
+columns; a matrix built so that the one probe is blind is refused
+through the caller's column in 55 to 59 of 55 to 59), and the naming of
+the FIRST dependent column (that wants the QR).
+MEASURED COST. tridiagonal, 20000 unknowns: 2.5 ms where it was 1.9
+(scales and norms 0.16, the probe and its solve 0.39). A 60 x 60 grid:
+12.5 ms where it was 12.0. bench/baseline.json is recorded again.
+CHECKS. tests/ref_spsingular.py: every matrix goes to S \ b and to
+dense(S) \ b. Five parts: four families singular before rounding; four
+regular (rows and columns over 16 orders); the line, sampled 167 times
+between a distance of 1e-9 and 1e-17 from singular, 99 of them between
+1e-14 and 1e-16; a null direction the probe cannot see; one it sees a
+little of, with b in the range, which only the iteration can refuse.
+tests/128_sparse_singular.test: 15 goldens.
+PLANTED DEFECTS, and what they taught. Ten in the test itself: eight
+failed the reference or a golden at once. "The iteration is not run"
+failed by one case in 600, so part five was built to need it (56 of 56
+refused with it, 1 without). Four in the transposed solve passed
+everything, twice: the iteration does not need a correct transpose to
+work, only a vector with some share of the null direction, and nearly
+any wrong answer has one. A wrong transpose costs sharpness at the line
+(49 of 167 decided differently in the worst of the four, none in two of
+them), not refusals. So splu_solve_t is checked directly where a
+transpose can be: the sanitizer build takes, in every sparse solve of a
+matrix that is nowhere near singular, <A^-1 x, w> against <x, A^-T w>,
+and aborts on a difference ("cozy trap:"). The sanitizer run of the
+goldens did not count an abort as a failure (it looked for the
+sanitizers' own words); it does now, for this trap and for KINDTRAP.
