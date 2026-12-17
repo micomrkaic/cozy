@@ -2883,3 +2883,37 @@ out; fsolve's stop taken out): each fails through the suite. The first
 attempt at the first did not compile (a variable set and no longer
 read, which the build refuses), the old binary ran, and everything
 "passed": a planting harness stops when its plant does not build.
+
+## 47, continued. Stata's verdict — SHIPPED 0.2.7
+
+THE RUN. The owner ran est_check.do in Stata, 2026-12-17, and pasted the
+comparison: 101 numbers, 55 "disagree".
+READING IT. 52 of the 55 differ by 1e-8 to 1.6e-7, in every model, plain
+regress included: not a convention. The do-file read the CSV with import
+delimited and no asdouble, so the columns were float. MEASURED, not
+supposed: est_check.cz on the data rounded to float gives all 55 of
+Stata's printed numbers to 13 digits (worst 1.0e-12, the probit).
+The other three are the standard errors of ivregress with vce(cluster)
+and small, off by 0.84%: the ratio is sqrt(60 / 59) to nine digits. Stata
+uses (N - 1) / (N - k) G / (G - 1), regress's factor. est.cz had N / (N -
+k) G / (G - 1), from [R] ivregress as read at 0.2.1.
+WHAT 0.2.1 HAD IN HAND. linearmodels' clustered, debiased errors use
+regress's factor. Entry 47 says so, and set the comparison aside because
+it disagreed with the manual as read. It was right and the reading was
+not. The comparison is now made (40 checks, 6.2e-14).
+CONFIRMED. No factor on ivregress's robust, cluster and hac without
+small; n / (n - k) on robust and hac with small (hac was the other
+convention said to rest on the manual's silence); e'e / n and z; t on G -
+1; the first-stage F from r(singleresults); Sargan; newey; hc2, hc3;
+probit and vce(robust) with n / (n - 1).
+THE CHECK THAT STAYS. The 55 numbers are committed
+(tests/stata/est_check_stata_float.txt) and ref_est.py part 5 compares
+est.cz on float-rounded data with them at 1e-10. This is Stata's own
+output in the suite, without a second run. The do-file reads doubles
+now; a file of all 101 is compared when it is there.
+NOT DONE. The 46 numbers that agreed are not in the repository (the
+comparison printed only disagreements). The version of Stata is not
+recorded. Tightening probit's tolerances in the do-file was tried in
+this session and taken out: the defaults agreed to 1e-12.
+PLANT. 0.2.1's factor back: two goldens fail, and 123 checks of the
+reference (the formula, linearmodels, and three of Stata's numbers).

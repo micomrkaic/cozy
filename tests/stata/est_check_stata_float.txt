@@ -1,0 +1,69 @@
+# est_check_stata_float.txt: 55 numbers printed by Stata itself, 2026-12-17.
+#
+# The owner ran the first est_check.do (0.2.1) in Stata. That do-file read
+# est_check.csv without asdouble, so Stata held the columns as float, and
+# 55 of its 101 numbers differed from est.cz's by more than the 1e-8 the
+# comparison asks: these are those 55, as compare.py printed them (the
+# other 46 agreed and were not printed). Run on the same data rounded to
+# float, est.cz gives every one of them to the 13 digits shown, which
+# tests/ref_est.py part 5 checks on every run. They include the standard
+# errors of ivregress with vce(cluster) and small, the one convention
+# est.cz had wrong before 0.2.7.
+#
+# A file of all 101, in doubles, comes from the do-file as it is now:
+# est_check_stata.txt.
+regress b 1 1.254901912426e-01
+regress se 1 1.840976159696e-01
+regress se 2 1.127137511530e-01
+regress se 3 1.561849956255e-01
+regress_robust b 1 1.254901912426e-01
+regress_robust se 1 1.860627819556e-01
+regress_robust se 2 1.019052602335e-01
+regress_robust se 3 1.527306965218e-01
+regress_hc2 b 1 1.254901912426e-01
+regress_hc2 se 1 1.879598894705e-01
+regress_hc2 se 2 1.044843207196e-01
+regress_hc2 se 3 1.527766834599e-01
+regress_hc3 b 1 1.254901912426e-01
+regress_hc3 se 1 1.949814551031e-01
+regress_hc3 se 3 1.568858907946e-01
+regress_cluster b 1 1.254901912426e-01
+regress_cluster se 2 9.557674020843e-02
+newey3 b 1 1.254901912426e-01
+newey3 se 1 1.606818866147e-01
+newey3 se 2 1.065496655479e-01
+iv b 1 3.321632839231e-01
+iv se 1 2.003731381294e-01
+iv se 3 1.630053456578e-01
+iv rmse 1 1.249078109495e+00
+iv firstF 1 4.702090085445e+01
+iv_small b 1 3.321632839231e-01
+iv_small se 1 2.055785020601e-01
+iv_small se 3 1.672399559191e-01
+iv_small rmse 1 1.281527100405e+00
+iv_robust b 1 3.321632839231e-01
+iv_robust se 1 2.071356834439e-01
+iv_robust se 2 1.211014729987e-01
+iv_robust se 3 1.607134849208e-01
+iv_robust_small b 1 3.321632839231e-01
+iv_robust_small se 1 2.125167271578e-01
+iv_robust_small se 2 1.242474897023e-01
+iv_robust_small se 3 1.648885564169e-01
+iv_cluster b 1 3.321632839231e-01
+iv_cluster se 1 1.470723227166e-01
+iv_cluster se 2 1.377337099689e-01
+iv_cluster_small b 1 3.321632839231e-01
+iv_cluster_small se 1 1.562837450456e-01
+iv_cluster_small se 2 1.463602370273e-01
+iv_cluster_small se 3 2.439463769250e-01
+iv_hac3 b 1 3.321632839231e-01
+iv_hac3 se 1 1.759257013645e-01
+iv_hac3 se 2 1.251285941388e-01
+iv_hac3_small b 1 3.321632839231e-01
+iv_hac3_small se 1 1.804959611754e-01
+iv_hac3_small se 2 1.283792288132e-01
+probit b 1 8.008450471536e-01
+probit b 3 4.997579696224e-01
+probit_robust b 1 8.008450471536e-01
+probit_robust se 2 1.407434937519e-01
+probit_robust b 3 4.997579696224e-01

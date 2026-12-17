@@ -2,8 +2,10 @@
 *
 * est.cz follows Stata's conventions (regress, newey, ivregress 2sls, ml).
 * They were taken from the manuals and checked against formulas written
-* out in tests/ref_est.py, not against Stata: the project's sessions have
-* no Stata. This file closes that gap. In Stata, from tests/stata:
+* out in tests/ref_est.py; the project's sessions have no Stata. This file
+* is the check against Stata itself. Its first run (2026-12-17) confirmed
+* every convention but one, the cluster factor of ivregress with small,
+* corrected in 0.2.7. In Stata, from tests/stata:
 *
 *     do est_check.do
 *
@@ -16,7 +18,10 @@
 * is there.
 version 14
 clear all
-import delimited using est_check.csv, clear
+* asdouble: without it Stata holds the columns as float (set type's default), and its numbers
+* are those of the rounded data: the first run of this file differed from est.cz in the eighth
+* digit on 52 numbers (est_check_stata_float.txt)
+import delimited using est_check.csv, clear asdouble
 tsset t
 
 capture program drop putres

@@ -1,5 +1,50 @@
 # Cozy changelog
 
+## 0.2.7 — Stata's verdict on est.cz: one factor wrong, corrected
+
+The owner ran tests/stata/est_check.do in Stata (2026-12-17). Every
+convention est.cz took from the manuals at 0.2.1 is what Stata computes,
+but one.
+
+### Fixed
+- **`iv` with `cov = "cluster"` and `small = true` used the factor
+  `n / (n - k) * G / (G - 1)`; Stata's is `(n - 1) / (n - k) * G / (G -
+  1)`, as `regress`.** The standard errors were too large by
+  `sqrt(n / (n - 1))`: 0.84% at n = 60, 0.05% at n = 1000. Nothing else
+  in a result moves but what is computed from them (t, p, the
+  intervals). Without `small`, and for `ols`, nothing changes.
+
+### Confirmed by Stata, unchanged
+- `regress` (classical, robust, hc2, hc3, cluster), `newey`, `ivregress
+  2sls` (classical, robust, cluster, hac, and each with `small` but the
+  one above), the first-stage F, Sargan's statistic, `probit` and its
+  `vce(robust)`. Of the two conventions 0.2.1 listed as resting on the
+  manual's wording, "hac" with `small` (`n / (n - k)`) is right, and the
+  cluster factor with `small` was the wrong one.
+
+### Testing
+- **tests/stata/est_check_stata_float.txt: 55 numbers printed by Stata.**
+  The do-file of 0.2.1 read the data without `asdouble`, so Stata held
+  it as float, and 52 numbers that are right differed from est.cz's in the
+  eighth digit. On the data rounded to float, est.cz gives all 55 to the
+  13 digits Stata printed (worst 1.0e-12), and tests/ref_est.py part 5
+  now checks that on every run.
+- est_check.do reads doubles (`asdouble`). Its file of all 101 numbers,
+  est_check_stata.txt, is still to be made; the reference script says so
+  until it is there.
+- tests/ref_est.py: the cluster factor with `small` in the written-out
+  formula is Stata's, and linearmodels' clustered, debiased errors are
+  compared as well (40 checks, worst 6.2e-14). 0.2.1 had left that
+  comparison out because it disagreed with the manual as read.
+- One planted defect (0.2.1's factor back): two goldens and 123 checks
+  of the reference fail, three of them against Stata's own numbers.
+
+### Documentation
+- KNOWN_LIMITATIONS: the Estimation entry says what Stata confirmed; the
+  sentence on the ends of the number format has its own entry again.
+- CHARTER: the current-task paragraph no longer lists as approved what
+  has shipped.
+
 ## 0.2.6 — an inf in the matrix gives nan in every entry, on every backend
 
 Design entry 50, ruled. The owner's answer to "shall an inf in the

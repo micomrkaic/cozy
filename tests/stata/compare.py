@@ -12,7 +12,7 @@ def read(path):
     out = {}
     for line in open(path):
         p = line.split()
-        if len(p) == 4:
+        if len(p) == 4 and not line.startswith("#"):
             out[tuple(p[:3])] = float(p[3])
     return out
 

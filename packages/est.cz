@@ -29,7 +29,7 @@
 #     sigma^2 = e'e / n, no factor on "robust", "cluster" or "hac", and z
 #     statistics with p from the normal (df = inf). opts.small = true is
 #     ivregress's small: e'e / (n - k), the factor n / (n - k) ("robust",
-#     "hac") or n / (n - k) * G / (G - 1) ("cluster"), and t on n - k
+#     "hac") or (n - 1) / (n - k) * G / (G - 1) ("cluster"), and t on n - k
 #     (G - 1 with clusters). "hc0" and "hc1" are without and with the
 #     factor whatever small is. ivregress's hac without a lag count uses
 #     n - 2 lags; here the default is the one above.
@@ -49,7 +49,8 @@
 # Cross-checked against statsmodels and linearmodels, and against Stata's
 # formulas written out independently (tests/ref_est.py); see
 # tests/125_est.test. tests/stata/est_check.do runs the same regressions
-# in Stata itself.
+# in Stata itself; its first run (0.2.7) confirmed every convention here but
+# one, the cluster factor with small, which is corrected.
 
 load("packages/autodiff.cz")
 load("packages/optim.cz")
@@ -146,7 +147,8 @@ let es_meat = fn who, cov, S, h, n, k, opts, mode -> (
     assert(numel(g) == n, who + ": opts.cluster has " + str(numel(g)) + " labels for " + str(n) + " observations");
     let c = es_cluster(S, g);
     assert(c.G > 1, who + ": every observation is in one cluster");
-    let sc = if mode == 0 then c.G / (c.G - 1) * (n - 1) / (n - k) elseif mode == 1 then 1.0 else c.G / (c.G - 1) * n / (n - k) end;
+    # regress's factor, and ivregress's with small: Stata itself, 0.2.7 (the manual had been read as n / (n - k))
+    let sc = if mode == 1 then 1.0 else c.G / (c.G - 1) * (n - 1) / (n - k) end;
     {meat = c.meat, scale = sc, df = if mode == 1 then inf else c.G - 1 end, cov = cov}
   ) elseif cov == "hac" then (
     let L0 = es_opt(opts, "lags", floor(4 * (n / 100) ^ (2 / 9)));
