@@ -41,8 +41,10 @@ median(7)
 std([4])
 => 0
 # logicals count as 0/1 like sum
-format(8); std([2, 7, 4, 9, 3] > 3)
+format(8); std(float([2, 7, 4, 9, 3] > 3))
 => 0.54772256
+std([2, 7, 4, 9, 3] > 3)
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 # errors
 median([])
 => !empty data

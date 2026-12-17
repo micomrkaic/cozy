@@ -107,9 +107,11 @@ sumsq([3+4i, 1])
 sumsq(3+4i)
 => 25
 sumsq([true, true, false])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+sumsq(float([true, true, false]))
 => 2
 sumsq(true)
-=> 1
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 let f = fn t -> sumsq(t); dualeps(f([dual(3, 1); dual(4, 0)]))
 => 6
 sumsq("ab")

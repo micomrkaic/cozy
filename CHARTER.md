@@ -168,6 +168,15 @@ a long literal (entry 52), a review of the convergence tests of
 `minimize_box` and `minimize_con` (entry 53, which became a rewrite of
 the first and a rescaling of the second), and this document's heading.
 
+Three rulings of 2026-12-17, shipped or recorded at 0.2.9. The Bool rule
+is strict (entry 54): `sum`, `mean` and `cumsum` count a mask, and
+everything else that wants numbers refuses it and names `float`.
+`[inf] \ [1]` stays `[nan]`. And econometrics stops where est.cz is:
+"skip econometrics for now, we don't need it at this point". VAR, local
+projections, the bootstrap, fixed effects with clustered errors and GMM
+were proposed as a minimal set and are not to be built until the owner
+asks.
+
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in
 KNOWN_LIMITATIONS.md.

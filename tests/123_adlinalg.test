@@ -125,8 +125,12 @@ elt([4, 2; 2, 3] \ [dual(1, 1); 2])
 elt(chol([hdual(4, 1, 1), 2; 2, 3]))
 => "HDual"
 [true, false; false, true] \ [dual(1, 1); 2]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+float([true, false; false, true]) \ [dual(1, 1); 2]
 => [1+1eps; 2+0eps]
 [dual(2, 1), 0; 0, 1] \ [true; true]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+[dual(2, 1), 0; 0, 1] \ float([true; true])
 => [0.5-0.25eps; 1+0eps]
 [1, 0; 0, 1] \ [dual(1, 1); 2]
 => [1+1eps; 2+0eps]

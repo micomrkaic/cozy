@@ -456,7 +456,8 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
         return r;
     }
     if (!is_num(a) || !is_num(b))
-        runtime_error(I, "arithmetic on non-numbers (%s, %s)", type_name(a.kind), type_name(b.kind));
+        runtime_error(I, "arithmetic on non-numbers (%s, %s)%s", type_name(a.kind), type_name(b.kind),
+                      a.kind == VAL_BOOL || b.kind == VAL_BOOL ? ": float(x) makes numbers of a mask" : "");
 
     if (kind == AR_LDIV) { Value t = a; a = b; b = t; kind = AR_DIV; }   /* a\b == b/a */
 
@@ -598,7 +599,8 @@ static Value scalar_cmp(Interp *I, enum TokenKind op, Value a, Value b)
         }
     }
     if (!is_num(a) || !is_num(b))
-        runtime_error(I, "comparison on non-numbers (%s, %s)", type_name(a.kind), type_name(b.kind));
+        runtime_error(I, "comparison on non-numbers (%s, %s)%s", type_name(a.kind), type_name(b.kind),
+                      (a.kind == VAL_BOOL) != (b.kind == VAL_BOOL) ? ": float(x) makes numbers of a mask" : "");
 
     if ((a.kind == VAL_DUAL && b.kind == VAL_COMPLEX) ||
         (a.kind == VAL_COMPLEX && b.kind == VAL_DUAL))
@@ -1038,6 +1040,15 @@ static Value pack_array(Value *tmp, size_t n, uint32_t rows, uint32_t cols)
 
 /* The one shape error a textbook formula walks into: u' * u is a 1x1 ARRAY, and
    only true scalars broadcast. Every mismatch with a 1x1 side names the way out. */
+/* the Bool rule (0.2.9): see THE BOOL RULE above call_value */
+static bool is_mask(Value v)
+{
+    return v.kind == VAL_BOOL || (is_array(v) && as_arr(v)->elt == ELT_BOOL);
+}
+[[noreturn]] static void mask_refused(Interp *I, const char *who)
+{
+    runtime_error(I, "%s: expected numbers, got Bool (float(x) makes numbers of a mask)", who);
+}
 static const char *hint_1x1(uint32_t r1, uint32_t c1, uint32_t r2, uint32_t c2)
 {
     return ((r1 == 1 && c1 == 1) || (r2 == 1 && c2 == 1))
@@ -1472,6 +1483,7 @@ static Value bi_tapegrad(Interp *I, Value *args, uint32_t nargs)
 static Value matmul(Interp *I, Value a, Value b)
 {
     ArrObj *x = as_arr(a), *y = as_arr(b);
+    if (x->elt == ELT_BOOL || y->elt == ELT_BOOL) mask_refused(I, "matrix product");
     if (x->cols != y->rows)
         runtime_error(I, "matmul inner dimensions disagree: %ux%u * %ux%u%s",
                       x->rows, x->cols, y->rows, y->cols, hint_1x1(x->rows, x->cols, y->rows, y->cols));
@@ -2010,6 +2022,7 @@ static Value solve_all_nan(bool real, uint32_t n, uint32_t m)
 static Value mldivide(Interp *I, Value A, Value B)
 {
     ArrObj *a = as_arr(A), *b = as_arr(B);
+    if (a->elt == ELT_BOOL || b->elt == ELT_BOOL) mask_refused(I, "matrix division");
     if (a->elt == ELT_STRING || b->elt == ELT_STRING || a->elt == ELT_DATE || b->elt == ELT_DATE)
         runtime_error(I, "matrix division: expected numeric matrices, got %s elements",
                       elt_name(a->elt == ELT_STRING || a->elt == ELT_DATE ? a->elt : b->elt));
@@ -2212,6 +2225,7 @@ static Value mpow(Interp *I, Value base, Value e)
      * the accumulator and the identity exist (0.1.73: both were left behind) */
     if (b->elt == ELT_STRING || b->elt == ELT_DATE)
         runtime_error(I, "matrix power: expected a numeric matrix, got %s elements", elt_name(b->elt));
+    if (b->elt == ELT_BOOL) mask_refused(I, "matrix power");
     uint32_t n = b->rows;
     int64_t p = e.as.i;
 
@@ -2294,6 +2308,26 @@ Value decode_string(const char *s, uint32_t len)
 /* evaluator                                                           */
 /* ------------------------------------------------------------------ */
 
+/* THE BOOL RULE (0.2.9, design entry 54; the owner's ruling of 2026-12-17).
+ * A mask is counted by sum, mean and cumsum, and is a mask to whatever
+ * returns masks or positions (any, all, find, nnz, sort, order, argmax,
+ * min and max of a mask by itself, pick, indexing). Everything else that
+ * wants numbers refuses it and says how to make numbers: float(mask).
+ * Until 0.2.9 thirty-one builtins and the matrix product, power and divisions
+ * took a Bool as 1 or 0, most of them since the floor of 0.1.72 and by no
+ * decision.
+ *
+ * The builtins that refuse are a list (NO_MASK below), checked where every
+ * builtin is called; the operators refuse in their own functions. What holds
+ * the list complete is tests/bool_census.py, in make test: it calls every
+ * builtin and operator form with a mask and fails if one outside the three
+ * reads it as numbers. */
+static const char *const NO_MASK[] = {
+    "var", "std", "median", "quantile", "cov", "corr", "prod", "cumprod", "sumsq", "diff",
+    "norm", "det", "inv", "diag", "kron", "eig", "svd", "lu", "qr", "schur", "chol", "expm", "pinv", "rank",
+    "rcond", "nullspace", "fft", "ifft", "match", "hdual", "dual", "trace", "dot",
+};
+
 Value call_value(Interp *I, Value callee, Value *args, uint32_t n)
 {
     if (callee.kind == VAL_CLOSURE)
@@ -2302,6 +2336,9 @@ Value call_value(Interp *I, Value callee, Value *args, uint32_t n)
         BuiltinObj *b = as_blt(callee);
         if (n < b->min_arity || n > b->max_arity)
             runtime_error(I, "%s: wrong number of arguments (%u)", b->name, n);
+        if (b->no_mask)
+            for (uint32_t k = 0; k < n; k++)
+                if (is_mask(args[k])) mask_refused(I, b->name);
         return b->fn(I, args, n);
     }
     runtime_error(I, "value of type %s is not callable", type_name(callee.kind));
@@ -3691,6 +3728,7 @@ static Value bi_sum(Interp *I, Value *args, uint32_t n)
         return reduce_dim(I, as_arr(a), dim_arg(I, args[1], "sum"), val_int(0), fold_add);
     }
     if (is_num(a)) return value_retain(a);
+    if (a.kind == VAL_BOOL) return val_int(a.as.b ? 1 : 0);   /* a mask of one counts as a mask of many (0.2.9) */
     if (!is_array(a)) runtime_error(I, "sum: expected Array, got %s", type_name(a.kind));
     ArrObj *arr = as_arr(a);
     size_t nn = (size_t)arr->rows * arr->cols;
@@ -11948,6 +11986,8 @@ static Value bi_rem  (Interp *I, Value *a, uint32_t n) { (void)n; return map_bin
 static Value bi_min(Interp *I, Value *args, uint32_t n)
 {
     if (n == 2 && is_omit(args[1])) return omit_call(I, bi_min, args, n);   /* skip the missing */
+    if (n >= 3 && is_mask(args[0]))                   /* the dim form answers in numbers: of a mask that is all() (0.2.9) */
+        runtime_error(I, "min: along a dimension a mask has all(m, dim) (float(x) makes numbers of a mask)");
     if (n == 4) {                                     /* min(A, [], dim, "omit") */
         if (!is_omit(args[3])) runtime_error(I, "min: the fourth argument can only be \"omit\"");
         if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
@@ -11961,7 +12001,10 @@ static Value bi_min(Interp *I, Value *args, uint32_t n)
         if (as_arr(args[0])->elt == ELT_COMPLEX) runtime_error(I, "min: undefined for complex");
         return reduce_dim(I, as_arr(args[0]), dim_arg(I, args[2], "min"), val_null(), fold_min);
     }
-    if (n == 2) return map_binary(I, args[0], args[1], sc_min);
+    if (n == 2) {                                     /* a mask against numbers is a mix (0.2.9); two masks are not */
+        if (is_mask(args[0]) != is_mask(args[1])) mask_refused(I, "min");
+        return map_binary(I, args[0], args[1], sc_min);
+    }
     Value v = args[0];
     if (is_num(v)) return value_retain(v);
     if (!is_array(v)) runtime_error(I, "min: expected an array or number");
@@ -11992,6 +12035,8 @@ static Value bi_min(Interp *I, Value *args, uint32_t n)
 static Value bi_max(Interp *I, Value *args, uint32_t n)
 {
     if (n == 2 && is_omit(args[1])) return omit_call(I, bi_max, args, n);   /* skip the missing */
+    if (n >= 3 && is_mask(args[0]))
+        runtime_error(I, "max: along a dimension a mask has any(m, dim) (float(x) makes numbers of a mask)");
     if (n == 4) {                                     /* max(A, [], dim, "omit") */
         if (!is_omit(args[3])) runtime_error(I, "max: the fourth argument can only be \"omit\"");
         if (!(is_array(args[1]) && (size_t)as_arr(args[1])->rows * as_arr(args[1])->cols == 0))
@@ -12005,7 +12050,10 @@ static Value bi_max(Interp *I, Value *args, uint32_t n)
         if (as_arr(args[0])->elt == ELT_COMPLEX) runtime_error(I, "max: undefined for complex");
         return reduce_dim(I, as_arr(args[0]), dim_arg(I, args[2], "max"), val_null(), fold_max);
     }
-    if (n == 2) return map_binary(I, args[0], args[1], sc_max);
+    if (n == 2) {
+        if (is_mask(args[0]) != is_mask(args[1])) mask_refused(I, "max");
+        return map_binary(I, args[0], args[1], sc_max);
+    }
     Value v = args[0];
     if (is_num(v)) return value_retain(v);
     if (!is_array(v)) runtime_error(I, "max: expected an array or number");
@@ -13110,6 +13158,7 @@ static void cumulate_guarded(Interp *I, ArrObj *a, const Value *out, Arith op)
 static Value cumulate(Interp *I, Value v, Arith op, const char *name)
 {
     if (is_num(v)) return value_retain(v);
+    if (v.kind == VAL_BOOL && op == AR_ADD) return val_int(v.as.b ? 1 : 0);   /* cumsum of a mask of one (0.2.9) */
     if (!is_array(v)) runtime_error(I, "%s: expected an array or number", name);
     ArrObj *a = as_arr(v);
     Value out = val_array(a->elt == ELT_BOOL ? ELT_INT : a->elt, a->rows, a->cols);
@@ -13666,6 +13715,8 @@ static Value sc_max(Interp *I, Value a, Value b)
 static void def_builtin(EnvObj *e, const char *name, BuiltinFn fn, uint32_t lo, uint32_t hi)
 {
     Value b = val_builtin(name, fn, lo, hi);
+    for (size_t k = 0; k < sizeof NO_MASK / sizeof *NO_MASK; k++)
+        if (strcmp(name, NO_MASK[k]) == 0) as_blt(b)->no_mask = true;
     env_define(e, name, (uint32_t)strlen(name), b);
     value_release(b);
 }

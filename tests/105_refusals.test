@@ -31,7 +31,11 @@ corr([date(2026, 1, 1), date(2026, 2, 1)], [1.0, 2])
 => [2.33333, 2.33333, 2, 0.5]
 var([1.0, 2; 3, 5], 0, 1)
 => [2, 4.5]
-[median([true, false, true]), var([true, false])]
+median([true, false, true])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+var([true, false])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+[median(float([true, false, true])), var(float([true, false]))]
 => [1, 0.5]
 
 # --- quantile over a vector of p: p and the data are judged before the result ---
@@ -62,8 +66,10 @@ diff([date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1)])
 => [31, 28]
 diff([date(2026, 1, 1); date(2026, 1, 8)])
 => [7]
-[diff([1, 4, 9]), diff([true, false, true])]
-=> [3, 5, -1, 1]
+diff([1, 4, 9])
+=> [3, 5]
+diff([true, false, true])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 
 # --- hdual: array components are judged before the result ---
 hdual(["a", "b"], 2, 2)

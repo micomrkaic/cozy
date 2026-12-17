@@ -1,0 +1,87 @@
+# 0.2.9, design entry 54: THE BOOL RULE (the owner's ruling of 2026-12-17).
+# A mask is counted by sum, mean and cumsum; it is a mask to whatever returns masks or positions; everything
+# else that wants numbers refuses it and names float(). Until 0.2.9 thirty-one builtins and the matrix product,
+# power and divisions read it as 1 or 0, by no decision. tests/bool_census.py holds the rule for every builtin.
+#
+# counted
+let m = [3.5, -1, 2, 7] > 1; [sum(m), mean(m)]
+=> [3, 0.75]
+cumsum([true, true, false, true])
+=> [1, 2, 2, 3]
+let M = [true, false; true, true]; [sum(M, 1), sum(M, 2)']
+=> [2, 1, 1, 2]
+mean([true, false; true, true], 2)
+=> [0.5; 1]
+[sum(true), mean(false), sum([true, true], "omit")]
+=> [1, 0, 2]
+# a comparison of one number is a mask of one, and counts like any other (sum and cumsum refused it until 0.2.9)
+let x = 3.5; [sum(x > 1), mean(x > 1), cumsum(x > 1), sum(x > 9)]
+=> [1, 1, 1, 0]
+sum[k = 1:5] (k > 2)
+=> 3
+# a mask as a mask: what returns masks or positions
+let m = [false, true, true]; [any(m), all(m), max(m), min(m)]
+=> [true, false, true, false]
+[find([false, true, true]), nnz([false, true, true]), argmax([false, true, true]), order([true, false, true])]
+=> [2, 3, 2, 2, 2, 1, 3]
+sort([true, false, true])
+=> [false, true, true]
+[1.5, 2.5, 3.5][[true, false, true]]
+=> [1.5, 3.5]
+pick([true, false, true], [1, 2, 3], [9, 9, 9])
+=> [1, 9, 3]
+[any([true, false; false, false], 1), all([true, false; true, true], 1)]
+=> [true, false, true, false]
+max([true, false], [false, false])
+=> [true, false]
+# the door: float and int
+let x = [3.5; 1; 2]; x .* float(x > 1.5)
+=> [3.5; 0; 2]
+[max(float([true, false]), 0.5), float([true, true]) * [2; 3], norm(float([true, false, true]))^2]
+=> [1, 0.5, 5, 2]
+int([true, false]) + 1
+=> [2, 1]
+# refused: a mask mixed with numbers
+max([true, false], 0.5)
+=> !max: expected numbers, got Bool (float(x) makes numbers of a mask)
+min(2, true)
+=> !min: expected numbers, got Bool (float(x) makes numbers of a mask)
+max([true, false; true, true], [], 1)
+=> !max: along a dimension a mask has any(m, dim)
+min([true, false; true, true], [], 2)
+=> !min: along a dimension a mask has all(m, dim)
+[true, false] * [1.5; 2.5]
+=> !matrix product: expected numbers, got Bool (float(x) makes numbers of a mask)
+[1.5, 2.5] * [true; false]
+=> !matrix product: expected numbers, got Bool (float(x) makes numbers of a mask)
+[1.5, 2; 3, 4]' * [true; false]
+=> !matrix product: expected numbers, got Bool (float(x) makes numbers of a mask)
+[true, false; false, true] \ [1.5; 2]
+=> !matrix division: expected numbers, got Bool (float(x) makes numbers of a mask)
+[1.5, 2] / [true, false; false, true]
+=> !matrix division: expected numbers, got Bool (float(x) makes numbers of a mask)
+[2, 0; 0, 4] \ [true; false]
+=> !matrix division: expected numbers, got Bool (float(x) makes numbers of a mask)
+[true, false; false, true] ^ 2
+=> !matrix power: expected numbers, got Bool (float(x) makes numbers of a mask)
+[true, false] + 1
+=> !arithmetic on non-numbers (Bool, Int): float(x) makes numbers of a mask
+[true, false] == 1
+=> !comparison on non-numbers (Bool, Int): float(x) makes numbers of a mask
+"a" + 1
+=> !arithmetic on non-numbers (String, Int)
+# refused: every builtin on the list, by name (the census checks the list against the source)
+let m = [true, false; false, true]; let who = ["var", "std", "median", "prod", "cumprod", "sumsq", "diff", "norm", "det", "inv", "diag", "eig", "svd", "lu", "qr", "schur", "chol", "expm", "pinv", "rank", "rcond", "nullspace", "fft", "ifft", "trace"]; sum(map(fn k -> float(contains(try(fn -> eval(who[k] + "(m)")).error, who[k] + ": expected numbers, got Bool")), (1:numel(who))'))
+=> 25
+let m = [true, false; false, true]; let who = ["quantile", "cov", "corr", "kron", "match", "dot", "dual"]; sum(map(fn k -> float(contains(try(fn -> eval(who[k] + "(m, [0.5, 0.25; 1, 2])")).error, who[k] + ": expected numbers, got Bool")), (1:numel(who))'))
+=> 7
+[contains(try(fn -> kron([1, 2], [true, false])).error, "kron: expected numbers, got Bool"), contains(try(fn -> var([1.5, 2, 3], true)).error, "var: expected numbers"), contains(try(fn -> hdual(true, 1, 0, 0)).error, "hdual: expected numbers")]
+=> [true, true, true]
+# through a pipe, a map and a reduction the callee is the same builtin
+[true, false, true] |> prod
+=> !prod: expected numbers, got Bool
+prod[k = 1:3] (k > 1)
+=> !prod: expected numbers, got Bool
+# and what the mask was for is one word away
+let d = [2, 7, 4, 9, 3] > 3; [var(float(d)), median(float(d)), prod(float(d)), norm(float(d))^2, diff(float(d))]
+=> [0.3, 1, 0, 3, 1, 0, 0, -1]
