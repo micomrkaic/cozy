@@ -12,19 +12,30 @@
 # with table.cz's view). ols and iv add resid, fitted, sigma, r2, n, k, df;
 # mle adds loglik, grad, H, iters, converged, aic, bic.
 #
-# Conventions.
+# Conventions. The small-sample factors and the reference distributions
+# are Stata's (0.2.1): ols is regress and newey, iv is ivregress 2sls, mle
+# is ml.
 #   X is what you give it: put a column of ones in it for an intercept.
-#   Covariance (opts.cov), for ols and iv:
+#   Covariance (opts.cov), for ols:
 #     "classical"   sigma^2 inv(X'X), sigma^2 = e'e / (n - k). The default.
 #     "robust"      heteroskedasticity-robust, HC1 (the n / (n - k) factor);
-#                   "hc0", "hc1", "hc2", "hc3" by name (iv: hc0 and hc1).
+#                   "hc0", "hc1", "hc2", "hc3" by name.
 #     "cluster"     with opts.cluster = a column of group labels; the factor
 #                   is G / (G - 1) * (n - 1) / (n - k), and t uses G - 1.
-#     "hac"         Newey-West, Bartlett weights, opts.lags (default
-#                   floor(4 (n / 100)^(2/9))), no small-sample factor. ols only.
+#     "hac"         Newey-West, Bartlett weights 1 - j / (lags + 1), the
+#                   n / (n - k) factor: newey y x, lag(lags). opts.lags
+#                   defaults to floor(4 (n / 100)^(2/9)); newey has no default.
+#   and for iv, as ivregress does it:
+#     sigma^2 = e'e / n, no factor on "robust", "cluster" or "hac", and z
+#     statistics with p from the normal (df = inf). opts.small = true is
+#     ivregress's small: e'e / (n - k), the factor n / (n - k) ("robust",
+#     "hac") or n / (n - k) * G / (G - 1) ("cluster"), and t on n - k
+#     (G - 1 with clusters). "hc0" and "hc1" are without and with the
+#     factor whatever small is. ivregress's hac without a lag count uses
+#     n - 2 lags; here the default is the one above.
 #   Weights: opts.w, a column of positive weights (ols and iv).
-#   p-values are two-sided, from Student's t with df for ols and iv and from
-#   the normal for mle.
+#   p-values are two-sided, from Student's t with df for ols, from the
+#   normal for iv (t with small) and for mle.
 #   Regressors that are not independent are refused, and the one that is a
 #   combination of the others is named. So is a parameter the likelihood
 #   does not identify. nan in the data is refused: drop the rows first.
@@ -32,10 +43,13 @@
 #   one entry an observation. It must flow dual numbers (the gradient and
 #   the Hessian are exact). opts.cov is "hessian" (the default: the inverse
 #   of minus the Hessian), "opg" (outer product of the scores) or "robust"
-#   (the sandwich); the last two need the column form.
+#   (the sandwich, times n / (n - 1) as ml's vce(robust)); the last two
+#   need the column form.
 #
-# Cross-checked against statsmodels and linearmodels (tests/ref_est.py); see
-# tests/125_est.test.
+# Cross-checked against statsmodels and linearmodels, and against Stata's
+# formulas written out independently (tests/ref_est.py); see
+# tests/125_est.test. tests/stata/est_check.do runs the same regressions
+# in Stata itself.
 
 load("packages/autodiff.cz")
 load("packages/optim.cz")
@@ -111,22 +125,29 @@ let es_cluster = fn S, g -> (
 )
 
 # internal: the middle of a sandwich for scores S = X .* e (n by k).
-# Returns {meat, scale, df, cov}.
-let es_meat = fn who, cov, S, h, n, k, opts -> (
-  if (cov == "hc0") then {meat = S' * S, scale = 1.0, df = n - k, cov = cov}
-  elseif (cov == "robust") || (cov == "hc1") then {meat = S' * S, scale = n / (n - k), df = n - k, cov = "hc1"}
+# Returns {meat, scale, df, cov}. The small-sample factors and the
+# reference distribution are Stata's, by mode: 0 is ols (regress and
+# newey: factors always, t), 1 is iv (ivregress: no factor, z), 2 is iv
+# with small = true (ivregress, small: factors, t).
+let es_meat = fn who, cov, S, h, n, k, opts, mode -> (
+  let dfr = if mode == 1 then inf else n - k end;
+  let adj = if mode == 1 then 1.0 else n / (n - k) end;
+  if (cov == "hc0") then {meat = S' * S, scale = 1.0, df = dfr, cov = cov}
+  elseif (cov == "hc1") then {meat = S' * S, scale = n / (n - k), df = dfr, cov = cov}
+  elseif (cov == "robust") then {meat = S' * S, scale = adj, df = dfr, cov = if mode == 0 then "hc1" else cov end}
   elseif (cov == "hc2") || (cov == "hc3") then (
     assert(numel(h) == n, who + ": cov = \"" + cov + "\" is for ols; use \"robust\"");
     let d = if cov == "hc2" then sqrt(1 - h) else 1 - h end;
     let Sd = S ./ (d * ones(1, k));
-    {meat = Sd' * Sd, scale = 1.0, df = n - k, cov = cov}
+    {meat = Sd' * Sd, scale = 1.0, df = dfr, cov = cov}
   ) elseif cov == "cluster" then (
     assert(any(fields(opts) == "cluster"), who + ": cov = \"cluster\" needs opts.cluster, a column of group labels");
     let g = reshape(opts.cluster, numel(opts.cluster), 1);
     assert(numel(g) == n, who + ": opts.cluster has " + str(numel(g)) + " labels for " + str(n) + " observations");
     let c = es_cluster(S, g);
     assert(c.G > 1, who + ": every observation is in one cluster");
-    {meat = c.meat, scale = c.G / (c.G - 1) * (n - 1) / (n - k), df = c.G - 1, cov = cov}
+    let sc = if mode == 0 then c.G / (c.G - 1) * (n - 1) / (n - k) elseif mode == 1 then 1.0 else c.G / (c.G - 1) * n / (n - k) end;
+    {meat = c.meat, scale = sc, df = if mode == 1 then inf else c.G - 1 end, cov = cov}
   ) elseif cov == "hac" then (
     let L0 = es_opt(opts, "lags", floor(4 * (n / 100) ^ (2 / 9)));
     assert((numel(L0) == 1) && (L0 >= 0) && (L0 < n) && (L0 == floor(L0)), who + ": opts.lags must be a whole number between 0 and n - 1");
@@ -136,7 +157,7 @@ let es_meat = fn who, cov, S, h, n, k, opts -> (
       let Gj = S[j + 1 : n, :]' * S[1 : n - j, :];
       M = M + (1 - j / (L + 1)) * (Gj + Gj')
     ) end;
-    {meat = M, scale = 1.0, df = n - k, cov = cov}
+    {meat = M, scale = adj, df = dfr, cov = cov}
   ) else error("{}: cov is \"classical\", \"robust\", \"hc0\" to \"hc3\", \"cluster\" or \"hac\", not \"{}\"", who, cov) end
 )
 
@@ -154,7 +175,7 @@ let es_result = fn b, V, df, names, more -> (
 
 # internal: data and options checked and weighted: {y, X, n, k, names, sw}.
 let es_data = fn who, y, X, opts -> (
-  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names");
+  assert(kind(opts) == "Record", who + ": the options are a record with fields among cov, cluster, lags, w, names, small");
   let yc = es_col(y);
   let n = numel(yc);
   assert(size(X)[1] == n, who + ": y has " + str(n) + " observations and X has " + str(size(X)[1]) + " rows");
@@ -188,7 +209,7 @@ let ols = fn y, X, opts = {} -> (
   let s2 = sum(e .^ 2) / (n - k);
   let cov = es_opt(opts, "cov", "classical");
   let m = if cov == "classical" then {scale = s2, df = n - k, cov = cov}
-          else es_meat("ols", cov, d.X .* (e * ones(1, k)), sum(f.Q .^ 2, 2), n, k, opts) end;
+          else es_meat("ols", cov, d.X .* (e * ones(1, k)), sum(f.Q .^ 2, 2), n, k, opts, 0) end;
   let V = if cov == "classical" then s2 * f.XtXi else m.scale * (f.XtXi * m.meat * f.XtXi) end;
   let yw = d.y ./ d.sw; let wbar = sum(d.sw .* d.y) / sum(d.sw .^ 2);
   let tss = sum((d.y - d.sw * wbar) .^ 2);
@@ -204,12 +225,15 @@ let ols = fn y, X, opts = {} -> (
 # each regressor that is not in Z, the F statistic of the instruments that
 # are not regressors in its first stage (nan for the others); and overid:
 # Sargan's statistic {J, df, p}, with df the number of instruments beyond
-# the regressors. opts: cov ("classical", "robust", "hc0", "hc1",
-# "cluster"), w, names.
+# the regressors. The conventions are ivregress's: e'e / n and z unless
+# opts.small = true. opts: cov ("classical", "robust", "hc0", "hc1",
+# "cluster", "hac" with lags), small, w, names.
 # e.g. let z = [1; 2; 3; 4; 5; 6]; let x = [1; 3; 2; 5; 4; 7]; let r = iv(2 * x + 1, [ones(6, 1), x], [ones(6, 1), z]); max(abs(r.b' - [1, 2])) < 1e-9 %= true
 let iv = fn y, X, Z, opts = {} -> (
   let d = es_data("iv", y, X, opts);
   let n = d.n; let k = d.k;
+  let small = es_opt(opts, "small", false);
+  assert(kind(small) == "Bool", "iv: opts.small is true or false");
   assert(size(Z)[1] == n, "iv: Z has " + str(size(Z)[1]) + " rows for " + str(n) + " observations");
   let L = size(Z)[2];
   assert(L >= k, "iv: " + str(L) + " instruments for " + str(k) + " regressors; at least as many instruments as regressors are needed");
@@ -219,10 +243,10 @@ let iv = fn y, X, Z, opts = {} -> (
   let Xh = zf.Q * (zf.Q' * d.X);                       # first-stage fits
   let f = es_fit("iv (after the first stage)", "regressor", d.y, Xh, d.names);
   let e = d.y - d.X * f.b;                             # with X itself
-  let s2 = sum(e .^ 2) / (n - k);
+  let s2 = sum(e .^ 2) / (if small then n - k else n end);
   let cov = es_opt(opts, "cov", "classical");
-  let m = if cov == "classical" then {scale = s2, df = n - k, cov = cov}
-          else es_meat("iv", cov, Xh .* (e * ones(1, k)), [], n, k, opts) end;
+  let m = if cov == "classical" then {scale = s2, df = if small then n - k else inf end, cov = cov}
+          else es_meat("iv", cov, Xh .* (e * ones(1, k)), [], n, k, opts, if small then 2 else 1 end) end;
   let V = if cov == "classical" then s2 * f.XtXi else m.scale * (f.XtXi * m.meat * f.XtXi) end;
   # first stages: which regressors are instruments already, and the F of the rest of Z for the others
   let rx = d.X - Xh;
@@ -244,7 +268,7 @@ let iv = fn y, X, Z, opts = {} -> (
   es_result(f.b, V, m.df, d.names,
             {resid = e ./ d.sw, fitted = yw - e ./ d.sw, sigma = sqrt(s2),
              r2 = 1 - sum(e .^ 2) / sum((d.y - d.sw * wbar) .^ 2),
-             n = n, k = k, df = m.df, cov = m.cov, first = first, overid = over})
+             n = n, k = k, df = m.df, cov = m.cov, small = small, first = first, overid = over})
 )
 
 # internal: Newton steps on the exact Hessian from x0, each accepted when it
@@ -312,7 +336,7 @@ let mle = fn f, x0, opts = {} -> (
     assert(per, "mle: cov = \"" + cov + "\" needs f to return a column, one entry an observation");
     let S = jacobian(fn th -> es_col(f(th)))(b);
     if cov == "opg" then inv(S' * S)
-    elseif cov == "robust" then Hi.value * (S' * S) * Hi.value
+    elseif cov == "robust" then (n / (n - 1)) * (Hi.value * (S' * S) * Hi.value)
     else error("mle: cov is \"hessian\", \"opg\" or \"robust\", not \"{}\"", cov) end) end;
   let more = {loglik = -o.fx, grad = -grad(nll)(b), H = H, iters = o.iters, converged = o.converged, k = k, cov = cov};
   let more2 = if per then setfield(setfield(setfield(more, "n", n), "aic", 2 * k + 2 * o.fx), "bic", k * log(n) + 2 * o.fx) else more end;

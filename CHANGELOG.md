@@ -1,5 +1,66 @@
 # Cozy changelog
 
+## 0.2.1 — est.cz follows Stata's conventions
+
+Design entry 47. The owner's ruling on the two conventions 0.2.0
+reported: "make compatible with stata".
+
+### Changed (numbers move)
+- **`iv` is `ivregress 2sls`.** The variance divides by `n`, the
+  statistics are z with p from the normal (`r.df` is `inf`), and
+  "robust" and "cluster" carry no small-sample factor. 0.2.0 used `n - k`
+  and t throughout. `iv(y, X, Z, {small = true})` is `ivregress ...,
+  small`: `n - k`, t, `n / (n - k)` on "robust", `n / (n - k) * G / (G -
+  1)` and t on `G - 1` with clusters; for "classical" and "robust" that
+  is what 0.2.0 returned. `r.sigma` follows (`e'e / n` unless small), and
+  `r.small` says which.
+- **"hac" in `ols` is `newey`**: multiplied by `n / (n - k)`. 0.2.0 had no
+  factor.
+- **`mle` with `cov = "robust"` is `ml`'s `vce(robust)`**: the sandwich
+  times `n / (n - 1)`.
+
+### Added
+- "hac" in `iv` (`lags`), as `ivregress ..., vce(hac bartlett #)`.
+- tests/stata/: `est_check.do` runs 16 regressions in Stata on a
+  committed data set and writes 101 numbers; `est_check.cz` prints the
+  same from est.cz; `compare.py` compares. `tests/ref_est.py` compares
+  with Stata's file whenever it is in the repository, and says "NOT
+  COMPARED" until then.
+
+### Testing
+- tests/ref_est.py: Stata's formulas from [R] ivregress, [TS] newey and
+  [P] _robust written out in numpy; all eight `iv` covariances (four
+  kinds, with and without small), their p-values and degrees of freedom,
+  on 40 data sets; linearmodels and statsmodels where they share the
+  convention. Worst disagreement 2.9e-13 on a standard error. Eleven
+  planted defects, one for each branch changed: all fail it.
+- tests/125_est.test: 91 goldens (77); four moved with the conventions.
+
+### Fixed (a test that depended on the machine, and a claim it had supported)
+- **tests/ref_singular.py failed on CI for this release**, on a part of
+  0.1.92 this release does not touch. Its matrices are random and built
+  with numpy's LAPACK, so they differ in the last digit between machines;
+  0.1.92 had run it with one seed on one machine. Run on other seeds
+  (`REF_SEED`), 8 of the first 12 failed. Three causes, none a wrong
+  answer by `\`: a residual bar that elimination does not promise when
+  rows are 16 orders apart (LAPACK's own residual misses it the same
+  way; the bar is now LAPACK's on the same system); counts of generated
+  cases with floors set at their value for one seed; and matrices that,
+  as stored, are at the line and may go either way. The last is a fact
+  about the rule and is in KNOWN_LIMITATIONS.md now: of 21,000 matrices
+  singular before rounding and made by a cancellation, 16 were answered.
+  The script agrees on seeds 1 to 60, and the 20 planted defects of
+  0.1.92 were run against it again.
+- tests/run_refs.py prints a failing script's complaints, not only its
+  last line: on a CI runner the log file is gone with the machine.
+
+### Documentation
+- KNOWN_LIMITATIONS.md, "Estimation": the conventions are from Stata's
+  manuals and not yet from Stata, and which two rest on a manual's
+  wording; where est.cz differs on purpose; `wald`'s p-values under
+  1e-16 are 0, ruled as fine.
+- PLAYBOOK.md: one trap. CHARTER.md: the rulings of 2026-12-16.
+
 ## 0.2.0 — estimation: ols, iv and mle, with standard errors
 
 Design entry 46. The third of the three pieces the owner approved on

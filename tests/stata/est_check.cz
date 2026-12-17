@@ -1,0 +1,33 @@
+# est_check.cz: the regressions of est_check.do, by est.cz, printed in the
+# same lines. Run from the repository:  ./cozy tests/stata/est_check.cz > cozy.txt
+# and compare with Stata's file:  python3 tests/stata/compare.py est_check_stata.txt cozy.txt
+load("est")
+let t = readtable("tests/stata/est_check.csv");
+let n = numel(t.y);
+let X = [t.x1, t.x2, ones(n, 1)];
+let Z = [t.x1, t.z1, t.z2, ones(n, 1)];
+let out = fn name, r -> (for j = 1 : numel(r.b) do (print("{} b {} {:.12e}", name, j, r.b[j]); print("{} se {} {:.12e}", name, j, r.se[j])) end);
+out("regress", ols(t.y, X));
+out("regress_robust", ols(t.y, X, {cov = "robust"}));
+out("regress_hc2", ols(t.y, X, {cov = "hc2"}));
+out("regress_hc3", ols(t.y, X, {cov = "hc3"}));
+out("regress_cluster", ols(t.y, X, {cov = "cluster", cluster = t.g}));
+out("newey3", ols(t.y, X, {cov = "hac", lags = 3}));
+out("iv", iv(t.y, X, Z));
+out("iv_small", iv(t.y, X, Z, {small = true}));
+out("iv_robust", iv(t.y, X, Z, {cov = "robust"}));
+out("iv_robust_small", iv(t.y, X, Z, {cov = "robust", small = true}));
+out("iv_cluster", iv(t.y, X, Z, {cov = "cluster", cluster = t.g}));
+out("iv_cluster_small", iv(t.y, X, Z, {cov = "cluster", cluster = t.g, small = true}));
+out("iv_hac3", iv(t.y, X, Z, {cov = "hac", lags = 3}));
+out("iv_hac3_small", iv(t.y, X, Z, {cov = "hac", lags = 3, small = true}));
+let r = iv(t.y, X, Z);
+print("iv sargan 1 {:.12e}", r.overid.J);
+print("iv firstF 1 {:.12e}", r.first[2]);
+print("iv rmse 1 {:.12e}", r.sigma);
+print("iv_small rmse 1 {:.12e}", iv(t.y, X, Z, {small = true}).sigma);
+let d = 1.0 * t.d;
+let probit = fn th -> (let q = 2 * d - 1; log(norm.cdf(q .* (X * th), 0, 1)));
+out("probit", mle(probit, zeros(3, 1)));
+out("probit_robust", mle(probit, zeros(3, 1), {cov = "robust"}));
+print("probit ll 1 {:.12e}", mle(probit, zeros(3, 1)).loglik);

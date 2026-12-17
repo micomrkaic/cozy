@@ -21,6 +21,7 @@ Not run by `make test`: it needs numpy, statsmodels and linearmodels. `make refs
 
 Drives ./cozy (or $COZY); the verdict is the exit code.
 """
+import importlib.util
 import os
 import re
 import subprocess
@@ -31,6 +32,7 @@ import warnings
 import numpy as np
 import statsmodels.api as sm
 from linearmodels.iv import IV2SLS
+from scipy import stats
 
 COZY = os.environ.get("COZY", "./cozy")
 TMP = tempfile.mkdtemp(prefix="ref-est-")
@@ -88,6 +90,49 @@ def check(what, got, want, tol):
             print(f"  DISAGREE: {what}: off by {err:.2e} relative (allowed {tol:.0e}); got {got[:3]}, wanted {want[:3]}")
 
 
+def bartlett_meat(S, L):
+    """sum_t s_t s_t' plus the Bartlett-weighted autocovariances up to lag L, as [TS] newey writes it."""
+    M = S.T @ S
+    for j in range(1, L + 1):
+        Gj = S[j:].T @ S[:-j]
+        M += (1 - j / (L + 1)) * (Gj + Gj.T)
+    return M
+
+
+def newey_se(y, X, L):
+    n, k = X.shape
+    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    e = y - X @ b
+    A = np.linalg.inv(X.T @ X)
+    return np.sqrt(np.diag(n / (n - k) * A @ bartlett_meat(X * e[:, None], L) @ A))
+
+
+def ivregress(y, X, Z, cov, small, g=None, L=0):
+    """Stata's ivregress 2sls from [R] ivregress, Methods and formulas, written out: (b, se, df)."""
+    n, k = X.shape
+    Xh = Z @ np.linalg.lstsq(Z, X, rcond=None)[0]
+    A = np.linalg.inv(Xh.T @ X)
+    b = A @ Xh.T @ y
+    e = y - X @ b
+    df = n - k if small else np.inf
+    adj = n / (n - k) if small else 1.0
+    if cov == "classical":
+        return b, np.sqrt(np.diag(e @ e / (n - k if small else n) * A)), df
+    S = Xh * e[:, None]
+    if cov == "robust":
+        M = S.T @ S
+    elif cov == "hac":
+        M = bartlett_meat(S, L)
+    else:
+        labels = np.unique(g)
+        sums = np.array([S[g == c].sum(0) for c in labels])
+        M = sums.T @ sums
+        if small:
+            adj *= len(labels) / (len(labels) - 1)
+            df = len(labels) - 1
+    return b, np.sqrt(np.diag(adj * A @ M @ A)), df
+
+
 # ---- 1. ols -------------------------------------------------------------------
 jobs, refs = [], []
 for trial in range(60):
@@ -137,7 +182,8 @@ for (n, k, X, y, g, L, w), out in zip(refs, run(jobs)):
     check("ols V, robust is hc1", out["robust"], sm.OLS(y, X).fit(cov_type="HC1").cov_params(), 1e-7)
     check("ols se, cluster", out["cluster"], sm.OLS(y, X).fit(cov_type="cluster", cov_kwds={"groups": g}).bse, 1e-8)
     check("ols df, cluster", out["clusterdf"], len(np.unique(g)) - 1, 0)
-    check("ols se, hac", out["hac"], sm.OLS(y, X).fit(cov_type="HAC", cov_kwds={"maxlags": L}).bse, 1e-8)
+    check("ols se, hac", out["hac"], sm.OLS(y, X).fit(cov_type="HAC", cov_kwds={"maxlags": L, "use_correction": True}).bse, 1e-8)
+    check("ols se, hac (newey's formula)", out["hac"], newey_se(y, X, L), 1e-8)
     mw = sm.WLS(y, X, weights=w).fit()
     check("wls b", out["wb"], mw.params, 1e-9)
     check("wls se", out["wse"], mw.bse, 1e-9)
@@ -162,23 +208,59 @@ for trial in range(40):
     g[:G] = np.arange(G)
     X = np.column_stack([exog, endog])
     Z = np.column_stack([exog, inst])
+    L = int(rng.integers(0, 6))
     setup = f"let y = {lit(y[:, None])}; let X = {lit(X)}; let Z = {lit(Z)}; let g = {lit(g[:, None])}; let r = iv(y, X, Z)"
-    outs = {"b": "r.b", "se": "r.se", "first": "r.first", "J": "r.overid.J", "Jdf": "r.overid.df",
-            "rob": 'iv(y, X, Z, {cov = "robust"}).se', "clu": 'iv(y, X, Z, {cov = "cluster", cluster = g}).se'}
+    outs = {"b": "r.b", "first": "r.first", "J": "r.overid.J", "Jdf": "r.overid.df", "sigma": "r.sigma",
+            "sigma_small": "iv(y, X, Z, {small = true}).sigma"}
+    for cov, extra in (("classical", ""), ("robust", ""), ("cluster", ", cluster = g"), ("hac", f", lags = {L}")):
+        for small in ("false", "true"):
+            call = f'iv(y, X, Z, {{cov = "{cov}"{extra}, small = {small}}})'
+            outs[f"se {cov} {small}"] = call + ".se"
+            outs[f"p {cov} {small}"] = call + ".p"
+            outs[f"df {cov} {small}"] = call + ".df"
+    outs["hc0"] = 'iv(y, X, Z, {cov = "hc0", small = true}).se'
+    outs["hc1"] = 'iv(y, X, Z, {cov = "hc1"}).se'
     jobs.append((setup, outs))
-    refs.append((y, exog, endog, inst, g, kx, ke, kz))
-for (y, exog, endog, inst, g, kx, ke, kz), out in zip(refs, run(jobs)):
+    refs.append((y, exog, endog, inst, g, kx, ke, kz, L))
+for (y, exog, endog, inst, g, kx, ke, kz, L), out in zip(refs, run(jobs)):
     mod = IV2SLS(y, exog, endog, inst)
-    m = mod.fit(cov_type="unadjusted", debiased=True)
+    m = mod.fit(cov_type="unadjusted", debiased=False)
+    X = np.column_stack([exog, endog])
+    Z = np.column_stack([exog, inst])
+    n, k = X.shape
     check("iv b", out["b"], m.params, 1e-8)
-    check("iv se, classical", out["se"], m.std_errors, 1e-8)
-    check("iv se, robust", out["rob"], mod.fit(cov_type="robust", debiased=True).std_errors, 1e-7)
-    check("iv se, cluster", out["clu"], mod.fit(cov_type="clustered", clusters=g, debiased=True).std_errors, 1e-7)
+    # Stata's formulas, written out above, for all eight; linearmodels where it has the same convention
+    for cov in ("classical", "robust", "cluster", "hac"):
+        for small in (False, True):
+            key = f"{cov} {'true' if small else 'false'}"
+            b, se, df = ivregress(y, X, Z, cov, small, g, L)
+            check(f"iv se, {cov}{', small' if small else ''}", out["se " + key], se, 1e-7)
+            want_df = out["df " + key].item()
+            if not (want_df == df):
+                bad += 1
+                print(f"  DISAGREE: iv df, {key}: {want_df} for {df}")
+            tt = np.abs(b / se)
+            pp = 2 * stats.norm.sf(tt) if df == np.inf else 2 * stats.t.sf(tt, df)
+            check(f"iv p, {cov}{', small' if small else ''}", out["p " + key], pp, 1e-7)
+    check("iv se, classical (linearmodels)", out["se classical false"], m.std_errors, 1e-8)
+    check("iv se, classical, small (linearmodels)", out["se classical true"],
+          mod.fit(cov_type="unadjusted", debiased=True).std_errors, 1e-8)
+    check("iv se, robust (linearmodels)", out["se robust false"], mod.fit(cov_type="robust", debiased=False).std_errors, 1e-7)
+    check("iv se, robust, small (linearmodels)", out["se robust true"], mod.fit(cov_type="robust", debiased=True).std_errors, 1e-7)
+    check("iv se, hac (linearmodels)", out["se hac false"],
+          mod.fit(cov_type="kernel", kernel="bartlett", bandwidth=L, debiased=False).std_errors, 1e-7)
+    check("iv se, hc0", out["hc0"], ivregress(y, X, Z, "robust", False)[1], 1e-7)
+    check("iv se, hc1", out["hc1"], ivregress(y, X, Z, "robust", True)[1], 1e-7)
+    e = y - X @ m.params.to_numpy()
+    check("iv sigma", out["sigma"], np.sqrt(e @ e / n), 1e-8)
+    check("iv sigma, small", out["sigma_small"], np.sqrt(e @ e / (n - k)), 1e-8)
     f = out["first"].ravel()
     if not np.isnan(f[: 1 + kx]).all():
         bad += 1
         print("  DISAGREE: iv: an exogenous regressor was given a first-stage F")
-    check("iv first-stage F", f[1 + kx:], m.first_stage.diagnostics["f.stat"].to_numpy(), 1e-7)
+    # the F of the excluded instruments on (q, n - L): estat firststage's, and linearmodels' when debiased
+    check("iv first-stage F", f[1 + kx:],
+          mod.fit(cov_type="unadjusted", debiased=True).first_stage.diagnostics["f.stat"].to_numpy(), 1e-7)
     check("iv overid df", out["Jdf"], kz - ke, 0)
     if kz > ke:
         check("iv Sargan J", out["J"], m.sargan.stat, 1e-7)
@@ -219,7 +301,7 @@ for (kind, X, y), out in zip(refs, run(jobs)):
     check(f"mle bic ({kind})", out["bic"], m.bic, 1e-9)
     check(f"mle p ({kind})", out["p"], m.pvalues, 1e-6)
     check(f"mle se, robust ({kind})", out["rob"], model.fit(disp=0, method="newton", tol=1e-12, maxiter=200,
-                                                              cov_type="HC0").bse, 2e-6)
+                                                              cov_type="HC0").bse * np.sqrt(len(y) / (len(y) - 1)), 2e-6)
     S = model.score_obs(m.params)
     check(f"mle se, opg ({kind})", out["opg"], np.sqrt(np.diag(np.linalg.inv(S.T @ S))), 2e-6)
     check(f"mle se, f a single number ({kind})", out["tot"], m.bse, 2e-6)
@@ -277,7 +359,41 @@ for what in sorted(worst):
     print(f"  {what:<44} {made[what]:>4} checks, worst {worst[what]:.1e}")
 floors = {"ols b": 60, "ols se, cluster": 60, "ols se, hac": 60, "wls se": 60, "iv b": 40, "iv first-stage F": 40,
           "iv Sargan J": 10, "mle b (probit)": 8, "mle se, robust (poisson)": 8, "mle se, opg (logit)": 8,
-          "wald W": 30, "delta se": 30}
+          "wald W": 30, "delta se": 30, "ols se, hac (newey's formula)": 60,
+          "iv se, cluster, small": 40, "iv se, hac": 40, "iv se, hac, small": 40, "iv p, robust": 40,
+          "iv p, cluster, small": 40, "iv se, hac (linearmodels)": 40, "iv sigma": 40}
+# ---- 5. Stata itself, when its numbers are in the repository -------------------------
+# tests/stata/est_check.do writes est_check_stata.txt when somebody runs it in Stata;
+# est_check.cz prints the same lines from est.cz. Until the file is committed this
+# part says so and compares nothing: the conventions above are from the manuals.
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATA = os.path.join(HERE, "stata", "est_check_stata.txt")
+# loaded by path: tests/run_refs.py reads the imports at the top level as libraries the script needs
+_spec = importlib.util.spec_from_file_location("stata_compare", os.path.join(HERE, "stata", "compare.py"))
+stata_compare = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(stata_compare)
+mine = subprocess.run([COZY, os.path.join(HERE, "stata", "est_check.cz")], capture_output=True, text=True,
+                      cwd=os.path.dirname(HERE), timeout=600)
+cozy_file = os.path.join(TMP, "est_check_cozy.txt")
+with open(cozy_file, "w") as fh:
+    fh.write(mine.stdout)
+lines = stata_compare.read(cozy_file)
+if mine.returncode != 0 or len(lines) != 101:
+    bad += 1
+    print(f"  DISAGREE: tests/stata/est_check.cz printed {len(lines)} numbers, not 101: {mine.stderr[:300]}")
+if os.path.exists(STATA):
+    count, said = stata_compare.compare(stata_compare.read(STATA), lines)
+    for line in said:
+        bad += 1
+        print("  DISAGREE: Stata:", line)
+    if count < 101:
+        bad += 1
+        print(f"  DISAGREE: Stata's file has {count} numbers; est_check.do writes 101")
+    print(f"  Stata's own numbers: {count} compared")
+else:
+    print("  Stata's own numbers: NOT COMPARED (tests/stata/est_check_stata.txt is not in the repository; "
+          "run tests/stata/est_check.do in Stata to make it)")
+
 for what, floor in floors.items():
     if made.get(what, 0) < floor:
         bad += 1

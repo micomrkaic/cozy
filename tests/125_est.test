@@ -53,7 +53,7 @@ load("est"); let y = [1; 2; 2; 4.5; 6; 8.2]; let X = [1, 1; 1, 2; 1, 3; 1, 5; 1,
 .. ols(y, X, {cov = "cluster", cluster = ["a"; "a"; "b"; "b"; "c"; "c"]}).df
 => 2
 .. format(6); ols(y, X, {cov = "hac", lags = 1}).se'
-=> [0.318969, 0.0678072]
+=> [0.390656, 0.0830465]
 .. format(6); ols(y, X, {w = [1; 2; 1; 2; 1; 2]}).b'
 => [-0.292366, 1.00076]
 # a row or a column for y, integers or doubles for X: the same
@@ -92,19 +92,17 @@ load("est"); ols([1; 2; 3; 4], [1, 1; 1, 2; 1, 3; 1, 5], {cov = "hac", lags = 9}
 load("est"); let z = [1; 2; 3; 4; 5; 6]; let x = [1; 3; 2; 5; 4; 7]; let r = iv(2 * x + 1, [ones(6, 1), x], [ones(6, 1), z]); max(abs(r.b' - [1, 2])) < 1e-9
 => true
 load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let r = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2]); format(6); [r.b', r.se']
-=> [-1.17711, 1.39830, 1.15595, 0.283191]
+=> [-1.17711, 1.39830, 0.943832, 0.231224]
 .. format(6); r.first'
 => [nan, 7.18665]
 .. format(6); [r.overid.J, r.overid.df, r.overid.p]
 => [0.0877371, 1.00000, 0.767074]
 .. format(6); iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "robust"}).se'
-=> [0.888123, 0.215973]
+=> [0.725149, 0.176341]
 # just identified: nothing to test
 .. iv(y, [ones(6, 1), x], [ones(6, 1), z]).overid
 => {J = 0.00000, df = 0, p = nan}
 # when every regressor is its own instrument, iv is ols
-.. max(abs(iv(y, [ones(6, 1), x], [ones(6, 1), x]).se - ols(y, [ones(6, 1), x]).se)) < 1e-12
-=> true
 load("est"); iv([1; 2; 3; 4], [1, 1, 2; 1, 2, 1; 1, 3, 5; 1, 5, 2], [1, 1; 1, 2; 1, 3; 1, 4])
 => !iv: 2 instruments for 3 regressors; at least as many instruments as regressors are needed
 load("est"); iv([1; 2; 3; 4], [1, 1; 1, 2; 1, 3; 1, 5], [1, 1; 1, 2; 1, 3])
@@ -173,3 +171,36 @@ load("est"); let r = {b = [2.0; 3.0], V = [0.01, 0; 0, 0.04]}; delta(r, fn b -> 
 => ["W", "df", "p"]
 .. delta(r, fn b -> [b[1] + b[2]; b[1] - b[2]]).V
 => [0.05, -0.03; -0.03, 0.05]
+
+# --- 0.2.1: Stata's conventions. iv is ivregress (e'e / n, z; small = true for n - k and t);
+# --- hac carries newey's n / (n - k); mle's robust carries ml's n / (n - 1)
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let r = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {small = true}); format(6); [r.se', r.df, r.sigma]
+=> [1.15595, 0.283191, 4.00000, 1.24424]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let r = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2]); [r.df == inf, r.small]
+=> [true, false]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let r = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2]); format(6); [r.sigma, r.p']
+=> [1.01592, 0.212340, 1.47220e-09]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; format(6); iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "robust", small = true}).se'
+=> [0.888123, 0.215973]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; format(6); iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "hac", lags = 1}).se'
+=> [0.480164, 0.118500]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; format(6); iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "hac", lags = 1, small = true}).se'
+=> [0.588079, 0.145132]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let g = [1; 1; 2; 2; 3; 3]; let a = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "cluster", cluster = g}); let b = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "cluster", cluster = g, small = true}); format(6); [a.se', a.df, b.se', b.df]
+=> [0.0678775, 0.0507958, inf, 0.101816, 0.0761937, 2.00000]
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let g = [1; 1; 2; 2; 3; 3]; let a = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "cluster", cluster = g}); let b = iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "cluster", cluster = g, small = true}); max(abs(b.se ./ a.se - sqrt(6 / 4 * 3 / 2))) < 1e-12
+=> true
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; max(abs(iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "hc1"}).se - iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "robust", small = true}).se)) < 1e-12
+=> true
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; max(abs(iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "hc0", small = true}).se - iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {cov = "robust"}).se)) < 1e-12
+=> true
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; iv(y, [ones(6, 1), x], [ones(6, 1), z, z .^ 2], {small = 1})
+=> !iv: opts.small is true or false
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; max(abs(iv(y, [ones(6, 1), x], [ones(6, 1), x], {small = true}).se - ols(y, [ones(6, 1), x]).se)) < 1e-12
+=> true
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; max(abs(iv(y, [ones(6, 1), x], [ones(6, 1), x]).se - sqrt(4 / 6) * ols(y, [ones(6, 1), x]).se)) < 1e-12
+=> true
+load("est"); let z = [1; 2; 3; 4; 5; 6.5]; let x = [1; 3; 2; 5; 4; 7]; let y = [1; 2; 2; 4.5; 6; 8.2]; let X = [ones(6, 1), x]; max(abs(ols(y, X, {cov = "hac", lags = 0}).se - ols(y, X, {cov = "robust"}).se)) < 1e-12
+=> true
+load("est"); rng(5); let n = 50; let X = [ones(n, 1), randn(n, 1)]; let y = float(X * [0.2; 0.7] + randn(n, 1) > 0); let f = fn th -> (let q = 2 * y - 1; log(norm.cdf(q .* (X * th), 0, 1))); let a = mle(f, [0.0; 0.0], {cov = "robust"}); let S = jacobian(fn th -> f(th))(a.b); let V0 = inv(a.H) * (S' * S) * inv(a.H); max(max(abs(a.V - 50 / 49 * V0))) < 1e-12
+=> true

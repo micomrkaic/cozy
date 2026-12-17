@@ -1866,7 +1866,8 @@ are the same numbers as columns and a matrix, and `r.resid` and
 `"classical"` (the default), `"robust"` (heteroskedasticity-robust with
 the `n / (n - k)` factor, which is `"hc1"`; `"hc0"`, `"hc2"` and `"hc3"`
 by name), `"cluster"` with `cluster` a column of labels (numbers or
-strings), and `"hac"` (Newey-West, with `lags`). `w` gives weights.
+strings), and `"hac"` (Newey-West, with `lags`). `w` gives weights. The
+factors and the t statistics are Stata's `regress` and `newey`.
 Regressors that are not independent are refused, by name, as the last
 line shows; nan in the data is refused with a count of the rows.
 
@@ -1881,7 +1882,7 @@ cozy> let x = z * [1; 0.5] + 0.8 * u + randn(n, 1); let y = 1 + 2 * x + u;
 cozy> format(4); ols(y, [ones(n, 1), x]).b'
 [1.035, 2.275]
 cozy> let r = iv(y, [ones(n, 1), x], [ones(n, 1), z]); format(4); [r.b', r.se']
-[1.051, 2.051, 0.04337, 0.03503]
+[1.051, 2.051, 0.04328, 0.03496]
 cozy> format(4); r.first'
 [nan, 244.8]
 cozy> format(4); [r.overid.J, r.overid.df, r.overid.p]
@@ -1892,8 +1893,11 @@ Least squares is biased here (2.275 for a true 2); the instruments
 remove it. `first` is the first-stage F statistic of each regressor that
 is not in `Z`, for the instruments that are not regressors: the usual
 warning of weak instruments is a value under about 10. `overid` is
-Sargan's test of the instruments beyond the ones needed. Standard errors
-use `n - k`, as `ols` does; `cov` may be `"robust"` or `"cluster"`.
+Sargan's test of the instruments beyond the ones needed. The conventions
+are those of Stata's `ivregress 2sls`: the variance divides by `n`, the
+statistics are z with p from the normal (`r.df` is `inf`), and `"robust"`,
+`"cluster"` and `"hac"` carry no small-sample factor. `small = true` is
+`ivregress`'s `small`: `n - k`, the factors, and t.
 
 **Maximum likelihood.** `mle(f, x0)` maximizes a log likelihood you
 write. `f(theta)` returns one number, or a column with one entry an
@@ -1913,7 +1917,7 @@ x      0.894373  0.0919719  9.72442  2.37265e-22
 cozy> format(6); r.loglik
 -205.869
 cozy> format(4); mle(probit, [0.0; 0.0], {cov = "robust"}).se'
-[0.07559, 0.09252]
+[0.07568, 0.09263]
 cozy> let me = delta(r, fn b -> norm.pdf(b[1], 0, 1) * b[2]); format(4); [me.b, me.se]
 [0.3176, 0.03045]
 cozy> format(4); wald(r, [0, 1], 1).p

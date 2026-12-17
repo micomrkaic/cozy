@@ -114,10 +114,21 @@ compiled.
   columns, by powers of two until the largest entry of each is between 1/2
   and 1; refuse when `1 / norm(inv(A))` of that matrix is at most
   `16 eps`. What follows from it:
-  - A matrix that is singular before rounding is refused: 2706 of 2706
-    made six ways, sizes 2 to 200, on both backends
-    (`tests/ref_singular.py`). Their distance from singular, measured
-    this way, is at most 2.4 eps at any size.
+  - A matrix that is singular before rounding is refused, almost
+    always: 2706 of 2706 made six ways, sizes 2 to 200, on both backends
+    (`tests/ref_singular.py`), at a distance from singular of at most
+    2.4 eps measured this way. "Almost" was found at 0.2.1, by running
+    that script on 60 sets of random matrices where 0.1.92 had run one.
+    A row that comes out small by cancellation (`M - u (u' M)` where `u`
+    is nearly a unit vector) carries the rounding of the large numbers
+    it was made from, and the scaling then counts that row in full: one
+    such matrix stood 16.8 eps from singular, just past the line, and
+    was answered. Of 21,000 singular matrices built that way, 16 were;
+    each within a factor of four of the line by the rule computed
+    independently. The other way round, of 3,000 matrices of condition
+    1e13 whose rows and columns were then spread over 16 orders of
+    magnitude, 2 were refused (the powers of two that scale them back do
+    not undo the spreading exactly). `rcond(A)` asks beforehand.
   - Bad scaling is not singularity: `[1, 1; 1e-20, 2e-20]`, a diagonal
     matrix over 300 orders of magnitude, and the `X'X` of regressors 16
     orders apart are all answered.
@@ -353,7 +364,7 @@ compiled.
 - **dist's `norm` record still covers the builtin `norm` in the workspace**
   after `load("dist")`. Inside other packages the builtin is the builtin.
 
-## Estimation (est.cz, 0.2.0)
+## Estimation (est.cz, 0.2.0; Stata's conventions from 0.2.1)
 
 - **What is there is ols, iv (two-stage least squares) and mle.** No GMM,
   no VAR, no panel estimators (fixed effects are dummies you add, or
@@ -368,12 +379,29 @@ compiled.
   `delta` brings the standard error back. A likelihood that is flat in
   some direction is refused ("does not identify parameter k"), by the
   same test that refuses a singular matrix.
-- **The standard errors of `iv` use `n - k`.** Stata's `ivregress` and
-  linearmodels use `n` unless asked (`small`, `debiased = True`).
-  "hac" is for `ols` only, and has no small-sample factor.
+- **The conventions are Stata's, taken from its manuals and not yet from
+  Stata.** `ols` is `regress` and `newey`, `iv` is `ivregress 2sls` (with
+  `small = true` for its `small`), `mle`'s "robust" is `ml`'s
+  `vce(robust)`. `tests/ref_est.py` checks every one against the manuals'
+  formulas written out in numpy, and against statsmodels and linearmodels
+  where they follow the same convention. No session of this project has
+  Stata: `tests/stata/est_check.do` runs the same 16 regressions there
+  and writes a file the reference script compares with once it is
+  committed. Until then two things rest on the manual's wording alone:
+  the factor for `iv` with clusters and `small`, `n / (n - k) * G / (G -
+  1)` (the current [R] ivregress; `regress` uses `(n - 1) / (n - k)`),
+  and the same factor `n / (n - k)` for "hac" with `small` (the manual
+  does not say).
+- **Where est.cz and Stata differ on purpose.** `lags` for "hac" has a
+  default, `floor(4 (n / 100)^(2/9))`; `newey` requires `lag()` and
+  `ivregress`'s hac uses `n - 2` lags when given none. The first-stage F
+  is the classical one whatever `cov` is. There is no LIML or GMM.
 - **p-values below about 1e-300 are 0, and `wald`'s below 1e-16 are.**
   The t and normal tails are computed directly; the chi-squared and F
-  tails are one minus the distribution function.
+  tails are one minus the distribution function, which is 0 once the
+  true p is under 1e-16. Ruled at 0.2.1 as fine: a p that small is
+  reported as 0 by every package's display. After `iv` without `small`,
+  `wald` gives the chi-squared test only, as Stata's `test` does.
 - **`qr(A, "thin")` is the built-in Householder code on every backend**,
   in complex arithmetic: 0.9 s for a 100,000 x 20 matrix. `ols` on that
   matrix takes about that long.
