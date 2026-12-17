@@ -2917,3 +2917,121 @@ recorded. Tightening probit's tolerances in the do-file was tried in
 this session and taken out: the defaults agreed to 1e-12.
 PLANT. 0.2.1's factor back: two goldens fail, and 123 checks of the
 reference (the formula, linearmodels, and three of Stata's numbers).
+
+## 52. Operands that wrapped, and a line freed under its function — SHIPPED 0.2.8
+
+ASKED FOR (owner, 2026-12-17, "yes, do that"): the crash on a matrix
+literal of about 70,000 rows (KNOWN_LIMITATIONS since 0.2.5).
+THE CAUSE. Bisected to 65,536 exactly. An operand that names a constant
+is 16 bits; emit_const and the matrix opcode cast the index to uint16_t,
+so the 65,537th constant of a chunk was emitted as index 0. A long
+literal took a number for its shape constant and died. The cast is the
+defect, and it was in four more places:
+  a function with more than 65,536 literals read the wrong constant, in
+    silence (65,540 terms and then 123456789 returned 5);
+  a record literal's field count wrapped: 70,000 fields ran as garbage
+    ("condition must be Bool, got Record");
+  a chunk's name index and nested-function index could wrap (not
+    reached in practice; refused now).
+WHAT WAS DONE. Constants and matrix shapes get a 32-bit operand under
+two new opcodes (OP_CONST_LONG, OP_MATRIX_LONG), used only past index
+65,535, so no existing bytecode changes. Record counts, names and nested
+functions are refused with a message at the limit: a literal is data and
+can be any length; nobody writes 65,536 names. Jumps were already
+checked ("branch too large for the VM") and had no test; they have one,
+and the message says what to do.
+CONSIDERED. Folding a literal of constants into one prebuilt array at
+compile time: faster, and one constant however long the literal, but it
+must reproduce build_matrix's promotion rules at compile time, and it
+leaves the wrap in place for everything else. Not done.
+FOUND BY THE GOLDENS FOR IT. The second golden line of a session failed
+with "undefined name" and a name of noise. vm_eval_program cleared
+I->line_borrows_src on entry; eval, run and load call it from inside a
+line that is still running; so a line that defined a function and then
+ran an inner program lost its own "keep my source", the session freed
+the line, and the function's names dangled. A use after free in two
+lines of typing, since eval exists; harmless by luck until the memory is
+reused, which a 400,000-character eval does at once. The outer line's
+yes now survives the inner program (vm_depth > 0 marks "inner").
+CHECKS. tests/130_long_literal.test: 29 goldens (sizes 65,535, 65,536,
+65,537, 70,000, 300,000; rows of several; strings; a long function; the
+refusals and the last allowed sizes; the freed line through eval, run,
+load and their nesting). Ten planted defects, each failing through the
+suite. The disassembler's two new cases were read by hand on a function
+with 65,540 literals: not in the suite (its output is 262,167 lines).
+
+## 53. minimize_box and minimize_con, reviewed — SHIPPED 0.2.8
+
+ASKED FOR: "a review of the convergence tests in minimize_box and
+minimize_con", which 0.2.2 had left "as they were".
+METHOD. Problems with exact answers, at four scalings of f (as written,
+plus 1e9, times 1e6, times 1e-6), on both backends, before any reading
+of the code was trusted.
+WHAT THE MEASUREMENT SAID (released 0.2.7, default seed).
+  minimize_box   100 quadratics in 2 to 6 variables, condition numbers
+                 to 1000: converged on 20; the rest up to 0.08 from the
+                 minimum after 2000 iterations. 60 bounded likelihoods:
+                 converged on 11. Never "converged" and wrong: it said
+                 it had failed, and it had.
+  minimize_con   augmented Lagrangian: right on f, f + 1e9 and 1e6 f
+                 (270 of 270); on 1e-6 f, 66 of 90 further than 1e-4
+                 from the minimum, most of them "converged". 15 of 40
+                 minimum-variance portfolios on daily returns
+                 "converged" up to 0.026 off.
+                 SLSQP (NLopt build): 41 of 60 with inequalities wrong
+                 on 1e6 f.
+So the tests were not the whole of it. In minimize_box the search itself
+could not move: its Armijo test asked for a fall of 1e-4 t g'g, counting
+the components a bound blocks, and its step was at most 1 whatever f's
+scale.
+WHAT WAS DONE.
+  minimize_box   rewritten as a projected quasi-Newton method (Bertsekas'
+                 two-metric projection with a BFGS inverse kept on the
+                 free variables): variables within reach of a bound the
+                 gradient pushes against move by a scaled gradient step
+                 onto it; the others take the BFGS step; the step is
+                 searched along its projection, with the fall measured
+                 as g'(x(t) - x); 0.2.2's acceptance by the gradient
+                 when f cannot show a fall; the "no step, f flat" exit.
+                 Converged on the gradient without its blocked
+                 components, in the gradient's units.
+  tolerance      1e-8 of the gradient's norm at x0, for minimize,
+                 minimize_newton and minimize_box. 0.2.2 had 1e-8 (1 +
+                 that norm), which is MATLAB's fminunc rule; the 1 is an
+                 absolute floor, and a function scaled by 1e-6 met it
+                 3.5e-3 from its minimum. Without it a start at rounding
+                 ends on the flat exit: measured, converged, 9
+                 iterations, 3e-9 of drift.
+  BFGS update    skipped when s'y <= 1e-10 |s| |y|, not when <= 1e-12
+                 flat.
+  minimize_con   the penalty starts at 100 times |grad f(x0)|; every
+                 inner search has the one tolerance 1e-8 |grad f(x0)|,
+                 not 1e-8 of its own starting gradient (which the
+                 penalty inflates: with the first change alone, an
+                 inequality problem whose answer is the free minimum
+                 was left 8e-5 away). SLSQP is given f over the same
+                 scale.
+  not finite     a gradient that is not finite at x0: not converged, no
+                 search, in all four (all four had said converged).
+TRIED AND TAKEN OUT.
+  Complementarity in the augmented Lagrangian's test (max(g, -mu/rho)):
+  written on a guess about the 8e-5 case, moved no number on twelve
+  seeds, removed. The cause was the inner tolerance, found by looking at
+  the case.
+  Giving SLSQP f minus f(x0): no better on f + 1e9, removed.
+LEFT. SLSQP on f + 1e9 (KNOWN_LIMITATIONS). The noise allowance 16 eps
+(1 + |f|) in the line searches still has a 1 in it: on 1e-6 f the
+augmented Lagrangian takes about three times the iterations (389
+against 138), with the same answers. The constraints' units are the
+user's.
+THE REFERENCE. scipy's SLSQP on a rescaled copy was the first reference
+for the portfolios and put 16 of 40 "wrong" after the fix. It was the
+reference: off by 0.23 itself. The exact answer of a small quadratic
+program is found by trying every active set, and that is what
+ref_optim.py part 4 uses.
+CHECKS. tests/ref_optim.py parts 3 and 4, twelve seeds, both backends;
+tests/131_optim_scale.test, 24 goldens. 21 planted defects, each
+failing through the suite; two passed first (the gradient acceptance in
+minimize_box, visible on other seeds only, until the bar on the
+remaining gradient was set from measurement at 3e-8; Newton's
+tolerance, until it was given a function that is not a quadratic).

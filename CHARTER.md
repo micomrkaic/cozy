@@ -16,7 +16,7 @@ weight belongs: in the numerics, not the semantics. The syntax, value
 philosophy, and pipe algebra carry over from Neutrino nearly whole — a
 Neutrino user should feel at home in the first minute.
 
-**The three founding capabilities** (each waits in DESIGN_NOTES until its
+**The four founding capabilities** (each waits in DESIGN_NOTES until its
 design is written and its trigger is real, per the parked-design
 discipline):
 
@@ -56,7 +56,7 @@ discipline):
   tag discipline.
 - **design/** — an empty DESIGN_NOTES.md in the Neutrino format: parked
   ideas with written triggers, marked SHIPPED or rejected, never silently
-  dropped. The three founding capabilities are its first entries.
+  dropped. The four founding capabilities are its first entries.
 
 ## Syntax inheritance
 
@@ -162,6 +162,11 @@ measured (0.2.4, entry 50), found to differ by backend, and ruled
 (0.2.6: nan in every entry, as for a nan); the sparse solve refuses what is
 singular to working precision (0.2.5, entry 51). The singular line stays
 where it is.
+
+Approved 2026-12-17 ("yes, do that") and shipped as 0.2.8: the crash on
+a long literal (entry 52), a review of the convergence tests of
+`minimize_box` and `minimize_con` (entry 53, which became a rewrite of
+the first and a rescaling of the second), and this document's heading.
 
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in

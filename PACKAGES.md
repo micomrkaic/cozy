@@ -938,11 +938,15 @@ textbook minimum, found here without a single hand-written derivative.
 Design entry 3, on autodiff's exact gradients: BFGS with Armijo
 backtracking. `minimize(f, x0)` and `maximize(f, x0)` (maximization is
 negation) return `{x, fx, iters, converged}`. `minimize_box` /
-`maximize_box(f, x0, lb, ub)` handle bounds by gradient projection.
-`minimize_con` / `maximize_con(f, x0, cons)` handle general constraints
-by augmented Lagrangian — `cons` is a record with `eq` (driven to 0)
-and/or `ineq` (driven `<= 0`), each a function returning a column — and
-the inner solver is `minimize` itself. Objectives must flow dual
+`maximize_box(f, x0, lb, ub)` handle bounds (`inf` and `-inf` for none)
+by a projected quasi-Newton method: variables a bound holds stay on it,
+the others take a BFGS step, and the step is searched along its
+projection on the box. `minimize_con` / `maximize_con(f, x0, cons)`
+handle general constraints by augmented Lagrangian — `cons` is a record
+with `eq` (driven to 0) and/or `ineq` (driven `<= 0`), each a function
+returning a column — and the inner solver is `minimize`'s search. The
+objective may be in any units; write the constraints so that their
+values are of order 1 (one counts as satisfied within 1e-7). Objectives must flow dual
 numbers: elementwise ops, `*`, and reductions (see the manual's dual
 section).
 

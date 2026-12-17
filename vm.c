@@ -374,6 +374,11 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
         switch ((OpCode)RD_U8()) {
 
         case OP_CONST: { uint16_t k = RD_U16(); PUSH(value_retain(ch_->consts[k])); break; }
+        case OP_CONST_LONG: {                            /* the chunk's 65537th constant and on */
+            uint32_t k = RD_U16(); k |= (uint32_t)RD_U16() << 16;
+            PUSH(value_retain(ch_->consts[k]));
+            break;
+        }
         case OP_NULL:  PUSH(val_null()); break;
 
         case OP_GET_LOCAL: { uint8_t s = RD_U8(); PUSH(vm_retain(stack[base + s])); break; }
@@ -825,8 +830,10 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
             break;
         }
 
-        case OP_MATRIX: {
-            uint16_t k = RD_U16();
+        case OP_MATRIX:
+        case OP_MATRIX_LONG: {
+            uint32_t k = RD_U16();
+            if (code[ip - 3] == OP_MATRIX_LONG) k |= (uint32_t)RD_U16() << 16;   /* the opcode just read */
             ArrObj *shape = as_arr(ch_->consts[k]);
             uint32_t nrows = shape->rows * shape->cols;
             const int64_t *rc = (const int64_t *)shape->data;
@@ -977,7 +984,24 @@ void vm_call_each(Interp *I, Value callee, VMEach *e)
     if (!ok) longjmp(I->jmp, 1);
 }
 
+static Value eval_program(Interp *I, AstNode *block, EnvObj *globals, bool echo);
+
 Value vm_eval_program(Interp *I, AstNode *block, EnvObj *globals, bool echo)
+{
+    /* A program run from inside a line (eval, load, run) is compiled while
+     * the line that called it is still running, and the flag is one per
+     * Interp: until 0.2.8 the inner program's "nothing of mine borrows"
+     * replaced the outer line's "a function of mine does", the session
+     * freed the line, and the function's names pointed into freed memory.
+     * `let f = fn x -> sin(x); eval("2")` and then `f(1)` on the next line
+     * read them. The outer line's yes stands. */
+    bool outer = vm_depth > 0 && I->line_borrows_src;
+    Value r = eval_program(I, block, globals, echo);
+    if (outer) I->line_borrows_src = true;
+    return r;
+}
+
+static Value eval_program(Interp *I, AstNode *block, EnvObj *globals, bool echo)
 {
     I->globals   = globals;
     I->had_error = false;

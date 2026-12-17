@@ -1,0 +1,2 @@
+# a script with no function and no record in it: nothing here borrows its source (tests/130)
+let only_data = [1, 2, 3];

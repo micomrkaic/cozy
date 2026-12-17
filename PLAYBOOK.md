@@ -1373,3 +1373,89 @@ numbers came out to 13 digits. That turned a failed comparison into a
 permanent check. (5) Sort a list of disagreements by size before
 reading it: the three that mattered were five orders of magnitude from
 the rest.
+
+### Trap: the cast that is a modulo (0.2.8)
+
+`chunk_emit_u16(c, (uint16_t)idx, line)` compiled without a warning in
+every release and was wrong from the 65,537th constant on. The
+crash that got reported (a long matrix literal) was the lucky case. The
+same cast, three lines away, made a function with many literals return
+the wrong constant in silence.
+
+Laws. (1) A narrowing cast on an index is an unchecked modulo. Each one
+is either proved in range by the line above it, or goes through a
+function that widens or refuses. Grep for the cast, not for the symptom:
+the reported crash was one of five wraps. (2) When a limit is found, try
+the neighbours of the limit before fixing it (here: other operands of
+the same width, other things past the same count). (3) A limit that
+stays is refused in words and has a golden at the last allowed size and
+at the first refused one.
+
+### Trap: one flag, two programs (0.2.8)
+
+`I->line_borrows_src` says "this line's text is still pointed into, keep
+it". vm_eval_program cleared it on entry. `eval`, `run` and `load` call
+vm_eval_program from inside a running line, so the inner program's "no"
+overwrote the outer line's "yes", and a function defined earlier on that
+line was left pointing into freed memory. Nothing failed until a test
+happened to allocate 400,000 bytes in between.
+
+Laws. (1) State kept once per interpreter and set per program is wrong
+as soon as programs nest: the inner one saves and restores it, or it
+lives in the frame. When a reentrant call is added (eval was), every
+per-interpreter flag is on the list to check. (2) A use after free that
+"works" is found by the sanitizer run only if a test walks that path:
+a golden for each builtin that runs a program, on a line that also
+defines a function, a record, and then uses them on the next line. (3)
+The bug was found by a test written for something else, in a session of
+more than one line. Goldens that continue a session (`..`) see what
+single lines cannot.
+
+### Trap: asked to review the tests, and the search did not work (0.2.8)
+
+The task was "review the convergence tests of minimize_box and
+minimize_con". Reading the tests would have produced a paragraph about
+absolute tolerances. Running 480 problems with known answers showed that
+minimize_box converged on a fifth of the easy ones, and that
+minimize_con returned wrong portfolio weights marked converged. Neither
+is visible in the code of the tests.
+
+Laws. (1) Review a numerical routine by its answers on problems whose
+answers are known, at several scalings of the input, before forming a
+view from the code. (2) Scale the objective by 1e6 and by 1e-6, and add
+1e9 to it: a solver whose answer changes has an absolute constant in it
+somewhere. There were six kinds here (a step of 1, a penalty of 100, a
+tolerance of 1e-8 flat, tolerances with "1 +", a curvature threshold of
+1e-12, SLSQP given f as written). (3)
+"It reports converged = false" is honest and still a defect when the
+problem is easy.
+
+### Trap: the reference was the one that was wrong (0.2.8)
+
+After the fix, 16 of 40 portfolios still "disagreed", by up to 0.23. The
+reference was scipy's SLSQP on a rescaled copy of the problem, and it
+was SLSQP that had stopped early. An exact answer (every active set of a
+small quadratic program tried in turn) agreed with Cozy to 1e-7.
+
+Laws. (1) A reference that is itself an iterative solver is checked
+once against something exact before its verdicts are believed, in both
+directions: it can hide a defect as easily as invent one. (2) Where an
+exact answer exists for small cases (enumeration, a closed form, a
+linear solve), the reference is that, and the solver from another
+library is a second opinion. (3) Keep the sentence in the script: the
+next reader will reach for the same library.
+
+### Trap: a fix written from a guess (0.2.8)
+
+One class of problems was left 8e-5 from the answer. The guess was a
+missing complementarity test, there is a paper for it, the code took
+five minutes and read well. Twelve seeds later no number had moved in
+any digit. Printing the one bad case showed every constraint inactive
+and the objective's own gradient at 9e-4: the inner tolerance.
+
+Laws. (1) A fix that changes no measured number is removed, however
+standard it is. (2) Before writing the fix, print the worst case: its x,
+the exact x, the constraints, the gradient. It took one command. (3) A
+planted defect that passes on the default seed and fails on others
+means the bar is loose, not that the code is unneeded: set the bar from
+the measurement with and without.

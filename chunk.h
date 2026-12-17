@@ -82,6 +82,9 @@ typedef enum : uint8_t {
                        /*           back to the body, or empty the slot and go on */
                        /*           (one instruction per element, not three)      */
     OP_RED_END,        /*           : [r, src] -> r(the results)                  */
+    /* --- a chunk with more than 65536 constants (0.2.8): the long literal --- */
+    OP_CONST_LONG,     /* u32 const : OP_CONST past index 65535                   */
+    OP_MATRIX_LONG,    /* u32 shape : OP_MATRIX whose shape is past index 65535   */
 } OpCode;
 
 typedef struct Chunk {
@@ -121,6 +124,7 @@ uint32_t chunk_add_name(Chunk *c, const char *s, uint32_t len);
 uint32_t chunk_add_proto(Chunk *c, Chunk *proto);    /* takes ownership of proto */
 void     chunk_emit(Chunk *c, uint8_t b, uint32_t line);
 void     chunk_emit_u16(Chunk *c, uint16_t w, uint32_t line);
+void     chunk_emit_u32(Chunk *c, uint32_t w, uint32_t line);
 void     chunk_disassemble(FILE *out, const Chunk *c, const char *title);
 
 #endif

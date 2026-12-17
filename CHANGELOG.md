@@ -1,5 +1,101 @@
 # Cozy changelog
 
+## 0.2.8 — the long literal; a line freed under its function; minimize_box and minimize_con reviewed
+
+Three things the owner asked for ("yes, do that"): the crash on a
+70,000-row literal, a review of the convergence tests of `minimize_box`
+and `minimize_con`, and the charter's heading. The first two each
+uncovered more than was asked.
+
+### Fixed: the language
+- **A matrix literal of 65,536 or more numbers crashed Cozy**
+  (KNOWN_LIMITATIONS since 0.2.5). A constant's index in the bytecode
+  was 16 bits and was emitted modulo 65536, so the literal took a number
+  for its shape. Past the 65,536th constant the index is 32 bits. A
+  literal of a million numbers is read in 0.26 s.
+- **A function with more than 65,536 literals in it read the wrong one,
+  and said nothing**: same cause. `fn x -> (x + 1; x + 2; ...; 123456789)`
+  with 65,540 terms before the last returned 5.
+- **A record literal of more than 65,535 fields ran as garbage** (its
+  count wrapped): 70,000 fields gave "condition must be Bool, got
+  Record". It is refused in words. So are more than 65,536 different
+  names, or nested functions, in one function.
+- **A function defined on a line that then ran `eval`, `run` or `load`
+  kept names pointing into freed memory.** `let f = fn x -> sin(x);
+  eval("2")` and then `f(1)` on the next line was a use after free, in
+  every session since `eval` exists: usually harmless by luck, and
+  "undefined name" with a name of noise when the memory had been reused.
+  The inner program reset the one flag that tells a session a line is
+  still needed. Found by the goldens for the long literal.
+
+### Fixed: optim.cz
+- **`minimize_box` did not get there.** It was projected steepest
+  descent with a step of at most 1, and its test of decrease counted the
+  gradient components that a bound blocks. On 100 well-conditioned
+  quadratics in 2 to 6 variables it converged on 20 and left the rest up
+  to 0.08 from the minimum after 2000 iterations; on 60 likelihoods with
+  bounded coefficients it converged on 11. It is now a projected
+  quasi-Newton method: variables held by a bound stay, the others take a
+  BFGS step, the step is searched along its projection. All 480
+  quadratics and 60 likelihoods converge, in 51 iterations at most (180
+  with 20 to 40 variables), on twelve seeds.
+- **`minimize_con` lost a small objective under its penalty.** The
+  augmented Lagrangian started the penalty at 100 whatever the size of
+  `f`. The variance of a portfolio of daily returns is in the 1e-4s: 15
+  of 40 minimum-variance portfolios came back `converged` further than
+  1e-4 from the exact weights, the worst by 0.026, after thousands of
+  iterations. The penalty now starts at 100 times the norm of `f`'s
+  gradient, and the inner searches share one tolerance in `f`'s units.
+  80 of 80 portfolios are right to 1.8e-7, in 0.3 s where they took 21.
+- **On the NLopt build, `minimize_con` lost the constraints under a
+  large objective**: of 60 quadratics times 1e6 with inequalities, SLSQP
+  left 41 further than 1e-4 from the minimum (the worst by 510) and
+  reported 40 as not converged.
+  It is now given `f` over the norm of its gradient at the start: 60 of
+  60.
+- **`minimize` on a function a millionth the size** stopped 3.5 from
+  the minimum after 500 iterations: its curvature test was a flat
+  1e-12, which a small function does not pass. It is relative to the
+  step.
+- **`converged` was true at a start where the gradient is not finite**
+  (`-sqrt(x) + x^2` from 0), in `minimize`, `minimize_newton`,
+  `minimize_box` and `minimize_con`. It is false, at once.
+
+### Changed
+- **The tolerance of `minimize`, `minimize_newton` and `minimize_box` is
+  1e-8 of the gradient's norm at the starting point**, no longer 1e-8 of
+  one plus that norm. A function scaled down is the same problem. A
+  search started where the gradient is already at rounding ends on "no
+  step, and `f` is flat", converged, as before.
+- `minimize_box` on a jump in `f` stops below it, not converged. It used
+  to cross and report converged.
+
+### Not fixed
+- With a constant of 1e9 on `f`, the SLSQP path answers to about 1e-4
+  and sometimes spends its 20000 evaluations and says it has not
+  converged: the constant leaves 1e-7 of noise in `f`'s value, and SLSQP
+  judges steps by that value. The augmented Lagrangian judges them by
+  the gradient and gets 1e-7. See KNOWN_LIMITATIONS.
+- A jump over a long literal (in an `if`, a loop, a default) is refused:
+  "branch too large for the VM". The message now says what to do.
+
+### Testing
+- tests/130_long_literal.test (29 goldens), tests/131_optim_scale.test
+  (24 goldens).
+- tests/ref_optim.py parts 3 and 4: 480 bounded quadratics (exact, by
+  bounded least squares), 60 bounded likelihoods (judged by the
+  conditions of a minimum), 360 constrained quadratics and 80 portfolios
+  (exact, by trying every active set), at four scalings of `f`, on
+  either backend; twelve seeds.
+- 31 planted defects (10 in the bytecode and the session flag, 21 in
+  optim.cz): each fails through the suite. Two passed at first and the
+  tests were strengthened.
+- scipy's SLSQP, tried as the reference for the portfolios, was itself
+  off by 0.23. The reference is now exact.
+
+### Documentation
+- CHARTER: "the four founding capabilities".
+
 ## 0.2.7 — Stata's verdict on est.cz: one factor wrong, corrected
 
 The owner ran tests/stata/est_check.do in Stata (2026-12-17). Every
