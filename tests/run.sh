@@ -44,6 +44,10 @@ RED=$'\033[31m'; GRN=$'\033[32m'; DIM=$'\033[2m'; RST=$'\033[0m'
 [[ -t 1 ]] || { RED=""; GRN=""; DIM=""; RST=""; }
 errf="$(mktemp)"; trap 'rm -f "$errf"' EXIT
 
+# each input gets GOLDEN_TIMEOUT seconds (300), where there is a timeout command (not on a stock macOS)
+LIMIT=""
+command -v timeout >/dev/null 2>&1 && LIMIT="timeout ${GOLDEN_TIMEOUT:-300}"
+
 rstrip() { printf '%s' "$1" | sed -e 's/[[:space:]]*$//'; }
 
 run_one() {
@@ -51,7 +55,10 @@ run_one() {
     total=$((total+1))
     local out err
     out="$(printf '%s' "$prefix$input
-" | "$VMTEST" 2>"$errf")"
+" | $LIMIT "$VMTEST" 2>"$errf")"
+    # an input that did not end is a failure with its own words, in either mode (0.2.6: a golden of fsolve
+    # stopped ending, and the suite waited with it)
+    if [[ $? == 124 && -n "$LIMIT" ]]; then out=""; echo "cozy trap: no answer after ${GOLDEN_TIMEOUT:-300} seconds" >>"$errf"; fi
     err="$(cat "$errf")"
     local pn=0
     if [[ -n "$prefix" ]]; then

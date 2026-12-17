@@ -562,11 +562,11 @@ print(f"7. a null direction hidden from one or two probes and from b, or from al
 if good < 0.98 * len(res):
     fail(f"blind probes: only {good} of {len(res)} refused")
 
-# ---- 8. inf inside the matrix (0.2.4) ---------------------------------------------
-# No ruling says what A \\ b is when A holds an inf, and LAPACK's own answer is whatever elimination makes of
-# it. What is checked is what was measured: with OpenBLAS the answer is LAPACK's (numpy's) every time; on the
-# built-in kernels it is LAPACK's, or nan in every entry (their row operations divide where LAPACK multiplies by
-# a reciprocal, and inf / inf spreads). An inf in b alone, or a whole row of inf, gives LAPACK's answer on both.
+# ---- 8. inf inside the matrix (0.2.4 measured it; 0.2.6 ruled it) -------------------------------
+# Ruled at 0.2.6: an inf in A gives nan in every entry of A \\ b and of inv(A), on every backend, as a nan in A
+# does. (0.2.4 had measured what elimination made of it: LAPACK's answer with OpenBLAS; on the built-in
+# kernels that, or nan throughout, one time in ten.) An inf in b alone is not the matrix's: the answer is what
+# LAPACK's arithmetic gives, and is compared with numpy's.
 def inf_same(x, y):
     x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
     if x.shape != y.shape or not (np.isnan(x) == np.isnan(y)).all():
@@ -578,19 +578,14 @@ def inf_same(x, y):
     return bool((xi[~f] == yi[~f]).all() and np.allclose(xi[f], yi[f], rtol=1e-8, atol=1e-12))
 
 
-_bi = os.path.join(TMP, "backend.cz")
-with open(_bi, "w") as fh:
-    fh.write('print("{}", buildinfo().backend)\n')
-backend = subprocess.run([COZY, "-q", _bi], capture_output=True, text=True).stdout.strip()
-if backend not in ("tier0", "openblas", "accelerate"):
-    fail(f"the backend could not be read: {backend!r}")
 exprs, meta = [], []
-for n in (2, 3, 4, 6, 10):
-    for fam in ("one", "on the diagonal", "two", "a row", "a column", "in b"):
-        for _ in range(12):
+for n in (1, 2, 3, 4, 6, 10, 40):
+    for fam in ("one", "on the diagonal", "two", "a row", "a column", "every entry", "one, complex", "with a nan", "in b"):
+        for _ in range(8):
             A = rng.standard_normal((n, n))
-            b = rng.standard_normal((n, 1))
-            if fam == "one":
+            b = rng.standard_normal((n, 1 + int(rng.integers(0, 3))))
+            cplx = fam == "one, complex"
+            if fam in ("one", "one, complex"):
                 A[rng.integers(n), rng.integers(n)] = rng.choice([np.inf, -np.inf])
             elif fam == "on the diagonal":
                 i = rng.integers(n)
@@ -602,46 +597,44 @@ for n in (2, 3, 4, 6, 10):
                 A[rng.integers(n), :] = np.inf
             elif fam == "a column":
                 A[:, rng.integers(n)] = np.inf
+            elif fam == "every entry":
+                A[:, :] = np.inf
+            elif fam == "with a nan":
+                A[rng.integers(n), rng.integers(n)] = np.inf
+                A[rng.integers(n), rng.integers(n)] = np.nan
             else:
-                b[rng.integers(n)] = np.inf
-            exprs.append(f"{lit(A)} \\ {lit(b)}")
+                b[rng.integers(n), 0] = np.inf
+            La = f"({lit(A)} + 0i)" if cplx else lit(A)
+            exprs.append(f"{La} \\ {lit(b)}")
             meta.append((fam, "solve", A, b))
-            exprs.append(f"inv({lit(A)})")
+            exprs.append(f"inv({La})")
             meta.append((fam, "inv", A, b))
+            if fam != "in b":
+                exprs.append(f"{lit(b.T)} / {La}")
+                meta.append((fam, "right division", A, b))
 res = run(exprs, values=True)
-equal = allnan = blas = 0
+ruled = in_b = 0
 for (fam, op, A, b), (st, x) in zip(meta, res):
-    note("inf in the matrix")
-    with np.errstate(all="ignore"):
-        try:
+    n = A.shape[0]
+    if fam == "in b":
+        note("inf in b")
+        with np.errstate(all="ignore"):
             want = np.linalg.solve(A, b) if op == "solve" else np.linalg.inv(A)
-        except np.linalg.LinAlgError:
-            want = None
-    if st != "ok":
-        if want is not None and "singular" not in str(x):
-            fail(f"inf ({fam}), {op}: an error that is not about singularity: {short(x)}")
+        if st != "ok" or not inf_same(x, want):
+            fail(f"inf in b, {op}, n = {n}: not LAPACK's answer: {short(x)}")
+        else:
+            in_b += 1
         continue
-    if want is None:
-        continue                                      # LAPACK met an exact zero pivot; Cozy answered: not compared
-    if inf_same(x, want):
-        equal += 1
-    elif np.isnan(np.asarray(x, float)).all() and backend == "tier0" and fam not in ("a row", "in b"):
-        allnan += 1
-    elif backend != "tier0" and np.isnan(want).any():
-        # a nan arose during LAPACK's elimination, and which row it then pivots on is the BLAS's own business
-        # (numpy carries one build of it and the system another): counted, not judged
-        blas += 1
+    note("inf in the matrix")
+    shape = (n, b.shape[1]) if op == "solve" else (n, n) if op == "inv" else (b.shape[1], n)
+    if st != "ok":
+        fail(f"inf in the matrix ({fam}), {op}, n = {n}: refused, where the ruling is nan: {short(x)}")
+    elif np.asarray(x).shape != shape or not np.isnan(np.asarray(x, complex)).all():
+        fail(f"inf in the matrix ({fam}), {op}, n = {n}: not nan in every entry: {np.asarray(x).ravel()[:4]}")
     else:
-        fail(f"inf ({fam}), {op}, n = {A.shape[0]}, backend {backend}: not LAPACK's answer"
-             f"{'' if backend != 'tier0' else ', and not all nan'}: {np.asarray(x).ravel()[:4]} for {want.ravel()[:4]}")
-print(f"8. inf in the matrix or in b ({backend}): {len(res)} cases, {equal} LAPACK's answer, {allnan} nan in every entry, "
-      f"{blas} that differ from numpy's LAPACK where a nan arose in it")
-if equal < 0.5 * len(res):
-    fail(f"inf: only {equal} of {len(res)} answers are LAPACK's")
-# measured on the built-in kernels over nine seeds: 68 to 104 of 720 are nan throughout. A kernel that gave nan
-# for every inf (planted: 314) must not pass as "LAPACK's answer or nan".
-if allnan > 0.25 * len(res):
-    fail(f"inf: {allnan} of {len(res)} answers are nan in every entry; 68 to 104 were measured")
+        ruled += 1
+print(f"8. inf: in the matrix, {ruled} of {made.get('inf in the matrix', 0)} are nan in every entry; "
+      f"in b alone, {in_b} of {made.get('inf in b', 0)} are LAPACK's answer")
 
 print("checks made:", ", ".join(f"{k} {v}" for k, v in sorted(made.items())))
 for key, floor in (("blind probes, plain", 270), ("blind probes, columns scaled", 170), ("heaviest column", 40), ("singular, \\", 1900), ("singular, inv", 300), ("singular, /", 300), ("regular, answered", 300),

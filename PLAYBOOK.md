@@ -1330,3 +1330,18 @@ solve's, 167 of 167, where the worst wrong one gave 118). (3) A new
 check is planted against too, and the plant must fail THROUGH THE SUITE,
 not in a run by hand: the harness that runs a check decides what counts
 as its failing.
+
+### Trap: the value that changed inside somebody's loop (0.2.6)
+
+The ruling "an inf in the matrix gives nan" was one condition in one
+function, and every golden of the solve passed. The suite then did not
+finish: fsolve, in a package, had been getting a step of 0 from a 1 by 1
+solve with an infinite Jacobian, and was now getting nan, and its
+trust-region loop ends on comparisons that a nan fails forever.
+
+Laws. (1) When a builtin's answer changes for some input, the callers
+that matter are the loops: grep the packages for the builtin inside a
+`while`, and run each with the input that now answers differently. (2)
+A loop's exit is written so that a nan leaves it, or the loop is not
+entered with one. (3) A test runner gives every input a time limit: a
+check that cannot fail by not ending fails nothing, it stops the rite.

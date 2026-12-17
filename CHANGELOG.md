@@ -1,5 +1,39 @@
 # Cozy changelog
 
+## 0.2.6 — an inf in the matrix gives nan in every entry, on every backend
+
+Design entry 50, ruled. The owner's answer to "shall an inf in the
+matrix give nan in every entry on every backend?": "yes".
+
+### Changed
+- **`A \ b`, `b / A` and `inv(A)` of a square matrix with an `inf` in it
+  are nan in every entry**, real or complex, as for a nan in the matrix
+  since 0.1.92. It had been what elimination made of the inf, which
+  differed by backend (0.2.4). `[2, 0; 0, inf] \ [1; 1]` was `[0.5; 0]`
+  and is `[nan; nan]`; `[inf] \ [1]` was `[0]` and is `[nan]`. An `inf`
+  in `b` alone, least squares, `lu`, `det` and `rcond` are as they were.
+
+### Fixed
+- **`fsolve` did not end** where its Jacobian was not finite and the
+  solve returned nan (with this release: `fsolve(fn x -> sqrt(x) + 1,
+  4)`, a golden since 0.1.79). It stops there, not converged.
+- **tests/run.sh waited for ever on an input that did not end.** Each
+  input has 300 seconds (`GOLDEN_TIMEOUT`), in the ordinary and the
+  sanitizer run, where the system has a `timeout` command.
+
+### Testing
+- tests/ref_singular.py part 8, rewritten to the ruling: 1344 solves,
+  inverses and right divisions with `inf` in the matrix are nan in every
+  entry; 112 with `inf` in `b` alone are LAPACK's answer.
+- tests/129_inf.test: 11 goldens.
+- Two planted defects, each failing through the suite. Fourteen calls
+  that put an `inf` into a Jacobian or Hessian elsewhere in the packages
+  were run to see that they end.
+
+### Documentation
+- KNOWN_LIMITATIONS.md: the `inf` entry is the rule and its edges.
+- PLAYBOOK.md: one trap.
+
 ## 0.2.5 — the sparse solve refuses a matrix that is singular to working precision
 
 Design entry 51. The owner's ruling on the recommendation for the sparse

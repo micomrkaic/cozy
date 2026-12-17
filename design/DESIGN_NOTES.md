@@ -2850,3 +2850,36 @@ matrix that is nowhere near singular, <A^-1 x, w> against <x, A^-T w>,
 and aborts on a difference ("cozy trap:"). The sanitizer run of the
 goldens did not count an abort as a failure (it looked for the
 sanitizers' own words); it does now, for this trap and for KINDTRAP.
+
+## 50, continued. inf inside a matrix: RULED — SHIPPED 0.2.6
+
+RULING (owner, 2026-12-16, to "shall I make an inf in the matrix give
+nan in every entry on every backend?"): "yes". Candidate (a) of entry 50.
+THE CHANGE is one condition in mldivide: the early return that answered
+nan for a nan in A answers it for an inf as well. A \ b, b / A and
+inv(A) come through it, real and complex. The three later tests of
+has_inf became dead and are gone.
+WHAT IT REACHED THAT WAS NOT FORESEEN. A 1 by 1 matrix: [inf] \ [1] was
+[0] on every backend and is [nan] (the rule says "matrix", and a 1 by 1
+array is one; 1 / inf, two numbers, is 0). And through that, fsolve: on
+sqrt(x) + 1 from 4 the iterates reach 0, where the Jacobian is [inf];
+the Newton step had been a zero, which the trust region shrank on until
+it gave up, and became a nan, on which the loop's tests are all false:
+the golden did not end. fsolve now stops, not converged, at a Jacobian
+that is not finite. Fourteen other calls that put an inf into a
+Jacobian or Hessian (minimize_newton, minimize_box, minimize_con,
+ode23s, mle, expm, eigs, pinv) were run: all end.
+THE GOLDEN RUNNER had no time limit, so a golden that did not end was a
+suite that did not end. Each input now gets 300 seconds
+(GOLDEN_TIMEOUT), where there is a timeout command.
+NOT RULED, and measured: an inf in b alone. On dense matrices both
+backends give LAPACK's answer (112 of 112).
+CHECKS. tests/ref_singular.py part 8 rewritten to the ruling: 1344
+systems, inverses and right divisions with inf in the matrix (one, two,
+a row, a column, every entry, complex, with a nan as well; sizes 1 to
+40) are nan in every entry; 112 with inf in b alone are LAPACK's answer.
+tests/129_inf.test: 11 goldens. Two planted defects (the rule taken
+out; fsolve's stop taken out): each fails through the suite. The first
+attempt at the first did not compile (a variable set and no longer
+read, which the build refuses), the old binary ran, and everything
+"passed": a planting harness stops when its plant does not build.

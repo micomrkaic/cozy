@@ -1044,7 +1044,7 @@ entry of each is between 1/2 and 1, the matrix is refused when
 when it is that close to a matrix that is exactly singular. In terms of
 a condition number the line is between 1e15 and 1e16, at any size: a
 Hilbert matrix of order 11 is answered, one of order 12 is not. A nan
-anywhere in the matrix makes every entry of the answer nan.
+or an inf anywhere in the matrix makes every entry of the answer nan.
 
 The decompositions return records, so the pieces have names:
 
@@ -2550,7 +2550,7 @@ cozy> clear("scatter"); who
 | `norm(x) \| norm(x, p)` | vector p-norm (p = 1 or 2, default 2); matrix Frobenius norm |
 | `trace(A)` | sum of the diagonal |
 | `det(A)` | determinant via LU. Takes a matrix of duals or hyper-duals: det keeps its derivatives at a singular matrix (it is a polynomial in the entries) |
-| `inv(A)` | matrix inverse (solves A \ I). A matrix that is singular to working precision is refused, as by A \ b, and the dependent column named; a nan in A makes every entry nan. Takes a matrix of duals or hyper-duals, as A \ B and B / A do: d inv(A) = -inv(A) dA inv(A) |
+| `inv(A)` | matrix inverse (solves A \ I). A matrix that is singular to working precision is refused, as by A \ b, and the dependent column named; a nan or an inf in A makes every entry nan. Takes a matrix of duals or hyper-duals, as A \ B and B / A do: d inv(A) = -inv(A) dA inv(A) |
 | `rcond(A)` | reciprocal condition number in the 1-norm, 1 / (norm1(A) * norm1(inv(A))): 1 is perfect, about 1e-16 is singular to rounding, 0 is singular. It does not see through bad scaling, as the test in A \ b does: rcond([1, 0; 0, 1e-20]) is 1e-20 and the system is sound |
 | `lu(A)` | LU with partial pivoting -> {L, U, p}, so P*A = L*U. A sparse A gives {L, U, p, q} with sparse triangular factors and A[p, q] = L*U (the columns are reordered too, to keep the factors sparse); lusolve uses it |
 | `lusolve(F, B)` | solve A x = B from F = lu(A) of a sparse A: the factorization is done once and each call is two triangular solves. B is a column, or a matrix of right-hand sides |
