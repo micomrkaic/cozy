@@ -200,6 +200,7 @@ test: vmtest $(BIN)
 	@timeout 600 python3 tools/bench.py --check
 	@CC="$(CC)" STD=$(STD) BACKEND=$(BACKEND) OPTIM=$(OPTIM) EMBED_LIBS="$(LINALG_LIBS) $(OPTIM_LIBS)" bash tests/run_embed.sh
 	@python3 tests/run_doclint.py
+	@timeout 600 python3 tests/bool_census.py
 	@python3 tools/check_release.py
 	@bash tests/run_deploy.sh
 	@bash tests/run_script.sh

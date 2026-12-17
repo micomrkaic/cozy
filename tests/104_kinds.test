@@ -90,23 +90,29 @@ date(2026, 1.0, 2)
 # --- where a Bool is counted, it counts as 1 or 0 ---
 # (the reductions and the matrix product always did; these read its bytes)
 diag([true, false, true])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+diag(float([true, false, true]))
 => [1, 0, 0; 0, 0, 0; 0, 0, 1]
 max([true, false], [0.5, 0.5])
-=> [1, 0.5]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 min([1.0, 2; 3, 4], [true, false; false, true])
-=> [1, 0; 0, 1]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 max(0.5, [true, false])
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+max(0.5, float([true, false]))
 => [1, 0.5]
 norm([true, false, true]) == sqrt(2)
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
+norm(float([true, false, true])) == sqrt(2)
 => true
 det([true, false; false, true])
-=> 1
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 inv([true, true; false, true])
-=> [1, -1; 0, 1]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 [true, false; false, true] \ [1.5; 2]
-=> [1.5; 2]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 [1.5, 2] / [true, false; false, true]
-=> [1.5, 2]
+=> !expected numbers, got Bool (float(x) makes numbers of a mask)
 # Bools among themselves are ordered false < true, as before
 [max([true, false, true]), min([true, false, true])]
 => [true, false]

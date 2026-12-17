@@ -1,5 +1,52 @@
 # Cozy changelog
 
+## 0.2.9 — the Bool rule
+
+Three rulings of the owner, 2026-12-17: the Bool rule, strict; `[inf] \
+[1]` stays `[nan]`; no more econometrics for now.
+
+### Changed: a mask is counted by three functions and refused by the rest
+- **The rule.** `sum`, `mean` and `cumsum` count a mask. What returns
+  masks or positions takes it as a mask (`any`, `all`, `find`, `nnz`,
+  `sort`, `order`, `argmax`, `argmin`, `pick`, indexing, and `min` and
+  `max` of a mask by itself, which return a Bool). Everything else that
+  wants numbers refuses it and names `float(x)`.
+- **What refuses now and answered before**, reading the mask as 1 or 0:
+  `var`, `std`, `median`, `quantile`, `cov`, `corr`, `cumprod`, `sumsq`,
+  `diff`, `norm`, `det`, `inv`, `diag`, `kron`, `eig`, `svd`, `lu`, `qr`,
+  `schur`, `expm`, `pinv`, `rank`, `rcond`, `nullspace`, `fft`, `ifft`,
+  `match`, `hdual`, `prod` with a dimension; `min` and `max` of a mask
+  against numbers, and along a dimension (`any(m, dim)` and `all(m,
+  dim)` are those); the matrix product, the matrix power, `\` and `/`.
+  KNOWN_LIMITATIONS listed a dozen of these. A census of every builtin
+  found thirty-one.
+- `x' * (y > 0)` is now `x' * float(y > 0)`. Nothing in the packages,
+  the book or the manual's examples needed changing.
+- The refusals that existed say the way out as well: "arithmetic on
+  non-numbers (Float, Bool): float(x) makes numbers of a mask".
+
+### Fixed
+- `sum(x > 1)` and `cumsum(x > 1)` were refused when `x` was one number
+  (the comparison is then one Bool, not an array). They count it.
+
+### Not changed
+- `[inf] \ [1]` is `[nan]`: ruled to stay. A rule that changed at size
+  1 would make a program written for n unknowns behave differently at
+  n = 1. `1 / inf` is 0.
+- Two Bools cannot be compared: `true == false` is refused, as it
+  always was, and there is no `xor`. Found here, not changed: it is not
+  part of the ruling.
+
+### Testing
+- tests/bool_census.py, in `make test`: 56,676 calls, every builtin
+  and 28 operator forms with a mask in each argument position. It fails
+  when anything but the three reads a mask as numbers, when one of the
+  three stops, and when the list in eval.c names something that is not
+  a builtin or does not refuse.
+- tests/132_bool_rule.test (37 goldens). 18 older goldens that pinned
+  "a Bool is 1 or 0" now pin the refusal and the `float` form.
+- 16 planted defects, each failing through the suite.
+
 ## 0.2.8 — the long literal; a line freed under its function; minimize_box and minimize_con reviewed
 
 Three things the owner asked for ("yes, do that"): the crash on a

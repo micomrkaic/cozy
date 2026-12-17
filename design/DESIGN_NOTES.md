@@ -3035,3 +3035,63 @@ failing through the suite; two passed first (the gradient acceptance in
 minimize_box, visible on other seeds only, until the bar on the
 remaining gradient was set from measurement at 3e-8; Newton's
 tolerance, until it was given a function that is not a quadratic).
+
+## 54. The Bool rule — SHIPPED 0.2.9 (closes what entry 39 put to the owner)
+
+THE QUESTION, from entry 39: "either everything that is not a reduction
+refuses a Bool and float() is the only door, or Bool counts everywhere a
+number is read." Put again on 2026-12-17 with a recommendation (strict);
+the owner: "yes, open a pull request".
+THE RULE.
+  counted          sum, mean, cumsum (and their dim and "omit" forms).
+  a mask as a mask whatever returns masks or positions: any, all, find,
+                   nnz, sort, order, argmax, argmin, pick, indexing, and
+                   min and max of a mask by itself.
+  refused          everything else that wants numbers, with
+                   "NAME: expected numbers, got Bool (float(x) makes
+                   numbers of a mask)".
+WHY STRICT. The operators, the matrix literal, assignment and comparison
+with a number already keep Bools and numbers apart, by decisions
+(entries 35 and 39). "Counts everywhere" would have overturned the four.
+Strict only withdraws what was accepted by accident since 0.1.72's
+floor (a Bool read as a number is 1 or 0, never bytes).
+THE LIST WAS NOT THE LIST. KNOWN_LIMITATIONS named a dozen functions
+that took a Bool as a number. A census written before any change
+(tests/bool_census.py: every builtin and 28 operator forms, a mask in
+each argument position; a call "reads the mask as numbers" when it
+answers, the answer is not Bool or String, float(mask) gets the same
+answer and another mask gets a different one) found thirty-one builtins
+and four operators. The recommendation to the owner had been made from the
+dozen.
+WHAT THE RECOMMENDATION GOT WRONG. It said min and max would refuse.
+max(mask) returns true, a Bool: it reads nothing as a number, and
+min(eig(W).values > 0) in the rmt goldens is "all positive" written that
+way. They stay for a mask by itself; against numbers they refuse, and
+along a dimension, where they did answer in numbers, they point to
+any(m, dim) and all(m, dim). Told to the owner with the count, before
+the release checks.
+THE COUNT, promised before the change. With the rule in force and the
+whole suite run: no package, no book example and no manual example fed
+a mask to anything that refuses now; one manual transcript changed in
+its error text; 18 goldens did, all written at 0.1.72 to pin "1 or 0",
+and one std(x > 3).
+HOW. One list of names (NO_MASK in eval.c) checked where every builtin
+is called; the operators refuse in matmul, mldivide and mpow. One
+mechanism in place of thirty edits, and a list a census can read. The
+census is in make test: it fails when anything outside the three reads
+a mask as numbers, when one of the three stops, and when the list names
+something that is not a builtin or does not refuse.
+ALSO. sum(x > 1) and cumsum(x > 1) refused a lone Bool (x one number),
+where mean counted it: a mask of one counts now. The two operator
+refusals that existed name float as well.
+FOUND, NOT CHANGED. Two Bools cannot be compared with == or !=, and
+there is no xor. Not part of the ruling; in KNOWN_LIMITATIONS.
+THE CENSUS'S LIMIT. It tries one to three arguments from a fixed set of
+vectors and matrices. A builtin that reads a mask as numbers only for
+some other shape is not seen.
+RULED THE SAME DAY, no code: `[inf] \ [1]` stays [nan] (entry 50); and
+econometrics stops at est.cz until asked for (CHARTER).
+CHECKS. 16 planted defects (the gate, a name off the list, a lone Bool,
+the three operators, min and max in both forms, the two hints, sum and
+cumsum of one, mean put on the list, a name that is no builtin): each
+fails the goldens or the census.

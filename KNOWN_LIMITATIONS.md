@@ -161,7 +161,9 @@ compiled.
   times in ten and nan throughout otherwise. What the rule gives up:
   `[2, 0; 0, inf] \ [1; 1]` was `[0.5; 0]` and is `[nan; nan]`. A 1 by 1
   matrix is a matrix: `[inf] \ [1]` is `[nan]`, where `1 / inf` (two
-  numbers) is 0 as it always was. Not covered by the rule: an `inf` in
+  numbers) is 0 as it always was (put to the owner and ruled to stay,
+  2026-12-17: a rule with an exception at size 1 changes a program
+  written for n unknowns when n is 1). Not covered by the rule: an `inf` in
   `b` alone (what the elimination makes of it; LAPACK's answer on both
   backends for 112 of 112 systems, `tests/ref_singular.py` part 8), a
   matrix that is not square (least squares carries nan as before), and
@@ -342,15 +344,24 @@ compiled.
   quantile (F(1, 1) at p = 1 - 1e-6 is 4e11, correct to five digits).
   `rand` is inversion: exact, reproducible, one uniform per draw, and a
   microsecond or two per draw for the ones measured (`binom`, `gam`).
-- **A Bool is refused by arithmetic and counted by the functions that count,
-  and the line between them is history, not design.** Refused: the operators
-  (`+ - * / ^`, elementwise and unary), comparison with a number, `prod`,
-  `trace`, `dot`, the math functions of one argument, and since 0.1.72 `mod`,
-  `rem`, `atan2`, `hypot`, `betainc`. Taken as 1 or 0: the reductions (`sum`,
-  `mean`, `var`, `cumsum`, `median`, `quantile`), the matrix product and
-  `kron`, `min` and `max`, `diag`, `norm`, `det`, `inv` and the matrix
-  divisions. `float(mask)` and `int(mask)` say which is meant and work
-  everywhere; one rule for the rest waits for a ruling (design entry 39).
+- **A mask is counted by `sum`, `mean` and `cumsum`, and refused by
+  everything else that wants numbers** (ruled at 0.2.9, design entry 54).
+  `float(mask)` and `int(mask)` make numbers of it, and the refusal says
+  so. What returns masks or positions takes a mask as a mask: `any`,
+  `all`, `find`, `nnz`, `sort`, `order`, `argmax`, `argmin`, `pick`,
+  indexing, and `min` and `max` of a mask by itself (they return a Bool;
+  against numbers, and along a dimension, they refuse). So `x' * (y > 0)`
+  is refused and `x' * float(y > 0)` is the count-weighted sum; `var(d)`
+  of a dummy is `var(float(d))`. Until 0.2.9 thirty-one builtins and the
+  matrix product, power and divisions read a mask as 1 or 0, and which
+  did was history. `tests/bool_census.py` holds the rule for every
+  builtin with the argument shapes it tries (one to three arguments,
+  small vectors and matrices); a builtin that reads a mask only in some
+  other shape would get past it.
+- **Two Bools cannot be compared.** `true == false` and `m1 != m2` are
+  refused ("comparison on non-numbers (Bool, Bool)"), and there is no
+  `xor`: `(a & !b) | (!a & b)` is the difference of two masks. Found at
+  0.2.9; not ruled on.
 
 ## Windows
 

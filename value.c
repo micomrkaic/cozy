@@ -252,6 +252,7 @@ Value val_builtin(const char *name, BuiltinFn fn, uint32_t min_arity, uint32_t m
 {
     BuiltinObj *b = (BuiltinObj *)alloc_obj(sizeof *b, VAL_BUILTIN);
     b->name = name; b->fn = fn; b->min_arity = min_arity; b->max_arity = max_arity;
+    b->no_mask = false;
     return (Value){ .kind = VAL_BUILTIN, .as.obj = &b->obj };
 }
 

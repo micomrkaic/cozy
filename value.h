@@ -98,6 +98,7 @@ typedef struct {
     const char *name;
     BuiltinFn   fn;
     uint32_t    min_arity, max_arity;   /* max_arity == UINT32_MAX ⇒ variadic */
+    bool        no_mask;                /* refuses a Bool in any argument (0.2.9, entry 54) */
 } BuiltinObj;
 
 struct EnvObj {

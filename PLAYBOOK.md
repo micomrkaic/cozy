@@ -1459,3 +1459,26 @@ the exact x, the constraints, the gradient. It took one command. (3) A
 planted defect that passes on the default seed and fails on others
 means the bar is loose, not that the code is unneeded: set the bar from
 the measurement with and without.
+
+### Trap: the list in the document, and the list in the program (0.2.9)
+
+The owner was asked to rule on what should take a Bool as a number, from
+a list in KNOWN_LIMITATIONS: twelve functions. A census of every builtin,
+written afterwards, found thirty-one and four operator forms. And the
+recommendation said `max` of a mask would start refusing, when `max(m)`
+returns `true` and reads no number at all: nobody had typed it.
+
+It is "list every reader before saying how many" (0.1.76) and "a
+recommendation to the owner is a claim" (0.2.4), both at once.
+
+Laws. (1) A list of "what does X" in a document is what somebody
+remembered. Before a ruling is asked for on it, the list is made by the
+program: call everything, classify the answers. (2) Classify by what
+comes back, not by the name: a function "accepts a mask" in three
+different ways (counts it, keeps it a mask, reads it as a number), and
+only the answer's kind tells them apart. (3) A rule over many builtins
+is one list checked in one place, with a census in the suite that reads
+the list back from the source. Thirty-one separate gates would have
+been thirty-one things to forget. (4) Say to the owner what was found after he
+ruled, before going on: the count that was promised, and each point
+where the recommendation was wrong.

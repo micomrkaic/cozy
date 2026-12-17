@@ -289,13 +289,36 @@ itself is refused:
 ```
 cozy> let x = [3.5; 1; 2];
 cozy> x .* (x > 1.5)
-error: arithmetic on non-numbers (Float, Bool)
+error: arithmetic on non-numbers (Float, Bool): float(x) makes numbers of a mask
 cozy> x .* float(x > 1.5)
 [3.5; 0; 2]
 cozy> [ones(3, 1), float(x > 1.5)]
 [1, 1; 1, 0; 1, 1]
 cozy> int(x > 1.5)'
 [1, 0, 1]
+```
+
+The rule for a mask has three parts. `sum`, `mean` and `cumsum` count it.
+What returns masks or positions takes it as a mask: `any`, `all`, `find`,
+`nnz`, `sort`, `order`, `argmax`, `pick`, indexing, and `min` and `max` of a
+mask by itself. Everything else that wants numbers refuses it and names
+`float`:
+
+```
+cozy> let x = [3.5; 1; 2];
+cozy> let m = x > 1.5;
+cozy> [sum(m), mean(m)]
+[2, 0.666667]
+cozy> [max(m), any(m), all(m)]
+[true, true, false]
+cozy> var(m)
+error: var: expected numbers, got Bool (float(x) makes numbers of a mask)
+cozy> var(float(m))
+0.333333
+cozy> x' * m
+error: matrix product: expected numbers, got Bool (float(x) makes numbers of a mask)
+cozy> x' * float(m)
+[5.5]
 ```
 
 Floating point behaves like floating point:
