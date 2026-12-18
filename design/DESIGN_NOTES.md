@@ -3095,3 +3095,21 @@ CHECKS. 16 planted defects (the gate, a name off the list, a lone Bool,
 the three operators, min and max in both forms, the two hints, sum and
 cumsum of one, mean put on the list, a name that is no builtin): each
 fails the goldens or the census.
+
+## 54, continued. Two Bools compare — SHIPPED 0.2.10
+
+FOUND at 0.2.9 and left, as outside the ruling: `true == false` was
+refused ("comparison on non-numbers (Bool, Bool)"). scalar_cmp knew
+dates, strings and numbers, and a Bool is none of them. Put to the
+owner; 2026-12-18: "yes i do, make this work".
+DONE. In scalar_cmp, two Bools answer == and != ; every array form goes
+through it (two masks, a Bool against a mask, matrices), so there is
+one place. The answer is a Bool or a mask.
+NOT DONE, on purpose. An order under `<`. sort, min and max do order
+Bools (false first), so the two disagree; the ruling was for == and !=,
+and `a < b` between masks has no use that `!a & b` does not say better.
+The refusal names what there is. No `xor`: `!=` is it.
+ALSO. 0.2.9's hint "float(x) makes numbers of a mask" was printed for a
+Bool against a String too. It is printed where the other side is a
+number (comparison), or a number or a Bool (arithmetic).
+CHECKS. tests/133_bool_equal.test, 25 goldens; six planted defects.

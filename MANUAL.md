@@ -321,6 +321,20 @@ cozy> x' * float(m)
 [5.5]
 ```
 
+Two masks compare with `==` and `!=`, and the answer is a mask; `!=` is
+the exclusive or. A mask against numbers is a mix, and is refused:
+
+```
+cozy> let x = [3.5; 1; 2];
+cozy> let m = x > 1.5;
+cozy> (m == [true; true; false])'
+[true, false, false]
+cozy> (m != (x > 3))'
+[false, false, true]
+cozy> m == 1
+error: comparison on non-numbers (Bool, Int): float(x) makes numbers of a mask
+```
+
 Floating point behaves like floating point:
 
 ```

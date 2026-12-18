@@ -358,10 +358,11 @@ compiled.
   builtin with the argument shapes it tries (one to three arguments,
   small vectors and matrices); a builtin that reads a mask only in some
   other shape would get past it.
-- **Two Bools cannot be compared.** `true == false` and `m1 != m2` are
-  refused ("comparison on non-numbers (Bool, Bool)"), and there is no
-  `xor`: `(a & !b) | (!a & b)` is the difference of two masks. Found at
-  0.2.9; not ruled on.
+- **Bools are equal or not; under the operators they have no order.**
+  `==` and `!=` work between two Bools and between masks (0.2.10; `!=`
+  is the exclusive or, and there is no `xor` by name). `<`, `<=`, `>`
+  and `>=` between Bools are refused, while `sort`, `min` and `max` put
+  false before true. A Bool against a number is refused by all six.
 
 ## Windows
 

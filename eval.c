@@ -457,7 +457,8 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
     }
     if (!is_num(a) || !is_num(b))
         runtime_error(I, "arithmetic on non-numbers (%s, %s)%s", type_name(a.kind), type_name(b.kind),
-                      a.kind == VAL_BOOL || b.kind == VAL_BOOL ? ": float(x) makes numbers of a mask" : "");
+                      (a.kind == VAL_BOOL || b.kind == VAL_BOOL) && (a.kind == VAL_BOOL || is_num(a)) &&
+                      (b.kind == VAL_BOOL || is_num(b)) ? ": float(x) makes numbers of a mask" : "");
 
     if (kind == AR_LDIV) { Value t = a; a = b; b = t; kind = AR_DIV; }   /* a\b == b/a */
 
@@ -598,9 +599,19 @@ static Value scalar_cmp(Interp *I, enum TokenKind op, Value a, Value b)
         default: break;
         }
     }
+    /* Two Bools are equal or they are not (0.2.10, the owner's ruling of 2026-12-18; until then
+     * `true == false` was refused with the numbers' message). `!=` is the exclusive or. They have
+     * no order here: `<` between Bools stays refused, and says what there is. */
+    if (a.kind == VAL_BOOL && b.kind == VAL_BOOL) {
+        if (op == TOK_EQ) return val_bool(a.as.b == b.as.b);
+        if (op == TOK_NE) return val_bool(a.as.b != b.as.b);
+        runtime_error(I, "Bools compare with == and != only");
+    }
     if (!is_num(a) || !is_num(b))
         runtime_error(I, "comparison on non-numbers (%s, %s)%s", type_name(a.kind), type_name(b.kind),
-                      (a.kind == VAL_BOOL) != (b.kind == VAL_BOOL) ? ": float(x) makes numbers of a mask" : "");
+                      /* the way out is named only where it is one: a Bool against a number, not against a string */
+                      (a.kind == VAL_BOOL && is_num(b)) || (is_num(a) && b.kind == VAL_BOOL)
+                          ? ": float(x) makes numbers of a mask" : "");
 
     if ((a.kind == VAL_DUAL && b.kind == VAL_COMPLEX) ||
         (a.kind == VAL_COMPLEX && b.kind == VAL_DUAL))
