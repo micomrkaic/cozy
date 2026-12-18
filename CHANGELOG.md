@@ -53,7 +53,7 @@ and open a pull request. we will add the editor later". Design entry 55.
 ### Testing
 - `tests/run_gui.py` (in `make test` where cozy-qt is built; skipped
   elsewhere, required in CI): the session typed into terminal and window;
-  117 checks of the panes, the keys, Tab, a paste of several lines,
+  120 checks of the panes, the keys, Tab, a paste of several lines,
   Break in each place it is looked for, the history file, closing the
   window, `quit`, and `cozy --cute` with and without a cozy-qt to start.
 - `make test-gui-tsan`: the window under the thread sanitizer, through

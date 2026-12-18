@@ -414,7 +414,8 @@ compiled.
   cell is printed out of the interpreter's memory when it is drawn. While
   a computation runs that memory is the computation's, so cells already
   drawn keep their text and the others show a dot until the prompt
-  returns. Nothing can be edited in the grid. A tensor has no grid (a
+  returns, and a value opened meanwhile is shown at the next prompt.
+  Nothing can be edited in the grid. A tensor has no grid (a
   slice of one is a matrix, and has); a sparse matrix is shown as its
   stored entries, not as a matrix.
 - **The console is not a terminal.** No colour (errors are red; nothing

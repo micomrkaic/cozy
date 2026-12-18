@@ -14,6 +14,12 @@ while true do x = x + 1 end
 #! break 500
 while true do B[2, 2] = B[2, 2] + 0 end
 #! cell 1999 41 99941
+#! viewbusy A
+#! break 500
+while true do x = x + 1 end
+#! title A: array 2x2 Float
+#! cell 2 2 4.5
+#! view B
 #! scroll 1500
 #! toprow 1500
 x = 1

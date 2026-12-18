@@ -97,17 +97,11 @@ class Bridge : public QObject {
 public:
     /* (the standard library's locks, not Qt's: the thread sanitizer follows them) */
     std::mutex idle;             /* held by the REPL's thread except while it waits for a line */
-    /* The window takes it only by trying: it never waits on the REPL. Just
-     * after the REPL has asked for a line it is still letting go, so the
-     * first look at a new prompt tries for a moment. */
-    bool tryIdle(int ms = 0)
-    {
-        for (int waited = 0; ; waited++) {
-            if (idle.try_lock()) return true;
-            if (waited >= ms) return false;
-            QThread::msleep(1);
-        }
-    }
+    /* The window takes it only by trying, and never waits: if it is not
+     * free the REPL is not waiting (it runs, or it has gone), and there is
+     * nothing the window may read. The REPL lets it go BEFORE it says that
+     * it wants a line, so a window that has just heard so finds it free. */
+    bool tryIdle() { return idle.try_lock(); }
 
     std::mutex q;                /* guards everything below */
     std::condition_variable cv;
@@ -171,9 +165,9 @@ static char *cb_read(void *ud, CozyAsk ask, const char *prompt, bool *cancelled)
         b->prompt = QString::fromUtf8(prompt);
         b->have = false;
     }
+    b->idle.unlock();            /* first: whoever hears the next line may read at once */
     const char etx = 3;          /* down the pipe, behind everything printed so far */
     (void)!write(1, &etx, 1);
-    b->idle.unlock();
     QByteArray line;
     bool eof = false, cancel = false;
     {
@@ -818,24 +812,38 @@ class GridModel : public QAbstractTableModel {
 public:
     explicit GridModel(Bridge *b) : m_b(b) {}
 
-    void setPath(const QString &p) { m_path = p; refresh(); }
+    /* A value asked for while the REPL runs cannot be read yet: the grid
+     * empties, and fills at the next prompt. */
+    void setPath(const QString &p)
+    {
+        m_path = p;
+        if (refresh()) return;
+        beginResetModel();
+        m_cells.clear(); m_heads.clear();
+        m_rows = m_cols = 0; m_valid = false; m_title.clear(); m_waiting = true;
+        endResetModel();
+    }
+    bool waiting() const { return m_waiting; }
     QString path() const { return m_path; }
     QString title() const { return m_title; }
     bool valid() const { return m_valid; }
 
     /* the REPL has come to wait: the value may be another, or gone */
-    void refresh()
+    bool refresh()
     {
+        if (!m_b->tryIdle()) return false;       /* not waiting any more: what is drawn stays */
+        m_waiting = false;
         beginResetModel();
         m_cells.clear(); m_heads.clear();
         m_rows = m_cols = 0; m_valid = false; m_title.clear();
-        if (!m_path.isEmpty() && m_b->tryIdle(250)) {
+        if (!m_path.isEmpty()) {
             char title[600]; long r = 0, c = 0;
             m_valid = cozy_gui_shape(m_path.toUtf8().constData(), &r, &c, title, sizeof title);
             if (m_valid) { m_rows = r; m_cols = c; m_title = QString::fromUtf8(title); }
-            m_b->idle.unlock();
         }
+        m_b->idle.unlock();
         endResetModel();
+        return true;
     }
 
     int rowCount(const QModelIndex & = {}) const override { return int(qMin<long>(m_rows, INT_MAX)); }
@@ -881,7 +889,7 @@ private:
     Bridge *m_b;
     QString m_path, m_title;
     long m_rows = 0, m_cols = 0;
-    bool m_valid = false;
+    bool m_valid = false, m_waiting = false;
     mutable QHash<quint64, Cell> m_cells;
     mutable QHash<int, QString> m_heads;
 };
@@ -1184,6 +1192,15 @@ private slots:
                           .arg(m_parked ? "it was not" : "it was").arg(r).arg(c).arg(m_grid->path(), got, want));
             });
         m_testBusy.clear();
+        if (!m_testViewBusy.isEmpty()) {         /* open a value while this line runs */
+            const QString path = m_testViewBusy;
+            m_testViewBusy.clear();
+            QTimer::singleShot(150, this, [this, path] {
+                viewValue(path);
+                check(!m_parked && m_gridTitle->text() == path + QStringLiteral(": at the next prompt") && m_grid->rowCount() == 0,
+                      QStringLiteral("opened while running, the grid's title is \"%1\" with %2 rows").arg(m_gridTitle->text()).arg(m_grid->rowCount()));
+            });
+        }
         if (m_testCloseMs > 0) { QTimer::singleShot(m_testCloseMs, this, [this] { close(); }); m_testCloseMs = 0; }
         if (m_testBreakMs > 0) {
             const int ms = m_testBreakMs;
@@ -1286,10 +1303,9 @@ private:
     void refreshPanes()
     {
         QVector<WsRow> rows;
-        if (m_b->tryIdle(250)) {
-            cozy_gui_workspace(wsRow, &rows);
-            m_b->idle.unlock();
-        }
+        if (!m_b->tryIdle()) return;             /* the REPL has moved on: the panes keep what they show */
+        cozy_gui_workspace(wsRow, &rows);
+        m_b->idle.unlock();
         /* the list is rebuilt at every prompt: keep the place the user had
          * scrolled to. (The grid keeps its own: a model that is reset to the
          * same shape leaves the view where it was.) */
@@ -1323,7 +1339,8 @@ private:
     {
         if (m_grid->path().isEmpty()) return;
         m_gridTitle->setText(m_grid->valid() ? m_grid->title()
-                                             : QStringLiteral("%1: nothing to show (not an array, a table, a record or a sparse matrix)").arg(m_grid->path()));
+                             : m_grid->waiting() ? QStringLiteral("%1: at the next prompt").arg(m_grid->path())
+                             : QStringLiteral("%1: nothing to show (not an array, a table, a record or a sparse matrix)").arg(m_grid->path()));
         m_gridUp->setEnabled(m_grid->path().contains(QChar('.')));
     }
 
@@ -1619,6 +1636,8 @@ private:
         } else if (verb == QStringLiteral("toprow")) {           /* the first row of the grid that is on screen */
             const int top = m_gridView->rowAt(0) + 1;
             check(top == rest.toInt(), QStringLiteral("the grid's first row on screen is %1, wanted %2").arg(top).arg(rest));
+        } else if (verb == QStringLiteral("viewbusy")) {         /* open this value 150 ms into the next line */
+            m_testViewBusy = rest;
         } else if (verb == QStringLiteral("busy")) {             /* #! busy ROW COL TEXT: read 150 ms into the next line */
             m_testBusy.append(rest);
         } else if (verb == QStringLiteral("type")) {             /* put text on the line, and leave it there */
@@ -1695,6 +1714,7 @@ private:
     int             m_scriptAt = 0, m_checks = 0, m_failures = 0, m_testBreakMs = 0, m_testCloseMs = 0, m_quitCode = -1;
     bool            m_testBreakArmed = false;
     QStringList     m_testBusy;
+    QString         m_testViewBusy;
     QString         m_stream, m_testDir;
 };
 

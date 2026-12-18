@@ -1598,3 +1598,20 @@ sessions that end politely. (4) Two fixes were written (hold the lock;
 null the pointer). Either alone passes, so one was removed (0.2.2's
 law): the lock is the mechanism, and the sanitizer run fails without it.
 
+The sequel came one CI run later. With the lock never let go, closing
+during a loop took 1.8 seconds on one macOS build and timed out on the
+other; 0.3 on Linux before and after. The window had been WAITING for
+the lock at each prompt, to cover the instant between the REPL saying
+"I want a line" and letting go: tryIdle(250), which was 250 sleeps of
+one millisecond, and a millisecond's sleep on macOS is several. Before
+the fix the wait was never long, because the lock always came. After
+it, the last wait could not end.
+
+Laws. (5) A fix that makes a resource permanently unavailable turns
+every bounded wait for it into its full length: grep for the waits
+before making anything "never". (6) Do not cover a window between two
+steps with a wait on the other side; close the window by ordering the
+steps. The REPL now lets the lock go BEFORE it announces, so the
+announcement implies the lock, and the window only ever tries. (7) A
+timeout counted in sleeps is not a time.
+

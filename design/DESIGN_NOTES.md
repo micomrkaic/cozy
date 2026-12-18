@@ -3207,6 +3207,14 @@ FOUND while building (PLAYBOOK has each as a trap):
   and passed. The lock is now kept for good once the session ends, and
   make test-gui-tsan closes the window during a loop five times (the
   old code: heap-use-after-free in each).
+- FOUND BY CI, on its second run: with the lock kept, that same close
+  took 1.8 s on one macOS build and over 3 on the other. The window
+  waited for the lock at each prompt, "250 ms" that were 250 sleeps of
+  a millisecond each and longer than that on macOS, for a lock that
+  would now never come free. The window no longer waits for the lock
+  anywhere: the REPL lets it go BEFORE it says it wants a line, so a
+  window that has heard so finds it free, and one that does not find it
+  free has nothing to read.
 THE TEST (tests/run_gui.py, offscreen). The window's driver types a file
 at its prompts; lines that start with #! are checks made while the REPL
 waits. tests/gui/parity.txt goes to the terminal too (output on a
@@ -3221,7 +3229,7 @@ that jumps out of malloc would leave the allocator locked for the
 others). Killing what `!cmd` started. A desktop entry and an icon
 installed. Windows; the browser.
 CHECKS. The suite on both backends with the window's test in it (4116
-goldens; 117 checks in the window; the stream compared over 40 prompts
+goldens; 120 checks in the window; the stream compared over 40 prompts
 and 2535 characters); references 22 of 22 on both; the sanitizer suite on
 both; the WebAssembly suite, 4103 of 4103. make test-gui-tsan: some
 forty reports a run, all inside Qt, none of an access made by this
