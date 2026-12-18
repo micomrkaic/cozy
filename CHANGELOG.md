@@ -1,5 +1,29 @@
 # Cozy changelog
 
+## 0.2.10 — two Bools compare
+
+The owner's ruling of 2026-12-18 on what 0.2.9 found and left: "yes i
+do, make this work".
+
+### Added
+- **`==` and `!=` between Bools**, for two Bools, two masks of one
+  shape, and a Bool against a mask. `true == false` was refused with
+  the numbers' message ("comparison on non-numbers (Bool, Bool)"), so
+  two masks could not be compared at all. The answer is a mask: it
+  counts, selects and negates like any other. `!=` is the exclusive or.
+- `<`, `<=`, `>` and `>=` between Bools stay refused, and say what
+  there is: "Bools compare with == and != only". (`sort`, `min` and
+  `max` put false first, as they did.)
+
+### Fixed
+- The refusals of 0.2.9 named `float(x)` as the way out of a Bool
+  against a string as well, where it is none. `true == "a"` and
+  `true + "a"` are refused without it.
+
+### Testing
+- tests/133_bool_equal.test (25 goldens). Six planted defects, each
+  failing the goldens.
+
 ## 0.2.9 — the Bool rule
 
 Three rulings of the owner, 2026-12-17: the Bool rule, strict; `[inf] \
