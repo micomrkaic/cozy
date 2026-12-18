@@ -1,0 +1,117 @@
+let A = [1, 2; 3, 4.5]
+#! ws A array 2x2 Float
+#! wscount 1
+#! status cwd
+#! breakable no
+#! view A
+#! shape 2 2
+#! title A: array 2x2 Float
+#! cell 1 2 2
+#! cell 2 1 3
+#! cell 2 2 4.5
+#! right 2 2
+#! col 2 2
+format long
+#! cell 2 2 4.500000000000000
+format default
+let t = {country = ["SI"; "AT"; "HR"], gdp = [70.5; 480; 78], year = [2023; 2023; 2024]}
+#! ws t record (3 fields)
+#! view t
+#! title t: table 3 rows, 3 columns
+#! shape 3 3
+#! col 1 country
+#! col 2 gdp
+#! cell 3 1 HR
+#! left 3 1
+#! cell 1 2 70.5
+#! right 1 2
+#! cell 3 3 2024
+let r = {b = [1.5; -2], se = [0.1; 0.2], n = 60, method = "ols", inner = {x = [1, 2, 3]}}
+#! view r
+#! title r: record (5 fields)
+#! shape 5 2
+#! col 1 field
+#! cell 1 1 b
+#! cell 1 2 array      2x1 Float
+#! cell 3 2 60
+#! cell 4 2 ols
+#! view r.inner.x
+#! shape 1 3
+#! cell 1 3 3
+#! view r.nothing
+#! nogrid
+let ragged = {a = [1; 2; 3], b = [4; 5]}
+#! view ragged
+#! title ragged: record (2 fields)
+#! shape 2 2
+#! col 2 value
+#! cell 2 2 array      2x1 Int
+let S = sparse([1; 3], [2; 3], [5.5; -1], 3, 3)
+#! ws S sparse 3x3, nnz = 2
+#! view S
+#! shape 2 3
+#! col 1 row
+#! cell 1 1 1
+#! cell 1 2 2
+#! cell 1 3 5.5
+#! cell 2 1 3
+#! cell 2 3 -1
+let m = [true, false]
+#! view m
+#! cell 1 1 true
+let d = [date(2024, 1, 31); date(2025, 12, 1)]
+#! view d
+#! cell 2 1 2025-12-01
+let z = [1 + 2i, 3]
+#! view z
+#! cell 1 1 1+2i
+let T = tensor([2, 3, 4], 1 : 24);
+#! ws T tensor 2x3x4
+#! view T
+#! nogrid
+let s = "text"
+#! ws s string (4 chars)
+#! view s
+#! nogrid
+let x = 3.25
+#! ws x float = 3.25
+let f = fn a, b -> (
+  a + b)
+#! ws f function (2 params)
+#! history let f = fn a, b -> (\n  a + b)
+f(1,
+2)
+1 +
+undefined_name + 1
+#! console error at 1:0: undefined name 'undefined_name'
+help norm
+who
+pretty off
+A
+pretty on
+!echo from the shell
+load("dist")
+#! ws packages/dist.cz package 17 names
+#! nows binom
+norm.cdf(1.96, 0, 1)
+let u = input("your name? ")
+Mico
+u
+#! ws u string (4 chars)
+pause("press Enter to go on")
+
+tutor
+hint
+tutor off
+tutor off
+plot([1; 4; 9; 16])
+#! plots 1
+hist(randn(200, 1))
+#! plots 2
+#! shot plots.png
+pmap(fn k -> k^2, [1, 2, 3, 4])
+map(fn k -> k^2, [1, 2, 3, 4])
+let deep = fn n -> if n == 0 then 0 else 1 + sum(map(fn k -> deep(n - 1), [1])) end
+deep(100)
+deep(5000)
+#! console maximum call depth exceeded

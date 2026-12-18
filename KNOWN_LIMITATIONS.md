@@ -392,6 +392,61 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entry 55)
+
+- **A prototype.** A console, the workspace, a data grid, the plots and the
+  history. No editor pane (the owner's ruling: "we will add the editor
+  later"), no documentation pane, no debugger, no menu of packages. It is
+  built only where Qt 6 and pkg-config are installed; `cozy --cute`
+  elsewhere says what to install.
+- **Break is not Ctrl-C.** At a terminal Ctrl-C is a signal and interrupts
+  anywhere. In the window the REPL is one thread of several and a signal
+  cannot be aimed at it safely, so Break raises a flag that the VM looks
+  at: at every pass of a loop, at every call made from inside a builtin
+  (`fzero`, `minimize`, `integral` calling your function), between two
+  elements of a `map` or a reduction, and in `pmap`'s wait for its
+  workers. One long builtin (`eig` of a large matrix, a 3000 x 3000
+  product) finishes first, and a shell command (`!cmd`, `system`) is not
+  reached at all. Closing the window during something Break cannot reach
+  ends the program after three seconds, and a shell command the session
+  started is left running.
+- **The Data pane reads only while the REPL waits.** It copies nothing: a
+  cell is printed out of the interpreter's memory when it is drawn. While
+  a computation runs that memory is the computation's, so cells already
+  drawn keep their text and the others show a dot until the prompt
+  returns, and a value opened meanwhile is shown at the next prompt.
+  Nothing can be edited in the grid. A tensor has no grid (a
+  slice of one is a matrix, and has); a sparse matrix is shown as its
+  stored entries, not as a matrix.
+- **The console is not a terminal.** No colour (errors are red; nothing
+  else is), no pager: `more on` changes nothing, and `manual` prints the
+  whole book into the console, to scroll. `packeur`, which draws a menu
+  on a terminal, says "cancelled": use `load`. A program started with
+  `!cmd` that asks the keyboard a question gets no answer. Keys pressed
+  while something runs are not kept for the next prompt.
+- **`input()` inside `pmap` is refused in the window** ("interrupted"): a
+  worker is a copy of the session and has no window to ask. (At a
+  terminal the workers all read the terminal, which the manual says not
+  to do.)
+- **Plots are files first.** The window sets `COZY_PLOT_TERM=svg`, so
+  each plot is written as `plot_N.svg` in the working directory, numbered
+  from 1 in every session, and the pane shows a copy. Set
+  `COZY_PLOT_TERM` yourself (to a gnuplot terminal) and plots go to
+  gnuplot's own window, and the pane stays empty.
+- **One history file, two writers.** The window appends its entries to
+  `~/.cozy_history`, the terminal's file, in the terminal's form. A
+  terminal session rewrites the whole file from what it has in memory
+  each time it adds an entry, so with a terminal and a window open at
+  once, the window's entries can be lost from the file (they stay in the
+  window).
+- **macOS is seen by CI only**, and offscreen: the suite's window test
+  runs there, so what the console is given and what the panes hold are
+  checked, and how it looks on a Mac's screen is not. The project has no
+  Apple hardware.
+- **Not in the browser, not on Windows.** The browser has the page;
+  under WSL the window needs WSL's own support for graphical programs,
+  which the project has not tried.
+
 ## Packages (0.1.74, design entry 40)
 
 - **`demo.cz` and `tutor.cz` are not packages.** They run in the workspace

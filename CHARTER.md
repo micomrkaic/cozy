@@ -133,7 +133,7 @@ projects' files: the repository is the only memory the code has. The first sessi
 project advances.
 
 **Current task** (rewritten 2026-12-15, at 0.1.89, and kept current
-since, last at 0.2.6; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
+since, last at 0.2.11; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
 (the 2026-08-13 baton below), and design entry 41 added to them `try`,
 tables, `pmap`, tensors and reverse-mode differentiation (0.1.76 to
 0.1.86); `kind` and `elt` followed at 0.1.88, and derivatives through
@@ -176,6 +176,13 @@ everything else that wants numbers refuses it and names `float`.
 projections, the bootstrap, fixed effects with clustered errors and GMM
 were proposed as a minimal set and are not to be built until the owner
 asks.
+
+Asked for on 2026-12-18 and shipped as a prototype at 0.2.11 (entry 55):
+`cozy --cute`, the REPL in a window (cozy-qt, over Qt 6), with the
+workspace, a data grid, the plots and the history beside the console. It
+runs the terminal's REPL and supplies its lines; it is built where Qt 6 is
+installed and left out elsewhere. "We will add the editor later": the
+editor pane is the owner's to call for.
 
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in

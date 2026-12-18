@@ -127,6 +127,29 @@ ifeq ($(filter clean wasm% install,$(MAKECMDGOALS)),)
   endif
   LINK_STAMP  := $(call stamp,build/link-config,$(CC) $(CFLAGS) $(LDFLAGS) $(LIBS) $(OBJDIR))
 endif
+# cozy-qt, the REPL in a window (0.2.11, design entry 55): built where Qt 6 is
+# installed, and only there. Nothing else in this file needs Qt, a C++
+# compiler or pkg-config: without them `make`, `make test` and `make install`
+# do what they always did and say that the window was left out.
+# gui/cozy_qt.cpp is the one C++ file in the tree. Its moc file is generated
+# into the object tree, never beside the source, and both depend on a stamp
+# that names the compiler, its flags, moc and the version of Qt: a moc file
+# belongs to one Qt.
+QT_PKGS  = Qt6Widgets Qt6Svg
+QT_OK   := $(shell pkg-config --exists $(QT_PKGS) 2>/dev/null && echo yes)
+ifeq ($(QT_OK),yes)
+  CXX ?= c++
+  QT_LIBEXEC := $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)
+  QT_BREW    := $(shell brew --prefix qt 2>/dev/null)
+  MOC ?= $(firstword $(wildcard $(QT_LIBEXEC)/moc $(QT_BREW)/share/qt/libexec/moc /usr/lib/qt6/libexec/moc) \
+           $(shell command -v moc6 2>/dev/null) moc)
+  QT_CXXFLAGS = -std=c++17 -O2 -fPIC -Wall -Wextra $(WERROR) $(shell pkg-config --cflags $(QT_PKGS))
+  QT_LIBS     = $(shell pkg-config --libs $(QT_PKGS))
+  ifeq ($(filter clean wasm% install,$(MAKECMDGOALS)),)
+    QT_STAMP := $(call stamp,$(OBJDIR)/qtflags,$(CXX) $(QT_CXXFLAGS) $(MOC) Qt $(shell pkg-config --modversion Qt6Core))
+  endif
+  QT_BIN = cozy-qt
+endif
 CORE     = lexer arena ast parser value eval chunk compile vm sparse kalman fft interp splu tensor $(LINALG)
 CORE_O   = $(CORE:%=$(OBJDIR)/%.o)
 ASAN_O   = $(CORE:%=$(ASANDIR)/%.o) $(ASANDIR)/vmtest.o
@@ -158,6 +181,47 @@ $(ASANDIR)/%.o: %.c $(ASAN_STAMP) | $(ASANDIR)
 $(BIN): $(CORE_O) $(OBJDIR)/repl.o $(OBJDIR)/lineedit.o $(OBJDIR)/isocline.o $(OBJDIR)/serve.o $(OBJDIR)/main.o $(LINK_STAMP)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(filter %.o,$^) $(LIBS) $(PTY_LIBS) -o $@
 
+# cozy-qt: the core, the REPL and its line-editor interface (isocline is
+# linked and never called: the window answers in its place), the bridge
+# (gui/cozy_gui.c, C) and the window (gui/cozy_qt.cpp, C++).
+ifeq ($(QT_OK),yes)
+$(OBJDIR)/cozy_gui.o: gui/cozy_gui.c $(FLAGS_STAMP) | $(OBJDIR)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+$(OBJDIR)/cozy_qt.moc: gui/cozy_qt.cpp $(QT_STAMP) | $(OBJDIR)
+	$(MOC) $< -o $@
+$(OBJDIR)/cozy_qt.o: gui/cozy_qt.cpp gui/cozy_gui.h $(OBJDIR)/cozy_qt.moc $(QT_STAMP) | $(OBJDIR)
+	$(CXX) $(QT_CXXFLAGS) -I$(OBJDIR) -MMD -MP -c $< -o $@
+cozy-qt: $(CORE_O) $(OBJDIR)/repl.o $(OBJDIR)/lineedit.o $(OBJDIR)/isocline.o $(OBJDIR)/cozy_gui.o $(OBJDIR)/cozy_qt.o $(LINK_STAMP)
+	$(CXX) $(LDFLAGS) $(filter %.o,$^) $(LIBS) $(QT_LIBS) -o $@
+
+# The window under the thread sanitizer (tests/run_gui_tsan.py): the whole
+# program built with -fsanitize=thread in a tree of its own, the two test
+# sessions run through it, and no report may name the interpreter or the
+# bridge. It is how "the window reads the interpreter only while the REPL
+# waits" is checked and not just said. Not part of `make test`: it builds
+# everything a second time. CI runs it.
+TSANDIR   = build/tsan
+TSANFLAGS = $(filter-out -O2 $(WERROR),$(CFLAGS)) -O1 -g -fsanitize=thread
+TSAN_O    = $(CORE:%=$(TSANDIR)/%.o) $(TSANDIR)/repl.o $(TSANDIR)/lineedit.o $(TSANDIR)/isocline.o $(TSANDIR)/cozy_gui.o $(TSANDIR)/cozy_qt.o
+$(TSANDIR):
+	mkdir -p $@
+$(TSANDIR)/%.o: %.c | $(TSANDIR)
+	$(CC) $(TSANFLAGS) -c $< -o $@
+$(TSANDIR)/isocline.o: third_party/isocline/src/isocline.c | $(TSANDIR)
+	$(CC) -std=$(STD) -O1 -g -fsanitize=thread -Wno-unused-function $(ISOCLINE_INC) -c $< -o $@
+$(TSANDIR)/cozy_gui.o: gui/cozy_gui.c | $(TSANDIR)
+	$(CC) $(TSANFLAGS) -c $< -o $@
+$(TSANDIR)/cozy_qt.o: gui/cozy_qt.cpp gui/cozy_gui.h $(OBJDIR)/cozy_qt.moc | $(TSANDIR)
+	$(CXX) $(filter-out -O2 $(WERROR),$(QT_CXXFLAGS)) -O1 -g -fsanitize=thread -I$(OBJDIR) -c $< -o $@
+cozy-qt-tsan: $(TSAN_O)
+	$(CXX) -fsanitize=thread $(LDFLAGS) $(TSAN_O) $(LIBS) $(QT_LIBS) -o $@
+test-gui-tsan: cozy-qt-tsan $(BIN)
+	@python3 tests/run_gui_tsan.py
+else
+cozy-qt:
+	@echo "cozy-qt needs Qt 6 and pkg-config (Debian/Ubuntu: sudo apt install qt6-base-dev qt6-svg-dev; macOS: brew install qt)"; exit 1
+endif
+
 # isocline is vendored, not ours: its own warning set, never -Werror (third_party/isocline/COZY.md)
 $(OBJDIR)/isocline.o: third_party/isocline/src/isocline.c $(wildcard third_party/isocline/src/*.[ch]) third_party/isocline/include/isocline.h $(FLAGS_STAMP) | $(OBJDIR)
 	$(CC) -std=$(STD) -O2 -Wall -Wno-unused-function $(ISOCLINE_INC) -c $< -o $@
@@ -180,7 +244,7 @@ vmtest-asan: $(ASAN_O) $(LINK_STAMP)
 
 # Regression suite: golden-output tests in tests/*.test (see tests/run.sh),
 # plus bytecode-disassembly goldens in tests/dis/ (see tests/run_dis.sh).
-test: vmtest $(BIN)
+test: vmtest $(BIN) $(QT_BIN)
 	@bash tests/run.sh
 	@bash tests/run_dis.sh
 	@bash tests/run_manual.sh
@@ -215,6 +279,7 @@ test: vmtest $(BIN)
 	@python3 tools/check_suite_tools.py
 	@bash tests/run_browser.sh
 	@bash tests/run_emacs.sh
+	@bash tests/run_gui.sh
 
 # Same corpus, every input run under AddressSanitizer/UBSan; fails on any leak.
 # The reference scripts (tests/ref_*.py): Cozy against numpy, scipy, pandas,
@@ -278,7 +343,7 @@ repl:   $(BIN); ./$(BIN)
 sample: $(BIN); ./$(BIN) --sample
 ast:    $(BIN); ./$(BIN) --ast
 tokens: $(BIN); ./$(BIN) --tokens
-clean:; rm -rf $(BIN) vmtest vmtest-asan build
+clean:; rm -rf $(BIN) cozy-qt cozy-qt-tsan vmtest vmtest-asan build
 
 # ---- install / uninstall (owner's ruling: ~/.local by default) ----------
 # Installs the CLI, the workbench launcher (the GUI: cozy-workbench
@@ -325,16 +390,19 @@ install:
 	@echo "install: building BACKEND=$(INST_BACKEND) OPTIM=$(INST_OPTIM)"
 	@if [ "$(INST_BACKEND)" = tier0 ]; then echo "install: NOTE no OpenBLAS found (sudo apt install libopenblas-dev for LAPACK speed)"; fi
 	@if [ "$(INST_OPTIM)" = none ]; then echo "install: NOTE no NLopt found (libnlopt-dev / brew install nlopt for the professional optimizer)"; fi
-	$(MAKE) BACKEND=$(INST_BACKEND) OPTIM=$(INST_OPTIM) $(BIN)
+	@if [ "$(QT_OK)" != yes ]; then echo "install: NOTE no Qt 6 found: cozy --cute, the window, is left out (qt6-base-dev qt6-svg-dev / brew install qt)"; fi
+	$(MAKE) BACKEND=$(INST_BACKEND) OPTIM=$(INST_OPTIM) $(BIN) $(QT_BIN)
 	$(MAKE) BACKEND=$(INST_BACKEND) OPTIM=$(INST_OPTIM) install-files
 
 # the books `manual` pages and the workbench's Docs pane serves; both look
 # in ../share/cozy beside the binary, so an installed cozy needs them there
 BOOKS = MANUAL.md BOOK.md PACKAGES.md CHANGELOG.md LESSONS.md DESIGN_NOTES.md README.md
-install-files: $(BIN)
+install-files: $(BIN) $(QT_BIN)
 	install -d $(PREFIX)/bin $(PREFIX)/share/cozy $(PREFIX)/share/man/man1
 	install -m 755 $(BIN) $(PREFIX)/bin/cozy
 	install -m 755 tools/cozy-workbench $(PREFIX)/bin/cozy-workbench
+	@if [ "$(QT_OK)" = yes ]; then echo "install -m 755 cozy-qt $(PREFIX)/bin/cozy-qt"; install -m 755 cozy-qt $(PREFIX)/bin/cozy-qt; \
+	 else rm -f $(PREFIX)/bin/cozy-qt; fi
 	rm -rf $(PREFIX)/share/cozy/packages $(PREFIX)/share/cozy/data $(PREFIX)/share/cozy/docs
 	cp -r packages data docs $(PREFIX)/share/cozy/
 	install -m 644 $(BOOKS) $(PREFIX)/share/cozy/
@@ -343,7 +411,7 @@ install-files: $(BIN)
 	@echo "note: ensure $(PREFIX)/bin is on PATH and $(PREFIX)/share/man on MANPATH (usually automatic)"
 
 uninstall:
-	rm -f  $(PREFIX)/bin/cozy $(PREFIX)/bin/cozy-workbench
+	rm -f  $(PREFIX)/bin/cozy $(PREFIX)/bin/cozy-workbench $(PREFIX)/bin/cozy-qt
 	rm -rf $(PREFIX)/share/cozy
 	rm -f  $(PREFIX)/share/man/man1/cozy.1
 	@echo "uninstalled from $(PREFIX)"

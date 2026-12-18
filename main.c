@@ -1,7 +1,9 @@
+#define _POSIX_C_SOURCE 200809L     /* execv, for --cute */
 /* main.c — Cozy front-end driver.
  *   cozy [--tokens | --ast | --dis] [file.cz]
  * Default mode evaluates. With no file, runs a built-in sample. */
 #include <signal.h>
+#include <unistd.h>
 #include "version.h"
 #include "lexer.h"
 #include "parser.h"
@@ -82,6 +84,22 @@ int main(int argc, char **argv)
             int port = (i + 1 < argc) ? atoi(argv[i + 1]) : 8765;
             return cozy_workbench(port > 0 ? port : 8765);
         }
+        else if (strcmp(argv[i], "--cute") == 0) {
+            /* the REPL in a window: cozy-qt, a program of its own (it links
+             * Qt, and this one must not), beside this binary or on the PATH */
+            char path[4200];
+            argv[i] = "cozy-qt";
+            if (exe_dir()[0]) {
+                snprintf(path, sizeof path, "%s/cozy-qt", exe_dir());
+                execv(path, argv + i);
+            }
+            execvp("cozy-qt", argv + i);
+            fprintf(stderr, "cozy --cute: cozy-qt is not installed beside cozy or on the PATH.\n"
+                            "  It needs Qt 6 to build (Debian/Ubuntu: sudo apt install qt6-base-dev qt6-svg-dev;\n"
+                            "  macOS: brew install qt), then: make cozy-qt, or make install.\n"
+                            "  cozy --workbench is the REPL in a browser, and needs nothing.\n");
+            return 1;
+        }
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("usage: cozy [options] [file.cz ...]\n"
                    "  (no arguments)      interactive REPL\n"
@@ -89,6 +107,7 @@ int main(int argc, char **argv)
                    "                      value unless it ends in ';'\n"
                    "  -q, --quiet         run the script without echo: only print() speaks\n"
                    "  --workbench [port]  the REPL in your browser, natively (default 8765)\n"
+                   "  --cute              the REPL in a window (cozy-qt; needs Qt 6 to build)\n"
                    "  --version           print version and build info\n"
                    "  --tokens | --ast | --dis   compiler introspection on stdin\n"
                    "  --sample            print a sample session\n"

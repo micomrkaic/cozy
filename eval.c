@@ -4585,6 +4585,7 @@ static void pmap_gather(Interp *I, Value f, const ArrObj *xs, uint64_t base, Pma
     bool stop_all = R->failed_errno != 0;
     while (open_fds > 0) {
         if (!stop_all && sigpending(&pend) == 0 && sigismember(&pend, SIGINT)) { R->interrupted = true; stop_all = true; }
+        if (!stop_all && cozy_break_pending()) { atomic_store(&cozy_break, 0); R->interrupted = true; stop_all = true; }   /* a host's Break */
         if (R->refused) stop_all = true;
         for (int j = 0; j < R->started; j++)            /* past the first raise there is nothing to wait for */
             if (R->alive[j] && !ours[j] && (stop_all || (R->err_k < R->n && R->next[j] > R->err_k))) {
@@ -6964,9 +6965,13 @@ static bool plot_is_svg(void)
 
 static int g_svg_plot_no;
 
+/* a host that shows plots itself (cozy-qt) is told of each file written */
+void (*cozy_plot_hook)(const char *fname) = nullptr;
+
 static void svg_announce(const char *fname)
 {
     fprintf(vout(), "(plot written: %s)\n", fname);
+    if (cozy_plot_hook) cozy_plot_hook(fname);
 #ifdef __EMSCRIPTEN__
     EM_ASM({ if (Module.cozyPlot) Module.cozyPlot(UTF8ToString($0)); }, fname);
 #endif
@@ -8045,11 +8050,17 @@ static Value bi_repl_hint(Interp *I, const char *what)
     fprintf(vout(), "%s is an interactive REPL command — start ./cozy and type it at the prompt\n", what);
     return val_null();
 }
+/* exit() under a host (cozy-qt): the REPL is one thread of a program whose
+ * other threads are drawing a window, and exit() from here would run the
+ * program's destructors under them. The host ends the program its own way. */
+void (*cozy_exit_hook)(int code) = nullptr;
+
 static Value bi_exit(Interp *I, Value *args, uint32_t n)
 {
     (void)I;
     int code = (n >= 1 && args[0].kind == VAL_INT) ? (int)args[0].as.i : 0;
     fflush(vout());
+    if (cozy_exit_hook) cozy_exit_hook(code);       /* a host with a window to close; does not return */
     exit(code);
 }
 
@@ -8146,6 +8157,36 @@ static Value who_impl2(Interp *I, enum WhoKind kind, bool sorted, int group)
     if (!nsel && !ngroupline) fputs(kind == W_ALL ? "(no variables defined)\n" : "(none match)\n", vout());
     return val_null();
 }
+
+/* The workspace as `who` lists it, a call for each line, for a host that
+ * draws the listing itself (cozy-qt's workspace pane): a loaded package's
+ * summary first (pkg true, name its path, desc "N names"), then every name
+ * that is no package's, described as who describes it. */
+void cozy_workspace_each(Interp *I, void (*row)(void *ud, const char *name, uint32_t len, bool pkg, const char *desc), void *ud)
+{
+    EnvObj *g = I->globals;
+    if (!g) return;
+    char desc[256];
+    for (size_t gi = 0; gi < g_nlg; gi++) {
+        size_t live = lg_live(I, &g_lg[gi]);
+        if (!live) continue;
+        snprintf(desc, sizeof desc, "package    %zu name%s", live, live == 1 ? "" : "s");
+        row(ud, g_lg[gi].path, (uint32_t)strlen(g_lg[gi].path), true, desc);
+    }
+    for (uint32_t i = g->n_protected; i < g->count; i++) {
+        if (lg_claimed_from(0, g->names[i], g->namelens[i])) continue;
+        char *buf = nullptr; size_t sz = 0;
+        FILE *m = open_memstream(&buf, &sz);
+        if (!m) continue;
+        who_describe(m, g->vals[i]);
+        fclose(m);
+        row(ud, g->names[i], g->namelens[i], false, buf ? buf : "");
+        free(buf);
+    }
+}
+
+/* who's description of one value, for the same host */
+void cozy_describe(FILE *out, Value v) { who_describe(out, v); }
 static Value who_impl(Interp *I, enum WhoKind kind, bool sorted)
 {   return who_impl2(I, kind, sorted, -2); }    /* shorthands stay flat */
 
