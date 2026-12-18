@@ -56,9 +56,12 @@ and open a pull request. we will add the editor later". Design entry 55.
   117 checks of the panes, the keys, Tab, a paste of several lines,
   Break in each place it is looked for, the history file, closing the
   window, `quit`, and `cozy --cute` with and without a cozy-qt to start.
-- `make test-gui-tsan`: the window under the thread sanitizer. No access
+- `make test-gui-tsan`: the window under the thread sanitizer, through
+  both sessions and through closing the window during a loop. No access
   made by this repository's code may be reported; with the lock taken
-  out of the grid's cell read, five are.
+  out of the grid's cell read, five are. (Closing during a loop is there
+  because the macOS job crashed on it: the window read the workspace
+  after the session had freed it. Linux did the same and passed.)
 - 45 planted defects, each failing through the suite's own entry
   (`bash tests/run_gui.sh`). Seven passed the test's first version: five
   were holes in the test and are closed, two were code that did nothing

@@ -51,21 +51,28 @@ if b"__tsan_init" not in open(QT, "rb").read():
     print("gui tsan: cozy-qt-tsan was not built with the thread sanitizer"); sys.exit(1)
 
 bad = total = 0
-for name in ("parity.txt", "panes.txt"):
+# the two sessions of tests/run_gui.py, and the window closed while a loop
+# runs, five times: there the REPL leaves by itself while the window is
+# still drawing the prompt it asked for last (0.2.11: found by the macOS
+# job as a crash, and here only by the sanitizer)
+for name in ("parity.txt", "panes.txt") + ("close",) * 5:
     d = tempfile.mkdtemp(prefix="cozy_tsan_")
     home = os.path.join(d, "home"); os.mkdir(home, 0o700)
     open(os.path.join(d, "data_file.csv"), "w").write("a,b\n1,2\n")
+    if name == "close":
+        name = os.path.join(d, "close.txt")
+        open(name, "w").write("let x = [1, 2; 3, 4]\n#! view x\n#! closeafter 300\nwhile true do x[1, 1] = x[1, 1] + 1 end\n")
     env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=home, NO_COLOR="1", TERM="dumb", COZY_PLOT_TERM="svg",
                QT_QPA_PLATFORM="offscreen", LC_ALL="C.UTF-8",
                TSAN_OPTIONS=f"halt_on_error=0 exitcode=0 log_path={d}/tsan")
     try:
-        r = subprocess.run([QT, "--test", os.path.join(ROOT, "tests", "gui", name), "--out", os.path.join(d, "out")],
+        r = subprocess.run([QT, "--test", os.path.join(ROOT, "tests", "gui", name), "--out", os.path.join(d, "out")],   # (join keeps an absolute name)
                            cwd=d, env=env, capture_output=True, text=True, timeout=500)
     except subprocess.TimeoutExpired:
         print(f"gui tsan: FAIL: {name} did not finish in 500 s"); sys.exit(1)
     verdict = [l for l in r.stderr.split("\n") if l.startswith("cozy-qt test: PASS") or l.startswith("cozy-qt test: FAIL,")]
     if not verdict or not verdict[-1].startswith("cozy-qt test: PASS") or r.returncode != 0:
-        print(f"gui tsan: FAIL: {name}: the session itself did not pass under the sanitizer (exit {r.returncode})")
+        print(f"gui tsan: FAIL: {os.path.basename(name)}: the session itself did not pass under the sanitizer (exit {r.returncode})")
         print("\n".join("    " + l for l in r.stderr.strip().split("\n")[-8:]))
         sys.exit(1)
     here = mine = 0
@@ -76,7 +83,7 @@ for name in ("parity.txt", "panes.txt"):
             if made_here(rep):
                 mine += 1
                 if bad + mine <= 3: print(rep[:3000])
-    print(f"gui tsan: {name}: {verdict[-1][len('cozy-qt test: '):]}; {here} reports, {mine} of them made by this repository's code")
+    print(f"gui tsan: {os.path.basename(name)}: {verdict[-1][len('cozy-qt test: '):]}; {here} reports, {mine} of them made by this repository's code")
     total += here; bad += mine
     shutil.rmtree(d, ignore_errors=True)
 

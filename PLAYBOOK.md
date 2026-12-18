@@ -1569,3 +1569,32 @@ layout forced that changed nothing. Planted against, each passed, and
 each was deleted (0.2.8's law: a fix that changes no measured number is
 removed).
 
+### Trap: the lock let go at the end (0.2.11)
+
+The window may read the interpreter only while it holds a lock that the
+REPL's thread holds whenever it is not waiting for a line. When the REPL
+returned, its thread let the lock go, tidily. A window closed during a
+loop tells the REPL the input has ended; the REPL asks for one more
+line on its way out, is told there is none, tears the session down and
+returns. The window, a moment behind, drew the prompt that had been
+asked for, found the lock free, read the workspace for its pane, and
+read freed memory.
+
+Linux did that two runs in three and printed PASS. The macOS job
+crashed, on the first pull request that had a window to crash. The
+thread sanitizer here, pointed at that one scenario afterwards, said
+heap-use-after-free five times in five.
+
+Laws. (1) A lock that means "yours to read" is not released when the
+thing it guards is destroyed. Destruction is the last hold, and it does
+not end. (2) A message is read after its sender has moved on. "A line is
+wanted" was true when written and false when read; whatever the reader
+does on receipt must be safe in the state the sender is in NOW, which
+only the lock knows. (3) The platform that crashes is the one telling
+the truth. A use of freed memory that "works" is found by a sanitizer
+run of that path or by another allocator, not by the test passing: every
+way a session can END goes into the sanitizer run, not only the
+sessions that end politely. (4) Two fixes were written (hold the lock;
+null the pointer). Either alone passes, so one was removed (0.2.2's
+law): the lock is the mechanism, and the sanitizer run fails without it.
+

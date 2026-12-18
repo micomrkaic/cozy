@@ -209,7 +209,11 @@ protected:
         CozyGuiHost h;
         h.read = cb_read; h.history_add = cb_history; h.plot = cb_plot; h.quit = cb_quit; h.ud = m_b;
         int rc = cozy_gui_run(&h);
-        m_b->idle.unlock();
+        /* The lock is NOT let go: the interpreter is torn down, and the
+         * window must never again find it free to read. (It was let go here
+         * at first. A window closed during a loop then drew the prompt the
+         * REPL had asked for on its way out, read the workspace for it, and
+         * read freed memory: a crash on macOS, nothing to see on Linux.) */
         sayEnded(m_b, rc, false);
     }
 private:

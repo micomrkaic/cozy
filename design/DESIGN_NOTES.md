@@ -3200,6 +3200,13 @@ FOUND while building (PLAYBOOK has each as a trap):
 - The thread sanitizer cannot follow Qt's locks: the bridge uses the
   standard library's, and reports are judged by where the access was
   made.
+- FOUND BY CI, on the pull request's first run: the macOS job crashed
+  closing the window during a loop. The REPL's thread let the lock go
+  when the REPL returned, and the window, drawing the last prompt asked
+  for, read a workspace that had been freed. Linux did the same read
+  and passed. The lock is now kept for good once the session ends, and
+  make test-gui-tsan closes the window during a loop five times (the
+  old code: heap-use-after-free in each).
 THE TEST (tests/run_gui.py, offscreen). The window's driver types a file
 at its prompts; lines that start with #! are checks made while the REPL
 waits. tests/gui/parity.txt goes to the terminal too (output on a
@@ -3235,7 +3242,10 @@ as written (the end of the session heard before its last output: the
 two arrive in one read or in two as the scheduler likes); the pump was
 given one place where every mark waits for what was printed before it,
 and the plant on that place fails every time (four runs).
-NOT VERIFIED HERE. macOS (CI builds and runs the same test offscreen);
+MACOS, from CI (clang, Qt 6.12, Accelerate): it builds with warnings as
+errors; the session compared with the terminal and the panes' checks
+pass, pmap from the window's process and Break included.
+NOT VERIFIED HERE. macOS on a screen (CI runs the test offscreen);
 how the window looks and feels on a real screen (seen here only as
 offscreen pictures); WSL.
 

@@ -82,7 +82,7 @@ def window(name, cwd, home, more=()):
     said = r.stderr.strip().split("\n")
     verdict = [l for l in said if l.startswith("cozy-qt test: PASS") or l.startswith("cozy-qt test: FAIL,")]
     for l in said:
-        if l and l not in verdict and "XDG_RUNTIME_DIR" not in l and "propagateSizeHints" not in l: print("    " + l)
+        if l and l not in verdict and "XDG_RUNTIME_DIR" not in l and "propagateSizeHints" not in l and "font family" not in l: print("    " + l)
     m = re.match(r"cozy-qt test: (PASS|FAIL), (\d+) checks, (\d+) failed", verdict[-1] if verdict else "")
     if not m:
         fail(f"{name}: no verdict from the window (exit {r.returncode}): {r.stderr.strip()[-300:]}"); return "", "", ""

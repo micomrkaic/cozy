@@ -74,7 +74,7 @@ int cozy_gui_run(const CozyGuiHost *host)
     cozy_plot_hook = host_plot;
     cozy_exit_hook = host_exit;
     setenv("COZY_PLOT_TERM", "svg", 0);          /* plots as files the window shows, unless told otherwise */
-    return repl_run();
+    return repl_run();                           /* (the host keeps its lock from here on: g_I points at nothing) */
 }
 
 void cozy_gui_break(void) { atomic_store(&cozy_break, 1); }
