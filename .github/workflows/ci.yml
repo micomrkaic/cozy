@@ -7,7 +7,9 @@
 # job also installs Playwright, so the browser tests (the playground on
 # both engines, the browser/terminal parity screen, the nowcast page) are
 # required there — COZY_REQUIRE_BROWSER turns their polite skip into a
-# failure.
+# failure. Both jobs that run the suite install Qt 6, so cozy-qt (the REPL
+# in a window, `cozy --cute`) is built and its offscreen test is required:
+# COZY_REQUIRE_GUI. The Linux job also runs it under the thread sanitizer.
 name: ci
 on:
   push:
@@ -20,10 +22,11 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       COZY_REQUIRE_BROWSER: 1
+      COZY_REQUIRE_GUI: 1
     steps:
       - uses: actions/checkout@v4
       - name: deps
-        run: sudo apt-get update && sudo apt-get install -y libopenblas-dev libnlopt-dev libreadline-dev
+        run: sudo apt-get update && sudo apt-get install -y libopenblas-dev libnlopt-dev libreadline-dev qt6-base-dev qt6-svg-dev pkg-config
       - name: playwright + chromium (outside the tree, for the browser tests)
         run: |
           npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-package-lock playwright@1.63.0
@@ -49,11 +52,16 @@ jobs:
           ldd ./cozy | grep -q nlopt
       - name: sanitizers
         run: make test-asan
+      - name: the window under the thread sanitizer
+        run: |
+          sudo sysctl vm.mmap_rnd_bits=28     # the sanitizer's runtime and a newer kernel's address layout
+          make -j4 test-gui-tsan
       - name: install smoke
         run: |
           make BACKEND=openblas OPTIM=nlopt install PREFIX="$HOME/.local"
           cd /tmp && printf 'load("ts")\nlength(ls("packages")) > 10\n' | "$HOME/.local/bin/cozy" | grep -q true
           printf 'manual book\n' | "$HOME/.local/bin/cozy" | grep -q -i 'problem'
+          cd /tmp && "$HOME/.local/bin/cozy" --cute --version | grep -q '^cozy-qt '
 
   refs:
     # The reference scripts: Cozy against numpy, scipy, pandas, sympy, ArviZ
@@ -115,10 +123,12 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    env:
+      COZY_REQUIRE_GUI: 1
     steps:
       - uses: actions/checkout@v4
       - name: deps
-        run: brew install nlopt coreutils
+        run: brew install nlopt coreutils qt pkgconf
       - name: accelerate+nlopt suite
         run: make clean && make BACKEND=accelerate OPTIM=nlopt -j4 && make BACKEND=accelerate OPTIM=nlopt test
       - name: tier0 suite

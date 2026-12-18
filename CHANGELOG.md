@@ -1,5 +1,73 @@
 # Cozy changelog
 
+## 0.2.11 — the REPL in a window (a prototype)
+
+The owner, 2026-12-18: "one addition that would be very nice is a cozy GUI
+version [...] cozy-qt, invoked with cozy --cute would be great in
+addition to cozy --workbench which we already have", and then "yes, build a prototype of shape B on a branch
+and open a pull request. we will add the editor later". Design entry 55.
+
+### Added
+- **`cozy --cute`**: the REPL in a window. A console with the terminal's
+  keys, and beside it four panes: the workspace (`who`, as a list, after
+  every prompt), any array, table, record or sparse matrix as a grid, the
+  session's plots, and the history. The program is `cozy-qt`, one C++
+  file over Qt 6 (`gui/`), the shell of tea-qt. `make install` builds and
+  installs it where Qt 6 and pkg-config are found (Debian and Ubuntu:
+  `qt6-base-dev qt6-svg-dev`; macOS: `brew install qt`) and says so where
+  they are not; nothing else in the build needs them.
+- **It is the same REPL.** The window does not evaluate anything: it runs
+  `repl_run`, the terminal's, on a thread, and answers where the line
+  editor answers. The prompt's commands, entries of several lines,
+  `input`, `pause`, the demo and the tutor are therefore the terminal's.
+  `make test` types one session into both and compares what the window
+  was given to draw with what the terminal printed, character for
+  character (40 prompts, 2535 characters).
+- **Break** (toolbar, menu, Ctrl-C) stops what runs at the next pass of a
+  loop, the next call from inside a builtin, between two elements of a
+  `map` or a reduction, and in `pmap`'s wait. It is a flag the VM looks
+  at, not a signal; one long builtin finishes first.
+- The Data pane copies nothing: a cell is printed from the interpreter's
+  memory when it is drawn, and only while the REPL waits for a line.
+
+### Fixed
+- **An interrupt at the start of a statement jumped to a handler that had
+  returned.** The VM looked for an interrupt at the start of every run,
+  a statement's own included, where no error handler is set yet. The
+  browser's check has stood there since 0.1.51; it looks every 16384th
+  time, so it would take a Ctrl-C that fell exactly there (not
+  reproduced in the browser). The window's Break is looked at every
+  time, and a planted defect that left one standing crashed the window
+  at the next line. The look is made inside another run only.
+
+### For hosts of the REPL (C)
+- `lineedit.h`: `LeHost`, `le_set_host`, `le_hosted`, `le_names`. A host
+  supplies the lines; the REPL around them is unchanged. `eval.h`:
+  `cozy_break`, the flag. `gui/cozy_gui.h` is what the window uses: the
+  REPL, Break, the workspace listing and a value as a grid of printed
+  cells, in plain C.
+- Under a host the REPL installs no SIGINT handler and brackets each
+  diagnostic with SOH and STX, so the host can set it apart.
+- `exit()` and a plot written to a file tell the host (hooks in eval.c).
+
+### Testing
+- `tests/run_gui.py` (in `make test` where cozy-qt is built; skipped
+  elsewhere, required in CI): the session typed into terminal and window;
+  117 checks of the panes, the keys, Tab, a paste of several lines,
+  Break in each place it is looked for, the history file, closing the
+  window, `quit`, and `cozy --cute` with and without a cozy-qt to start.
+- `make test-gui-tsan`: the window under the thread sanitizer. No access
+  made by this repository's code may be reported; with the lock taken
+  out of the grid's cell read, five are.
+- 45 planted defects, each failing through the suite's own entry
+  (`bash tests/run_gui.sh`). Seven passed the test's first version: five
+  were holes in the test and are closed, two were code that did nothing
+  and is deleted.
+
+### Not done
+- No editor pane ("later"), no documentation pane. What the window does
+  not do is in KNOWN_LIMITATIONS.md, "The window".
+
 ## 0.2.10 — two Bools compare
 
 The owner's ruling of 2026-12-18 on what 0.2.9 found and left: "yes i

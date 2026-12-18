@@ -22,8 +22,12 @@ extern int cozy_term_active(void);   /* the browser's terminal (wasm_api.c) */
 
 static EnvObj *g_env;           /* the live globals, for name completion */
 static bool    g_tty;           /* stdin is a terminal: edit lines */
+static LeHost  g_host;          /* a host that reads the lines itself (cozy-qt) */
+static bool    g_hosted;
 
 bool le_interactive(void) { return g_tty; }
+void le_set_host(const LeHost *host) { g_host = *host; g_hosted = true; }
+bool le_hosted(void) { return g_hosted; }
 
 /* ---- completion ------------------------------------------------------ */
 
@@ -36,13 +40,13 @@ static bool is_ident(const char *s, long len)
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-static void complete_names(ic_completion_env_t *cenv, const char *word)
+void le_names(const char *word, bool (*add)(void *ud, const char *name), void *ud)
 {
     static const char *kw[] = { "let", "fn", "if", "then", "else", "elseif", "end", "for", "while",
                                 "do", "in", "break", "continue", "return", "true", "false", "null" };
     size_t wl = strlen(word);
     for (size_t i = 0; i < sizeof kw / sizeof *kw; i++)
-        if (strncmp(kw[i], word, wl) == 0 && !ic_add_completion(cenv, kw[i])) return;
+        if (strncmp(kw[i], word, wl) == 0 && !add(ud, kw[i])) return;
     if (!g_env) return;
     char buf[512];
     for (uint32_t i = 0; i < g_env->count; i++) {
@@ -54,9 +58,12 @@ static void complete_names(ic_completion_env_t *cenv, const char *word)
             dup = g_env->namelens[j] == nl && memcmp(g_env->names[j], g_env->names[i], nl) == 0;
         if (dup) continue;
         memcpy(buf, g_env->names[i], nl); buf[nl] = '\0';
-        if (!ic_add_completion(cenv, buf)) return;
+        if (!add(ud, buf)) return;
     }
 }
+
+static bool add_to_isocline(void *ud, const char *name) { return ic_add_completion(ud, name); }
+static void complete_names(ic_completion_env_t *cenv, const char *word) { le_names(word, add_to_isocline, cenv); }
 
 static void completer(ic_completion_env_t *cenv, const char *prefix)
 {
@@ -80,6 +87,7 @@ static void completer(ic_completion_env_t *cenv, const char *prefix)
 void le_init(const char *histpath, EnvObj *globals)
 {
     g_env = globals;
+    if (g_hosted) { g_tty = true; return; }     /* the host edits, completes and remembers */
 #ifdef __EMSCRIPTEN__
     g_tty = cozy_term_active() != 0;            /* the page's xterm.js */
 #else
@@ -145,11 +153,25 @@ static char *read_edited(const char *prompt, bool *cancelled)
 char *le_readline(const char *prompt, bool *cancelled)
 {
     if (cancelled) *cancelled = false;
+    if (g_hosted) {
+        bool c = false;
+        fflush(stdout); fflush(stderr);
+        char *r = g_host.read(g_host.ud, LE_ASK_PROMPT, prompt, &c);
+        if (cancelled) *cancelled = c;
+        return c && !r ? strdup("") : r;
+    }
     return g_tty ? read_edited(prompt, cancelled) : read_plain(prompt);
 }
 
 char *le_readline_nohist(const char *prompt)
 {
+    if (g_hosted) {
+        bool c = false;
+        fflush(stdout); fflush(stderr);
+        char *r = g_host.read(g_host.ud, LE_ASK_INPUT, prompt, &c);
+        if (c) { free(r); return nullptr; }      /* Break: interrupt */
+        return r ? r : strdup("");
+    }
     if (!g_tty) {                                /* input() from a pipe: no prompt echo
                                                     beyond what it printed before */
         fputs(prompt, stdout); fflush(stdout);
@@ -167,6 +189,12 @@ char *le_readline_nohist(const char *prompt)
 
 bool le_pause(const char *msg)
 {
+    if (g_hosted) {
+        bool c = false;
+        fflush(stdout); fflush(stderr);
+        free(g_host.read(g_host.ud, LE_ASK_PAUSE, msg, &c));
+        return !c;
+    }
     if (!g_tty) {                                /* a pipe: wait for a line */
         fputs(msg, stdout); fflush(stdout);
         int ch;
@@ -186,5 +214,8 @@ void le_history_add(const char *entry)
     while (n && (entry[n - 1] == '\n' || entry[n - 1] == '\r')) n--;
     if (n == 0) return;
     char *e = strndup(entry, n);
-    if (e) { ic_history_add(e); free(e); }
+    if (!e) return;
+    if (g_hosted) g_host.history_add(g_host.ud, e);
+    else ic_history_add(e);
+    free(e);
 }

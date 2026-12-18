@@ -131,8 +131,12 @@ static bool is_blank(const char *s)
 /* ------------------------------------------------------------------ */
 /* diagnostics                                                         */
 /* ------------------------------------------------------------------ */
+/* Under a host that draws the screen (cozy-qt) a diagnostic travels between
+ * two marks, SOH and STX, so the host can set it apart (in red) without a
+ * second stream whose order against the first nobody could vouch for. */
 static void print_diag(const char *src, uint32_t line, uint32_t col, const char *msg)
 {
+    if (le_hosted()) { fflush(stdout); fputc('\001', stderr); }
     fprintf(stderr, "  error at %u:%u: %s\n", line, col, msg ? msg : "error");
     const char *p = src;
     for (uint32_t ln = 1; ln < line && *p; p++) if (*p == '\n') ln++;
@@ -140,6 +144,7 @@ static void print_diag(const char *src, uint32_t line, uint32_t col, const char 
     while (*eol && *eol != '\n') eol++;
     fprintf(stderr, "    %.*s\n", (int)(eol - p), p);
     fprintf(stderr, "    %*s^\n", col ? (int)col - 1 : 0, "");
+    if (le_hosted()) fputc('\002', stderr);
 }
 
 /* ------------------------------------------------------------------ */
@@ -569,9 +574,14 @@ int repl_run(void)
         fputs("  new here? type  tutor  \u00b7  help  lists everything  \u00b7  Ctrl-D to exit  \u00b7  Ctrl-C cancels  \u00b7  Ctrl-R searches history\n\n", stdout);
     }
 
-    struct sigaction sa; memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_sigint;
-    sigaction(SIGINT, &sa, nullptr);
+    /* Under a host the REPL is one thread among several, and a handler that
+     * jumps would jump in whichever thread the signal reached: the host's
+     * Break sets cozy_break (eval.h), which loops and calls look at. */
+    if (!le_hosted()) {
+        struct sigaction sa; memset(&sa, 0, sizeof sa);
+        sa.sa_handler = on_sigint;
+        sigaction(SIGINT, &sa, nullptr);
+    }
 
     static char  *acc;
     static size_t acclen;

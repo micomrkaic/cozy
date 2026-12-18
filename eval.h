@@ -47,4 +47,16 @@ const char *pkg_frame_name(const struct Chunk *c, char *buf, size_t cap);   /* a
 Value eval_map_builtin(void);
 Value eval_map_reduce_builtin(void);   /* (x ~> f) |> r in one pass; never bound to a name */
 
+/* Break, for a host that cannot send the REPL a signal (cozy-qt runs it on a
+ * thread; 0.2.11, design entry 55). Any thread sets it; the VM looks at
+ * every loop back-edge and every call, clears it and raises "interrupted",
+ * which nothing catches (try lets it through, as it does the browser's).
+ * A builtin that never calls back into the VM is not reached. pmap's wait
+ * looks too. At a terminal nothing sets it: Ctrl-C there is a signal. */
+#include <stdatomic.h>
+extern atomic_int cozy_break;
+static inline bool cozy_break_pending(void) { return atomic_load_explicit(&cozy_break, memory_order_relaxed) != 0; }
+[[noreturn]] void cozy_break_raise(Interp *I);
+
+
 #endif

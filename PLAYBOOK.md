@@ -1482,3 +1482,90 @@ the list back from the source. Thirty-one separate gates would have
 been thirty-one things to forget. (4) Say to the owner what was found after he
 ruled, before going on: the count that was promised, and each point
 where the recommendation was wrong.
+
+### Trap: the raise before there was anywhere to land (0.2.11)
+
+The window's Break is a flag the VM looks at. The first place it looked
+was the top of vm_run, where the browser's interrupt check had stood
+since 0.1.51, and a flag standing when a statement began was raised
+there: before that run had set its handler, so the jump went to the
+previous statement's, whose function had returned. A segmentation fault,
+with a perfectly reasonable message on its way. Nothing in the suite
+did it. A planted defect did: "do not withdraw a stale Break", written
+to check that a stale Break stops the next line politely, crashed the
+window, and the crash was in the correct code under it.
+
+Laws. (1) A raise is only as safe as the handler in force where it is
+made. Before adding one, find the setjmp it will land on and ask whether
+that function is still running. An entry check is above the setjmp by
+definition. (2) Code that runs once in 16384 is untested code. When a
+rare path is made common (here: looked at every time), expect to meet
+what it always did. (3) A planted defect is an input nobody chose; read
+HOW it fails, not only that it does. "exit -11" is a finding.
+
+### Trap: two channels, one order (0.2.11)
+
+The window learned that the session had ended by a signal from the
+REPL's thread, and got the session's last line through the pipe from
+another thread. Six runs in a row the line came first. Then a change
+elsewhere moved the timing and the parity test read a transcript one
+newline short. tea-qt had met the same thing with its prompt (its
+"doom loop") and waits for a sentinel on each pipe and a signal besides.
+
+Law. Two messages whose order matters travel on one channel. If one of
+them is "I am done" or "I am waiting", it goes down the same pipe as the
+output, as a byte, and is read after it by construction. Counting on
+which thread wakes first passes until it does not.
+
+### Trap: the descriptor the child held, measured by a test that waited on it (0.2.11)
+
+Closing the window while `system("sleep 20")` ran took twenty seconds,
+said the test, where the window gives up after three. The window had
+left at three. The test waited for end-of-file on the stderr it had
+handed the window; the window kept a copy of that descriptor for its
+verdict; the shell inherited the copy; and end-of-file came when the
+sleep ended. It is 0.1.83's trap ("the pipe somebody else was holding")
+with the roles turned: there the program waited, here the test.
+
+Laws. (1) 0.1.83's second law, unchanged: a descriptor a child should
+not hand on is close-on-exec from the moment it exists. Every dup() and
+pipe() in a program that can start another is on the list. (2) A test
+that times a program by waiting for its output times the last holder of
+the pipe. Wait for the process.
+
+### Trap: the sanitizer and the library it cannot see (0.2.11)
+
+The thread sanitizer reported some twenty races in the window. All were
+inside Qt, or between two calls into Qt: Qt is not built with the
+sanitizer, so its locks are invisible and everything they guard looks
+unguarded. The bridge's own lock was a QMutex, and so the one hand-over
+that mattered was reported too, and could not be told from the noise.
+
+Laws. (1) What must be verified is written with what the verifier can
+see: the lock between the REPL and the window is the standard
+library's. (2) A report is judged by where its two accesses were MADE,
+not by whose function is somewhere up the stack. (3) Then the detector
+is planted against, like any other: with the lock taken out of the one
+cell read, it reported five accesses made by this repository's code;
+with it in, none. A sanitizer run that reports only noise has said nothing until
+then.
+
+### Trap: the check that read what was typed (0.2.11)
+
+Five planted defects passed the window's test on its first full run,
+and three for the same reason. "The console shows 1234" was true
+because the line that was typed contained 1234. "This text is not red"
+looked at the first place the text stood, which was the command that
+printed it. And closing the window with nothing to end the REPL passed
+because the test's own driver, finding the session at a prompt, ended
+it.
+
+Laws. (1) A check on a transcript must not be satisfiable by the
+command that produces it: expect an output the input does not contain.
+(2) A harness that acts for the user must stand still while the thing
+under test is supposed to act by itself. (3) The other two were code,
+not tests: a scroll position restored that Qt already keeps, and a
+layout forced that changed nothing. Planted against, each passed, and
+each was deleted (0.2.8's law: a fix that changes no measured number is
+removed).
+

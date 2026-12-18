@@ -290,11 +290,28 @@ int (*cozy_interrupt_poll)(void) = nullptr;
 #ifdef __EMSCRIPTEN__
 static uint32_t vm_tick;
 #endif
+/* a host's Break (eval.h) */
+atomic_int cozy_break;
+[[noreturn]] void cozy_break_raise(Interp *I)
+{
+    atomic_store(&cozy_break, 0);
+    runtime_error(I, "interrupted");
+}
 
 static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t argc, VMEach *each, bool *ok)
 {
+    /* An interrupt is raised here only inside another run: at depth 0 there
+     * is no handler yet (it is set below), and a raise would jump to the
+     * last statement's, which has returned. A statement's own loops and
+     * calls see the interrupt soon enough. (The browser's check stood here
+     * without the test from 0.1.51 to 0.2.10. Natively, with the window's
+     * Break raised at the start of a statement, that was a segmentation
+     * fault; in the browser it would have taken a Ctrl-C on the 16384th
+     * look falling there, and was not reproduced.) */
 #ifdef __EMSCRIPTEN__
-    if (cozy_interrupt_poll && !(++vm_tick & 0x3FFF) && cozy_interrupt_poll()) runtime_error(I, "interrupted");
+    if (vm_depth > 0 && cozy_interrupt_poll && !(++vm_tick & 0x3FFF) && cozy_interrupt_poll()) runtime_error(I, "interrupted");
+#else
+    if (vm_depth > 0 && cozy_break_pending()) cozy_break_raise(I);
 #endif
     if (vm_depth >= VM_MAX_DEPTH) runtime_error(I, "maximum call depth exceeded");
     {
@@ -363,8 +380,10 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
                          runtime_error(I, "interrupted"); } while (0)
 #define JUMP_BACK(d) do { fr->ip = (ip -= (d)); VM_TICK(); } while (0)
 #else
-#define VM_TICK() ((void)0)
-#define JUMP_BACK(d) (fr->ip = (ip -= (d)))
+/* Natively Ctrl-C is a signal; a host that runs the REPL on a thread sets
+ * cozy_break instead (eval.h), and a loop sees it here on its next pass. */
+#define VM_TICK() do { if (cozy_break_pending()) cozy_break_raise(I); } while (0)
+#define JUMP_BACK(d) do { fr->ip = (ip -= (d)); VM_TICK(); } while (0)
 #endif
 
     for (;;) {
@@ -604,6 +623,7 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
                 st->nframe = 0;
                 Value again[VM_EACH_MAXARGS];
                 each->take(I, each, result);            /* the caller owns it; may raise */
+                VM_TICK();                              /* Break between two calls of a map or a reduction */
                 if (each->next(I, each, again)) {       /* the next call, in the same frame */
                     uint32_t np = fr->chunk->nparams, argc2 = each->argc;
                     for (uint32_t i = 0; i < argc2; i++) slot_put(&stack[base + 1 + i], &again[i]);

@@ -38,6 +38,13 @@ localhost at the given port (default 8765). The
 .B cozy-workbench
 command does this and opens the browser.
 .TP
+.B \-\-cute
+Open the REPL in a window: a console with the terminal's keys, and beside
+it the workspace, any value as a grid, the session's plots and the
+history. Starts
+.BR cozy-qt ,
+which is built and installed where Qt 6 is found.
+.TP
 .B \-q, \-\-quiet
 Run the script without echo: only
 .B print()
@@ -100,7 +107,8 @@ Plot backend override: an empty value uses gnuplot when present;
 .B ascii
 renders text plots;
 .B svg
-writes SVG files (the workbench shows them in its plots pane).
+writes SVG files (the workbench and the window show them in their plots
+panes; the window sets this itself unless it is already set).
 .TP
 .B COZY_PLOT_OUT
 Output file for gnuplot terminals that write files.
@@ -136,7 +144,14 @@ to override) and installs into
 (override with
 .BR PREFIX= ).
 .B buildinfo()
-in the REPL reports what the running binary was built with.
+in the REPL reports what the running binary was built with. Where Qt 6
+and pkg-config are installed
+.B make install
+also builds and installs
+.B cozy-qt
+(the window of
+.BR \-\-cute );
+elsewhere it says that it left it out.
 .SH SEE ALSO
 The manual, the package guide, and the book of worked econometrics
 problems: in the REPL as

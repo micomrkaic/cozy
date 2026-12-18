@@ -33,4 +33,25 @@ void  le_history_add(const char *entry);
 /* Is the session interactive (stdin a terminal, so lines are edited)? */
 bool  le_interactive(void);
 
+/* A host that owns the screen (cozy-qt, 0.2.11, design entry 55). The REPL
+ * is the same REPL: it asks for its lines here and the host answers in
+ * isocline's place, with its own editing and its own history list. read()
+ * blocks until the user gives a line and returns it malloc'd, or null at the
+ * end of input; when the question was abandoned (Break) it sets *cancelled
+ * and returns "" (or null). A hosted session is interactive whatever stdin
+ * is. Set the host before le_init; there is one for the life of the process. */
+typedef enum { LE_ASK_PROMPT, LE_ASK_INPUT, LE_ASK_PAUSE } LeAsk;
+typedef struct {
+    char *(*read)(void *ud, LeAsk ask, const char *prompt, bool *cancelled);
+    void  (*history_add)(void *ud, const char *entry);
+    void  *ud;
+} LeHost;
+void  le_set_host(const LeHost *host);
+bool  le_hosted(void);
+
+/* The names that complete `word`: keywords and the session's globals, each
+ * once. add() returns false to stop. What Tab offers at the prompt, for a
+ * host that draws its own menu. */
+void  le_names(const char *word, bool (*add)(void *ud, const char *name), void *ud);
+
 #endif

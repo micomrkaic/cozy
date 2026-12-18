@@ -3113,3 +3113,129 @@ ALSO. 0.2.9's hint "float(x) makes numbers of a mask" was printed for a
 Bool against a String too. It is printed where the other side is a
 number (comparison), or a number or a Bool (arithmetic).
 CHECKS. tests/133_bool_equal.test, 25 goldens; six planted defects.
+
+## 55. The REPL in a window: cozy --cute — PROTOTYPE SHIPPED 0.2.11
+
+THE OWNER, 2026-12-18: "one addition that would be very nice is a cozy
+GUI version. we already did a tea-qt in another project [...] cozy-qt,
+invoked with cozy --cute would be great in addition to cozy --workbench
+which we already have. what say you?" Answered with two shapes; then:
+"yes, build a prototype of shape B on a branch and open a pull request.
+we will add the editor later".
+AN OVERRIDE, recorded as one. Entry 9 left the data viewer, the editor
+and the debugger out of the workbench, "each waits on its own friction".
+No friction transcript was brought for the window: the owner asked for
+it, having one for tea. The data viewer ships here on that ruling.
+WHAT ENTRY 9 HAD ALREADY LEARNED. The workbench evaluated in process
+until 0.1.52 and that was removed as "a second REPL by another name".
+tea-qt (gui/tea_qt.cpp in the tea repository, 1,367 lines, read before
+answering) owns its prompt and hands lines to tea's core: right for a
+command language, and for Cozy the same mistake again, since repl.c is
+where continuation, the prompt's commands, the tutor, the demo's Enter
+and input()/pause() live.
+THE TWO SHAPES. A: the REPL in a child on a pseudo-terminal, as the
+workbench does; parity free, but Qt has no terminal widget and the data
+pane would get copies over a side channel. B: the REPL in the window's
+process, the window supplying lines; panes read memory. Chosen: B.
+WHAT WAS SAID AND WAS NOT SO. The proposal said repl_run would be "split
+into read a line and handle a line". No split was needed: the REPL
+already read through the five functions of lineedit.h, and the host is
+a sixth door there (LeHost). repl.c changed in two places (no SIGINT
+handler under a host; marks around a diagnostic). It also said Break
+would be "the polled flag the browser build uses": it is a flag of its
+own, looked at on every pass and every call and not every 16384th, and
+at two places the browser's is not (between a map's calls, in pmap's
+wait). And "pmap would fork from a process with Qt's threads in it,
+which I have not tested": tested on Linux, in the suite; macOS is CI's
+to say.
+THE DESIGN.
+- One C++ file (gui/cozy_qt.cpp), the shell of tea-qt, and a bridge in C
+  (gui/cozy_gui.c, cozy_gui.h) because value.h is C23 and C++ cannot
+  read it. The window includes no header of the interpreter's.
+- Three threads. The REPL's owns the interpreter. One reads a pipe that
+  stdout and stderr are both pointed at (one pipe, so their order is
+  the order written; stdout line-buffered, as at a terminal). The
+  window's draws.
+- What the REPL wants to tell the window in order, it tells down that
+  pipe: ETX "a line is wanted", EOT "the session is over", SOH and STX
+  around a diagnostic. A prompt is therefore drawn after everything
+  printed before it by construction. (tea-qt sends a sentinel down two
+  pipes and waits for both and for a signal.)
+- One lock, Bridge::idle: the REPL's thread holds it except while it
+  waits for a line. The window reads the interpreter (workspace, cells,
+  names for Tab) only after trying that lock and getting it. CONSIDERED
+  and left: keeping a reference to the array on view so that cells could
+  be read during a computation (values are copied on write, so a shared
+  one is never written). It would rest on every in-place path in eval.c
+  checking the count, which no test establishes; a "freeze" build that
+  checksums every shared array across the goldens would. TRIGGER: the
+  owner wanting to browse data while something long runs.
+- Break is cozy_break (eval.h), an atomic the VM reads at a loop's
+  back-edge, at the start of a run made inside another, and between two
+  calls of a vm_call_each; pmap's wait reads it too. A Break that
+  nothing saw is withdrawn when the REPL takes its next line, and one
+  pressed between Enter and that moment is raised then: both under the
+  lock the line is handed over under.
+- exit() cannot run the program's destructors from the REPL's thread
+  while the window draws (measured: with the hook taken out, quit(3)
+  ends in a segmentation fault): a hook tells the window, which leaves
+  by _Exit.
+- The plots pane is told of each SVG by a hook in svg_announce (the
+  browser's EM_ASM hook, native). The window sets COZY_PLOT_TERM=svg
+  unless it is set.
+MEASURED. The break check on every back-edge: a 20-million-pass scalar
+loop takes 1.10 to 1.13 s with it and 1.11 to 1.13 s without (four
+rounds each, same machine); make bench: 0 slower, 0 faster.
+FOUND while building (PLAYBOOK has each as a trap):
+- An interrupt raised at the start of a statement jumped to a handler
+  that had returned. Old (the browser's check stood there since 0.1.51),
+  and found by a planted defect that was meant to test something else.
+- The end of the session reached the window before the session's last
+  line: it came by a signal, the line by the pipe.
+- A program the session started held the window's real stderr open: the
+  test that closes the window during `system("sleep 20")` measured 20
+  seconds for an exit that took 3. (0.1.83's trap, again.)
+- Qt's own remarks ("This plugin does not support...") were printed in
+  the console, because the console is where stderr goes.
+- The thread sanitizer cannot follow Qt's locks: the bridge uses the
+  standard library's, and reports are judged by where the access was
+  made.
+THE TEST (tests/run_gui.py, offscreen). The window's driver types a file
+at its prompts; lines that start with #! are checks made while the REPL
+waits. tests/gui/parity.txt goes to the terminal too (output on a
+pseudo-terminal, input by pipe), and the two streams must be equal from
+the first prompt to the end. tests/gui/panes.txt holds what only the
+window has. The script counts the checks written and the window counts
+the checks made; the two must agree.
+NOT DONE. The editor pane (ruled: later). A documentation pane (manual
+prints into the console). Colour in the console. Live reading during a
+computation (above). A terminal's Ctrl-C (a signal aimed at one thread
+that jumps out of malloc would leave the allocator locked for the
+others). Killing what `!cmd` started. A desktop entry and an icon
+installed. Windows; the browser.
+CHECKS. The suite on both backends with the window's test in it (4116
+goldens; 117 checks in the window; the stream compared over 40 prompts
+and 2535 characters); references 22 of 22 on both; the sanitizer suite on
+both; the WebAssembly suite, 4103 of 4103. make test-gui-tsan: some
+forty reports a run, all inside Qt, none of an access made by this
+repository's code; with the lock taken out of the grid's cell read,
+five of them are (the first three on the session pointer and the two
+format settings; an earlier probe by hand caught a reference count).
+PLANTS. 45 defects, each compiled and failing through bash
+tests/run_gui.sh. Of the first forty, seven passed. Five were holes in
+the test: a record with columns of unequal length was never viewed; no
+name of a loaded package was looked for in the workspace; "not red"
+and "shows 1234" were satisfied by the typed line; the map under Break
+was interrupted before it began (its range took longer to build than
+the Break took to arrive); and the driver ended a session the window
+was supposed to end. Two were code: the grid's scroll position was
+restored where Qt keeps it, and the list was laid out by force where
+it lays itself out; both deleted. One plant was dropped as untestable
+as written (the end of the session heard before its last output: the
+two arrive in one read or in two as the scheduler likes); the pump was
+given one place where every mark waits for what was printed before it,
+and the plant on that place fails every time (four runs).
+NOT VERIFIED HERE. macOS (CI builds and runs the same test offscreen);
+how the window looks and feels on a real screen (seen here only as
+offscreen pictures); WSL.
+

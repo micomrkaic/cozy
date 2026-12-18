@@ -29,6 +29,7 @@ instructions see the [README](README.md); for the honest list of sharp edges see
 14. [Data files](#14-data-files)
 15. [Output and formatting](#15-output-and-formatting)
 16. [Scripts and tools](#16-scripts-and-tools)
+— [The window: `cozy --cute`](#the-window-cozy---cute)
 — [Editors](#editors)
 17. [Builtin reference](#17-builtin-reference)
 18. [Grammar summary](#18-grammar-summary)
@@ -2225,6 +2226,66 @@ themselves; `tests/dis/` pins the emitted bytecode for core constructs.
 `plot_N.svg` files instead of using gnuplot or ASCII. The browser build uses
 this by default: plots appear in the page's Plots panel, and "download new
 files" saves them.
+
+## The window: `cozy --cute`
+
+`cozy --cute` opens the REPL in a window of its own. The program behind it
+is `cozy-qt`; it needs Qt 6 to build, and `make install` builds and installs
+it where Qt 6 is found (Debian and Ubuntu: `sudo apt install qt6-base-dev
+qt6-svg-dev`; macOS: `brew install qt`). Where it is not found nothing else
+changes, and `cozy --cute` says what to install.
+
+It is the REPL of section 2 and not a second one. The window stands where
+the line editor stands: the same code asks for each line and the window
+supplies it. So the prompt's commands (`help norm`, `who`, `format long`,
+`pretty off`, `!ls`), entries that run over several lines, `input`,
+`pause`, `tutor` and the demo are what they are at a terminal. A session
+typed into both is compared character for character in `make test`.
+
+Around the console there are four panes. Each can be dragged, stacked as a
+tab, floated or closed (View menu), and the window comes back as it was
+left.
+
+| Pane | What it shows |
+|---|---|
+| Workspace | What `who` lists, after every prompt: loaded packages first, then your names. Double-click an array, a table, a record or a sparse matrix to open it in Data; anything else, to put its name at the prompt. |
+| Data | One value as a grid, printed in the current `format`. An array is itself. A record whose fields are columns of one length is a table, a column to a field. Any other record is the list of its fields, and a field that has a grid opens with a double-click (the "up" button goes back). A sparse matrix is its stored entries: row, column, value. The grid follows the name: at the next prompt it shows what the name holds then. |
+| Plots | Every plot of the session, newest first shown, with arrows to the earlier ones. The window sets `COZY_PLOT_TERM=svg` unless you have set it, so `plot` and `hist` write `plot_N.svg` in the working directory as section 16 describes, and the pane keeps a copy. |
+| History | The entries of this session and of earlier ones (the terminal's `~/.cozy_history`). Double-click runs one again. |
+
+The keys at the prompt are the terminal's. On macOS they are on the
+Control key, as in Terminal; Command-C and Command-V copy and paste.
+
+| Key | Does |
+|---|---|
+| Ctrl-A, Ctrl-E | start, end of the line |
+| Ctrl-B, Ctrl-F | back, forward one character |
+| Ctrl-K, Ctrl-U | delete to the end, to the start of the line |
+| Ctrl-W, Ctrl-Y | delete the word before the cursor; put back what was deleted last |
+| Up, Down, Ctrl-P, Ctrl-N | earlier and later entries |
+| Ctrl-R | search the history backwards as you type; again for the next older match; Esc gives the line back |
+| Tab | complete a name, or a file name inside a string; several candidates are listed above the prompt |
+| Ctrl-C | with text selected (Linux): copy it. Otherwise Break |
+| Ctrl-D | on an empty line: end the session. Otherwise delete the character under the cursor |
+| Ctrl-L | clear the console |
+
+An entry recalled from the history may have several lines; Enter sends them
+one after another. Text pasted with newlines in it is typed line by line in
+the same way, and what follows its last newline stays on the line.
+
+**Break** (the toolbar button, the Session menu, Ctrl-C) stops what is
+running and returns to the prompt. It is not a terminal's Ctrl-C: it is
+seen at the next pass of a loop, the next call of a function, between two
+elements of a `map` or a reduction, and by `pmap` while it waits for its
+workers. One long builtin (`eig` of a large matrix) finishes first, and so
+does a shell command. At a question (`input`, `pause`) or in the middle of
+an entry, Break abandons it, as Ctrl-C does at a terminal.
+
+What the window does not do is listed in KNOWN_LIMITATIONS.md under "The
+window". The short of it: no editor pane yet, no colour and no pager in the
+console (`manual` prints the whole book; scroll), the Data pane cannot be
+read while a computation runs (cells it had not drawn show a dot until the
+prompt returns), and nothing in it can be edited.
 
 ## Embedding Cozy in a C program
 
