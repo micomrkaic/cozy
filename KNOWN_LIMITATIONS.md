@@ -395,9 +395,9 @@ compiled.
 ## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 and 56)
 
 - **A prototype.** A console, the workspace, a data grid, the plots, the
-  history and, since 0.2.12, the books and help. No editor pane, no pane
-  for packages, no theme or splash screen of its own yet (asked for on
-  2026-12-18 with the Docs pane, and coming one release each), no
+  history, the books and help (0.2.12) and the packages (0.2.13). No
+  editor pane, no theme or splash screen of its own yet (asked for on
+  2026-12-18 with the others, and coming one release each), no
   debugger. It is built only where Qt 6 and pkg-config are installed;
   `cozy --cute` elsewhere says what to install.
 - **Break is not Ctrl-C.** At a terminal Ctrl-C is a signal and interrupts
@@ -421,10 +421,24 @@ compiled.
   stored entries, not as a matrix.
 - **The console is not a terminal.** No colour (errors are red; nothing
   else is) and no pager in it: what a terminal session pages, the Docs
-  pane shows (next entry). `packeur`, which draws a menu on a terminal,
-  says "cancelled": use `load`. A program started with `!cmd` that asks
-  the keyboard a question gets no answer. Keys pressed while something
-  runs are not kept for the next prompt.
+  pane shows (next entry), and `packeur`'s menu is the Packages pane. A
+  program started with `!cmd` that asks the keyboard a question gets no
+  answer. Keys pressed while something runs are not kept for the next
+  prompt.
+- **The Packages pane types; it does not load.** A box ticked or cleared
+  puts `load("name")` or `clear("label")` at the prompt, replacing
+  whatever was being typed there, and the line goes into the history
+  like any other. It works only at the prompt: while something runs, or
+  at a question, the box goes back and the pane says why. The list is
+  the packages directory the session would load from (the working
+  directory's `packages/`, else the one beside the binary, else the
+  installed one); a package loaded from anywhere else is in the
+  workspace and not in this list. Nested loads show: tick `optim` and
+  `autodiff`, which it loads, is ticked with it; clear `optim` and
+  `autodiff` stays. A package is "loaded" while any of its names is in
+  the workspace. What a package "is" comes from the heading of its
+  section in the Packages book, and for a package of your own from the
+  first sentence of its file's first comment.
 - **The Docs pane is a reader, and not less.** Its keys are less's, but:
   - *It does not hold the session.* At a terminal `manual` and a paged
     entry stop the REPL until `q`. Here the prompt is back at once and

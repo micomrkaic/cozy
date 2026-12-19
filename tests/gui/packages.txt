@@ -1,0 +1,77 @@
+#! pkgcount 21 21
+#! pkg dist no
+#! pkgabout dist probability distributions and MCMC
+#! pkgabout tutor the Cozy tutor: learn the language at its own prompt
+#! pkgabout demo the tour
+#! pkglabel dist packages/dist.cz
+#! pkgnote 21 packages, 0 loaded
+#! pkgbuttons none nonames
+#! pkgsays 
+#! pkgselect dist
+#! pkgbuttons Load nonames
+#! pkgsays dist: probability distributions and MCMC
+#! pkgfront no
+#! pkgclick dist
+#! console cozy> load("dist")
+#! pkg dist yes 17
+#! pkgnote 21 packages, 1 loaded
+#! pkgbuttons Unload names
+#! history load("dist")
+#! ws packages/dist.cz package 17 names
+norm.cdf(0, 0, 1)
+#! console 0.5
+#! pkgpress names
+#! doc Help
+#! dochas help dist
+#! dochas packages/dist.cz — 17 names
+#! pkgopen dist
+#! doc Packages
+#! doctop 1. dist.cz
+#! pkgopen tutor
+#! docstatus no section headed “tutor.cz” here
+#! pkgclick dist
+#! console cozy> clear("packages/dist.cz")
+#! pkg dist no
+#! nows packages/dist.cz
+#! pkgbuttons Load nonames
+load("optim")
+#! pkg optim yes
+#! pkg autodiff yes
+#! pkgpress toggle
+#! console cozy> load("dist")
+#! pkg dist yes 17
+#! pkgbuttons Unload names
+#! pkgpress toggle
+#! pkg dist no
+#! order load("dist") | clear("packages/dist.cz")
+packeur
+#! pkgfront yes
+#! noconsole packeur: cancelled
+#! pkgfilter time series
+#! pkgcount 21 1
+#! pkgfilter DIST
+#! pkgcount 21 1
+#! pkgfilter time sets
+#! pkgcount 21 0
+#! pkgfilter sorted SETS
+#! pkgcount 21 1
+#! pkgfilter
+#! pkgcount 21 21
+load("set")
+#! pkg set yes 4
+clear("ismember")
+#! pkg set yes 3
+clear("union", "intersect", "setdiff")
+#! pkg set no
+#! pkgnote 21 packages, 2 loaded
+#! resize 1280 420
+#! pkgscroll rmt
+let y = 1
+#! pkgtop rmt
+let x = 0
+#! pkgclickbusy est
+#! break 600
+while true do x = x + 1 end
+#! pkg est no
+#! noconsole load("est")
+#! pkgnote 21 packages, 2 loaded

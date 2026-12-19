@@ -2242,7 +2242,7 @@ supplies it. So the prompt's commands (`help norm`, `who`, `format long`,
 `pause`, `tutor` and the demo are what they are at a terminal. A session
 typed into both is compared character for character in `make test`.
 
-Around the console there are five panes. Each can be dragged, stacked as a
+Around the console there are six panes. Each can be dragged, stacked as a
 tab, floated or closed (View menu), and the window comes back as it was
 left.
 
@@ -2253,6 +2253,7 @@ left.
 | Plots | Every plot of the session, newest first shown, with arrows to the earlier ones. The window sets `COZY_PLOT_TERM=svg` unless you have set it, so `plot` and `hist` write `plot_N.svg` in the working directory as section 16 describes, and the pane keeps a copy. |
 | History | The entries of this session and of earlier ones (the terminal's `~/.cozy_history`). Double-click runs one again. |
 | Docs | The documents `manual` reads, help on any name, and output paged under `more on`: a reader with the keys of `less`, described below. |
+| Packages | The packages on offer, a box for each that says whether it is loaded: what `packeur` draws on a terminal. Tick a box and `load("name")` is typed at the prompt; clear it and `clear("packages/name.cz")` is. "In the book" (or a double-click) opens the package's section of the Packages book, and "Its names" asks `help` about a loaded one. Typing `packeur` brings the pane forward. |
 
 The keys at the prompt are the terminal's. On macOS they are on the
 Control key, as in Terminal; Command-C and Command-V copy and paste.

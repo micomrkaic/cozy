@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cozy-qt, the REPL in a window, driven offscreen (0.2.11, design entry 55).
 
-Three sessions, each typed into the window by its own test driver
+Four sessions, each typed into the window by its own test driver
 (cozy-qt --test FILE), in a scratch directory:
 
   tests/gui/parity.txt   The same lines go to the terminal REPL (./cozy, its
@@ -13,6 +13,8 @@ Three sessions, each typed into the window by its own test driver
         paste of several lines, the theme, quit.
   tests/gui/docs.txt     The Docs pane (0.2.12, entry 56): the books, help on
         a name, the pager's keys, find, links, and `more on`.
+  tests/gui/packages.txt The Packages pane (0.2.13, entry 57): the list, the
+        boxes that type load() and clear(), packeur, the filter.
 
 And short ones written here: the books found from an installed binary,
 COZY_MANUAL, closing the window while something runs, and the history file.
@@ -29,7 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "cozy-qt")
 COZY = os.path.join(ROOT, "cozy")
 NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
-              "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth"}   # the #! lines that act and check nothing
+              "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth",
+              "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll"}   # the #! lines that act and check nothing
 failures = []
 
 def fail(msg):
@@ -166,6 +169,30 @@ open(inst, "w").write("manual\n#! doc Manual\n#! docpics 1\n#! dochas 18. Gramma
                       "#! docopen 3\n#! doc Packages\n#! dochas PACKAGES.md was not found\n#! doctoc no\n")
 verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
 print(f"gui: installed: the books are found in ../share/cozy, and one that is missing is said to be ({verdict or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
+
+# ---- the Packages pane: packeur's list, with boxes that type load() and clear() ----
+d5, h5 = scratch()
+verdict, got, console = window("packages.txt", d5, h5)
+print(f"gui: packages.txt: {verdict or 'no verdict'}")
+if not failures: shutil.rmtree(d5, ignore_errors=True)
+
+# ---- installed, a package's label is another (../share/cozy/packages/...),
+# and that is what clear() must be given; a package with no section in the
+# book says what its file says; one that does not load leaves its box empty ----
+d, h = scratch()
+os.makedirs(os.path.join(d, "prefix", "bin")); os.makedirs(os.path.join(d, "prefix", "share", "cozy"))
+shutil.copy(QT, os.path.join(d, "prefix", "bin", "cozy-qt"))
+shutil.copytree(os.path.join(ROOT, "packages"), os.path.join(d, "prefix", "share", "cozy", "packages"))
+open(os.path.join(d, "prefix", "share", "cozy", "packages", "broken.cz"), "w").write("# broken.cz \u2014 a package that does not load.\nlet x = (\n")
+inst = os.path.join(d, "installed.txt")
+open(inst, "w").write("#! pkgcount 22 22\n#! pkglabel dist ../share/cozy/packages/dist.cz\n"
+                      "#! pkgabout dist probability distributions and MCMC for Cozy\n#! pkgabout broken a package that does not load\n#! pkgabout ts time-series tools for dated (and plain) columns\n"
+                      "#! pkgclick dist\n#! console cozy> load(\"dist\")\n#! pkg dist yes 17\n"
+                      "#! pkgclick dist\n#! console cozy> clear(\"../share/cozy/packages/dist.cz\")\n#! pkg dist no\n"
+                      "#! pkgclick broken\n#! console cozy> load(\"broken\")\n#! pkg broken no\n#! pkgnote 22 packages, 0 loaded\n")
+verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
+print(f"gui: installed packages: unloaded by their installed label; a package that does not load leaves its box empty ({verdict or 'no verdict'})")
 if not failures: shutil.rmtree(d, ignore_errors=True)
 
 # ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----

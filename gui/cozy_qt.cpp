@@ -17,6 +17,8 @@
  *   - History: the entries the REPL kept.
  *   - Docs (0.2.12): the books `manual` reads, help on a name, and whatever
  *     `more on` would hand a pager, in a reader with less's keys.
+ *   - Packages (0.2.13): packeur's list. A box ticked types load(...) at
+ *     the prompt; the session says at the next prompt what is loaded.
  *
  * THREADS. The REPL's thread owns the interpreter. It holds Bridge::idle
  * whenever it is not waiting for a line; the window reads the interpreter
@@ -143,6 +145,7 @@ public:
 signals:
     void historyAdded(const QString &entry);
     void plotWritten(const QString &path);
+    void packagesAsked();        /* packeur was called */
 };
 
 /* The session is over. Said down the pipe (EOT), like the wish for a line,
@@ -188,6 +191,7 @@ static char *cb_read(void *ud, CozyAsk ask, const char *prompt, bool *cancelled)
 }
 static void cb_history(void *ud, const char *entry) { emit static_cast<Bridge *>(ud)->historyAdded(QString::fromUtf8(entry)); }
 static void cb_plot(void *ud, const char *path)     { emit static_cast<Bridge *>(ud)->plotWritten(QString::fromUtf8(path)); }
+static void cb_packages(void *ud) { emit static_cast<Bridge *>(ud)->packagesAsked(); }
 static void cb_quit(void *ud, int code)
 {
     sayEnded(static_cast<Bridge *>(ud), code, true);
@@ -203,7 +207,7 @@ protected:
     {
         m_b->idle.lock();
         CozyGuiHost h;
-        h.read = cb_read; h.history_add = cb_history; h.plot = cb_plot; h.quit = cb_quit; h.ud = m_b;
+        h.read = cb_read; h.history_add = cb_history; h.plot = cb_plot; h.quit = cb_quit; h.packages = cb_packages; h.ud = m_b;
         int rc = cozy_gui_run(&h);
         /* The lock is NOT let go: the interpreter is torn down, and the
          * window must never again find it free to read. (It was let go here
@@ -1199,6 +1203,22 @@ public:
         for (int i = 0; i < m_pages.size(); i++)
             if (m_pages.at(i).isDoc && m_pages.at(i).name == name) { show(i, anchor); emit wanted(); return; }
     }
+    /* one of the documents at the first heading that holds `needle` */
+    void openDocAt(const QString &name, const QString &needle)
+    {
+        for (int i = 0; i < m_pages.size(); i++) {
+            if (!m_pages.at(i).isDoc || m_pages.at(i).name != name) continue;
+            show(i);
+            int pos = -1;
+            for (const Head &h : std::as_const(m_heads))
+                if (h.text.contains(needle)) { pos = h.pos; break; }
+            if (pos >= 0) m_view->toPosition(pos);
+            else m_note = QStringLiteral("no section headed \u201c%1\u201d here").arg(needle.trimmed());
+            say();
+            emit wanted();
+            return;
+        }
+    }
     void openPage(int i) { if (i >= 0 && i < m_pages.size()) { show(i); emit wanted(); } }
     int pageCount() const { return int(m_pages.size()); }
     int docCount() const { return m_helpAt; }
@@ -1579,6 +1599,190 @@ private:
     QString       m_helpWhat, m_note;
 };
 
+/* ================= the Packages pane: packeur's list, as a list ==============
+ * What packeur draws on a terminal: the packages on offer, with a box for
+ * each that says whether it is loaded. The pane loads nothing itself. A box
+ * ticked types load("name") at the prompt and a box cleared types
+ * clear("label"), as its user would; the list is read from the session again
+ * at the next prompt. So the boxes say what is so, and a load that failed
+ * leaves its box empty. */
+
+class PackagesPane : public QWidget {
+    Q_OBJECT
+public:
+    struct Row { QString name, label, about; bool loaded; int names; };
+
+    PackagesPane()
+    {
+        m_filter = new QLineEdit;
+        m_filter->setPlaceholderText(QStringLiteral("filter: a word of the name or the description"));
+        m_filter->setClearButtonEnabled(true);
+        connect(m_filter, &QLineEdit::textChanged, this, [this] { applyFilter(); });
+
+        m_list = new QTreeWidget;
+        m_list->setRootIsDecorated(false);
+        m_list->setUniformRowHeights(true);
+        m_list->setHeaderLabels({ QStringLiteral("Package"), QStringLiteral("Names"), QStringLiteral("What it is") });
+        m_list->header()->setStretchLastSection(true);
+        connect(m_list, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
+            if (m_building || col != 0) return;
+            const int k = it->data(0, Qt::UserRole).toInt();
+            if (k < 0 || k >= m_rows.size()) return;
+            const bool want = it->checkState(0) == Qt::Checked;
+            if (want != m_rows.at(k).loaded) emit asked(m_rows.at(k).name, m_rows.at(k).label, want);
+        });
+        connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int) {
+            const int k = it->data(0, Qt::UserRole).toInt();
+            if (k >= 0 && k < m_rows.size()) emit read(m_rows.at(k).name);
+        });
+        connect(m_list, &QTreeWidget::currentItemChanged, this, [this] { buttons(); });
+
+        m_toggle = new QToolButton;
+        connect(m_toggle, &QToolButton::clicked, this, [this] {
+            if (const Row *r = current()) emit asked(r->name, r->label, !r->loaded);
+        });
+        m_book = new QToolButton;
+        m_book->setText(QStringLiteral("In the book"));
+        m_book->setToolTip(QStringLiteral("this package's section of the Packages book (a double-click does the same)"));
+        connect(m_book, &QToolButton::clicked, this, [this] { if (const Row *r = current()) emit read(r->name); });
+        m_help = new QToolButton;
+        m_help->setText(QStringLiteral("Its names"));
+        m_help->setToolTip(QStringLiteral("what help says of a loaded package: its names, a line each"));
+        connect(m_help, &QToolButton::clicked, this, [this] { if (const Row *r = current()) emit names(r->name); });
+        m_note = new QLabel;
+        m_note->setContentsMargins(6, 2, 6, 2);
+        m_about = new QLabel;                    /* the chosen one's description in full: the column cuts it */
+        m_about->setContentsMargins(6, 3, 6, 1);
+        m_about->setWordWrap(true);
+        m_about->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+        auto *bar = new QHBoxLayout;
+        bar->setContentsMargins(4, 3, 4, 3);
+        bar->addWidget(m_toggle);
+        bar->addWidget(m_book);
+        bar->addWidget(m_help);
+        bar->addStretch(1);
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+        lay->addWidget(m_filter);
+        lay->addWidget(m_list, 1);
+        lay->addWidget(m_about);
+        lay->addLayout(bar);
+        lay->addWidget(m_note);
+        buttons();
+    }
+
+    /* the session's answer, at a prompt */
+    void refresh(const QVector<Row> &rows)
+    {
+        const int at = m_list->verticalScrollBar()->value();
+        const Row *cur = current();
+        const QString was = cur ? cur->name : QString();
+        m_building = true;
+        m_rows = rows;
+        m_list->clear();
+        QTreeWidgetItem *again = nullptr;
+        int loaded = 0;
+        for (int k = 0; k < m_rows.size(); k++) {
+            const Row &r = m_rows.at(k);
+            auto *it = new QTreeWidgetItem(m_list, { r.name, r.loaded ? QString::number(r.names) : QString(), r.about });
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(0, r.loaded ? Qt::Checked : Qt::Unchecked);
+            it->setData(0, Qt::UserRole, k);
+            it->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            it->setToolTip(0, r.loaded ? QStringLiteral("loaded from %1: %2 of its names are in the workspace").arg(r.label).arg(r.names)
+                                       : QStringLiteral("tick to type load(\"%1\") at the prompt").arg(r.name));
+            it->setToolTip(2, r.about);
+            if (r.loaded) { QFont f = it->font(0); f.setBold(true); it->setFont(0, f); loaded++; }
+            if (r.name == was) again = it;
+        }
+        m_building = false;
+        m_list->resizeColumnToContents(0);
+        m_list->resizeColumnToContents(1);
+        applyFilter();
+        if (again) m_list->setCurrentItem(again);
+        m_list->verticalScrollBar()->setValue(at);
+        m_note->setText(m_rows.isEmpty() ? QStringLiteral("no packages directory was found")
+                                         : QStringLiteral("%1 packages, %2 loaded").arg(m_rows.size()).arg(loaded));
+        buttons();
+    }
+    /* the box was not the user's to change just now: draw what is so again, and say why */
+    void refuse(const QString &why) { const QVector<Row> keep = m_rows; refresh(keep); m_note->setText(why); }
+
+    /* ---- for the test ---- */
+    const QVector<Row> &rows() const { return m_rows; }
+    QString note() const { return m_note->text(); }
+    QString about() const { return m_about->isHidden() ? QString() : m_about->text(); }
+    int shown() const { int n = 0; for (int i = 0; i < m_list->topLevelItemCount(); i++) n += !m_list->topLevelItem(i)->isHidden(); return n; }
+    void typeFilter(const QString &t) { m_filter->setText(t); }
+    QTreeWidgetItem *itemOf(const QString &name) const
+    {
+        for (int i = 0; i < m_list->topLevelItemCount(); i++)
+            if (m_list->topLevelItem(i)->text(0) == name) return m_list->topLevelItem(i);
+        return nullptr;
+    }
+    bool ticked(const QString &name) const { QTreeWidgetItem *it = itemOf(name); return it && it->checkState(0) == Qt::Checked; }
+    bool click(const QString &name)              /* the box, as a click changes it */
+    {
+        QTreeWidgetItem *it = itemOf(name);
+        if (!it) return false;
+        it->setCheckState(0, it->checkState(0) == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+        return true;
+    }
+    bool open(const QString &name) { QTreeWidgetItem *it = itemOf(name); if (it) emit m_list->itemDoubleClicked(it, 0); return it != nullptr; }
+    bool select(const QString &name) { QTreeWidgetItem *it = itemOf(name); if (it) m_list->setCurrentItem(it); return it != nullptr; }
+    bool scrollTo(const QString &name) { QTreeWidgetItem *it = itemOf(name); if (it) m_list->scrollToItem(it, QAbstractItemView::PositionAtTop); return it != nullptr; }
+    QString topName() const { QTreeWidgetItem *it = m_list->itemAt(QPoint(4, 4)); return it ? it->text(0) : QString(); }
+    QString toggleText() const { return m_toggle->text(); }
+    bool canToggle() const { return m_toggle->isEnabled(); }
+    bool canNames() const { return m_help->isEnabled(); }
+    void pressToggle() { m_toggle->click(); }
+    void pressNames() { m_help->click(); }
+
+signals:
+    void asked(const QString &name, const QString &label, bool load);   /* a box was changed */
+    void read(const QString &name);              /* its section of the book */
+    void names(const QString &name);             /* help on it */
+
+private:
+    const Row *current() const
+    {
+        QTreeWidgetItem *it = m_list->currentItem();
+        const int k = it ? it->data(0, Qt::UserRole).toInt() : -1;
+        return k >= 0 && k < m_rows.size() ? &m_rows.at(k) : nullptr;
+    }
+    void buttons()
+    {
+        const Row *r = current();
+        m_toggle->setText(r && r->loaded ? QStringLiteral("Unload") : QStringLiteral("Load"));
+        m_toggle->setEnabled(r != nullptr);
+        m_book->setEnabled(r != nullptr);
+        m_help->setEnabled(r && r->loaded);
+        m_about->setText(r ? QStringLiteral("%1: %2").arg(r->name, r->about.isEmpty() ? QStringLiteral("(its file does not say what it is)") : r->about) : QString());
+        m_about->setVisible(r != nullptr);
+    }
+    /* every word typed must be in the name or the description */
+    void applyFilter()
+    {
+        const QStringList words = m_filter->text().split(QChar(' '), Qt::SkipEmptyParts);
+        for (int i = 0; i < m_list->topLevelItemCount(); i++) {
+            QTreeWidgetItem *it = m_list->topLevelItem(i);
+            bool all = true;
+            for (const QString &w : words)
+                all = all && (it->text(0).contains(w, Qt::CaseInsensitive) || it->text(2).contains(w, Qt::CaseInsensitive));
+            it->setHidden(!all);
+        }
+    }
+
+    QLineEdit    *m_filter{};
+    QTreeWidget  *m_list{};
+    QToolButton  *m_toggle{}, *m_book{}, *m_help{};
+    QLabel       *m_note{}, *m_about{};
+    QVector<Row>  m_rows;
+    bool          m_building = false;
+};
+
 /* ================= main window ============================================== */
 
 class MainWindow : public QMainWindow {
@@ -1623,7 +1827,15 @@ public:
         connect(m_history, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it) {
             if (m_parked && m_ask == COZY_ASK_PROMPT) m_console->injectAndSubmit(it->data(Qt::UserRole).toString());
         });
-        addDockWidget(Qt::LeftDockWidgetArea, makeDock(QStringLiteral("History"), m_history, "history"));
+        QDockWidget *historyDock = makeDock(QStringLiteral("History"), m_history, "history");
+        addDockWidget(Qt::LeftDockWidgetArea, historyDock);
+
+        m_pkgs = new PackagesPane;
+        m_pkgDock = makeDock(QStringLiteral("Packages"), m_pkgs, "packages");
+        addDockWidget(Qt::LeftDockWidgetArea, m_pkgDock);
+        tabifyDockWidget(historyDock, m_pkgDock);
+        historyDock->raise();
+        connect(m_pkgs, &PackagesPane::asked, this, &MainWindow::onPackage);
 
         /* right: data and plots, tabbed */
         m_grid = new GridModel(m_b);
@@ -1692,6 +1904,11 @@ public:
             m_docsSized = true;                  /* once: after that the width is the user's */
         });
         connect(m_docs, &DocsPane::leave, this, [this] { m_docsLeft++; m_console->setFocus(); });
+        /* (after the Docs pane exists: two of the Packages pane's buttons open it) */
+        connect(m_pkgs, &PackagesPane::read, this, [this](const QString &name) {
+            m_docs->openDocAt(QStringLiteral("packages"), QStringLiteral(" %1.cz ").arg(name));
+        });
+        connect(m_pkgs, &PackagesPane::names, this, [this](const QString &name) { m_docs->help(name); });
         connect(m_docsDock, &QDockWidget::visibilityChanged, this, [this](bool on) { if (on && m_shown) m_docs->broughtForward(); });
         m_dataDock->raise();
 
@@ -1796,6 +2013,7 @@ public:
         connect(m_pump, &OutputPump::chunk, this, &MainWindow::onChunk, Qt::QueuedConnection);
         connect(m_b, &Bridge::historyAdded, this, &MainWindow::onHistory, Qt::QueuedConnection);
         connect(m_b, &Bridge::plotWritten, this, &MainWindow::onPlot, Qt::QueuedConnection);
+        connect(m_b, &Bridge::packagesAsked, this, [this] { m_pkgDock->show(); m_pkgDock->raise(); }, Qt::QueuedConnection);
 
         resizeDocks({ findChild<QDockWidget *>(QStringLiteral("dock_workspace")), m_dataDock }, { 270, 400 }, Qt::Horizontal);
         m_defaultState = saveState(LAYOUT_VERSION);
@@ -1925,6 +2143,17 @@ private slots:
                       QStringLiteral("opened while running, the grid's title is \"%1\" with %2 rows").arg(m_gridTitle->text()).arg(m_grid->rowCount()));
             });
         }
+        if (!m_testPkgBusy.isEmpty()) {          /* click a package's box while this line runs */
+            const QString name = m_testPkgBusy;
+            m_testPkgBusy.clear();
+            QTimer::singleShot(150, this, [this, name] {
+                const bool before = m_pkgs->ticked(name);
+                m_pkgs->click(name);
+                check(!m_parked && m_pkgs->ticked(name) == before && m_pkgs->note().contains(QStringLiteral("the session is busy")),
+                      QStringLiteral("a box clicked while running: it reads %1 (was %2) and the pane says \"%3\"")
+                          .arg(m_pkgs->ticked(name)).arg(before).arg(m_pkgs->note()));
+            });
+        }
         if (!m_testHelpBusy.isEmpty()) {         /* ask for help while this line runs */
             const QString what = m_testHelpBusy;
             m_testHelpBusy.clear();
@@ -1982,6 +2211,18 @@ private slots:
         m_plotDock->raise();
     }
 
+    /* A box in the Packages pane, or its button. The pane loads nothing:
+     * the line is typed at the prompt, where it is seen, kept in the history,
+     * and answered by the REPL like any other. */
+    void onPackage(const QString &name, const QString &label, bool load)
+    {
+        if (!atPrompt()) {
+            m_pkgs->refuse(QStringLiteral("the session is busy: packages are loaded and unloaded at the prompt"));
+            return;
+        }
+        m_console->injectAndSubmit(load ? QStringLiteral("load(%1)").arg(quoted(name)) : QStringLiteral("clear(%1)").arg(quoted(label)));
+    }
+
     void onQuitRequested(int code)
     {
         saveWindow();
@@ -1998,7 +2239,7 @@ private slots:
     }
 
 private:
-    static constexpr int    LAYOUT_VERSION = 2;      /* 2: the Docs pane (0.2.12) */
+    static constexpr int    LAYOUT_VERSION = 3;      /* 2: the Docs pane (0.2.12); 3: Packages (0.2.13) */
     static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;
 
     QDockWidget *makeDock(const QString &title, QWidget *w, const char *key)
@@ -2033,12 +2274,20 @@ private:
         static_cast<QVector<WsRow> *>(ud)->append({ QString::fromUtf8(name), QString::fromUtf8(kind),
                                                     QString::fromUtf8(detail), pkg, viewable });
     }
+    static void pkgRow(void *ud, const char *name, const char *label, bool loaded, int names, const char *about)
+    {
+        static_cast<QVector<PackagesPane::Row> *>(ud)->append({ QString::fromUtf8(name), QString::fromUtf8(label),
+                                                                QString::fromUtf8(about), loaded, names });
+    }
     void refreshPanes()
     {
         QVector<WsRow> rows;
+        QVector<PackagesPane::Row> pkgs;
         if (!m_b->tryIdle()) return;             /* the REPL has moved on: the panes keep what they show */
         cozy_gui_workspace(wsRow, &rows);
+        cozy_gui_packages(pkgRow, &pkgs);
         m_b->idle.unlock();
+        m_pkgs->refresh(pkgs);
         /* the list is rebuilt at every prompt: keep the place the user had
          * scrolled to. (The grid keeps its own: a model that is reset to the
          * same shape leaves the view where it was.) */
@@ -2402,6 +2651,57 @@ private:
             const bool front = m_docsDock->isVisible() && !m_docs->visibleRegion().isEmpty();
             check(m_docs->title() == rest && front,
                   QStringLiteral("the Docs pane shows \"%1\" (in front: %2), wanted \"%3\"").arg(m_docs->title()).arg(front).arg(rest));
+        } else if (verb == QStringLiteral("pkg")) {              /* #! pkg NAME yes|no [NAMES]: listed, its box, its names in the workspace */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            bool found = false, loaded = false; int names = -1;
+            for (const PackagesPane::Row &r : m_pkgs->rows())
+                if (a.size() >= 2 && r.name == a.at(0)) { found = true; loaded = r.loaded; names = r.names; }
+            const bool want = a.size() >= 2 && a.at(1) == QStringLiteral("yes");
+            check(found && loaded == want && m_pkgs->ticked(a.value(0)) == want && (a.size() < 3 || names == a.at(2).toInt()),
+                  QStringLiteral("package %1: listed %2, loaded %3, box %4, %5 names; wanted %6").arg(a.value(0)).arg(found).arg(loaded)
+                      .arg(m_pkgs->ticked(a.value(0))).arg(names).arg(rest));
+        } else if (verb == QStringLiteral("pkgabout")) {         /* #! pkgabout NAME TEXT: what it says it is */
+            const QString name = rest.section(QChar(' '), 0, 0), want = rest.section(QChar(' '), 1);
+            QString got = QStringLiteral("(not listed)");
+            for (const PackagesPane::Row &r : m_pkgs->rows()) if (r.name == name) got = r.about;
+            check(got == want, QStringLiteral("package %1 says \"%2\", wanted \"%3\"").arg(name, got, want));
+        } else if (verb == QStringLiteral("pkglabel")) {         /* #! pkglabel NAME LABEL: what clear() will be given */
+            const QString name = rest.section(QChar(' '), 0, 0), want = rest.section(QChar(' '), 1);
+            QString got = QStringLiteral("(not listed)");
+            for (const PackagesPane::Row &r : m_pkgs->rows()) if (r.name == name) got = r.label;
+            check(got == want, QStringLiteral("package %1 is labelled \"%2\", wanted \"%3\"").arg(name, got, want));
+        } else if (verb == QStringLiteral("pkgcount")) {         /* #! pkgcount LISTED SHOWN */
+            const int n = rest.section(QChar(' '), 0, 0).toInt(), m = rest.section(QChar(' '), 1, 1).toInt();
+            check(m_pkgs->rows().size() == n && m_pkgs->shown() == m,
+                  QStringLiteral("%1 packages listed, %2 shown; wanted %3 and %4").arg(m_pkgs->rows().size()).arg(m_pkgs->shown()).arg(n).arg(m));
+        } else if (verb == QStringLiteral("pkgclick")) {         /* the box of this package is clicked */
+            if (!m_pkgs->click(rest)) fail(QStringLiteral("no package %1 to click").arg(rest));
+        } else if (verb == QStringLiteral("pkgclickbusy")) {     /* the same, 150 ms into the next line */
+            m_testPkgBusy = rest;
+        } else if (verb == QStringLiteral("pkgfilter")) {        /* as typed in the filter */
+            m_pkgs->typeFilter(rest);
+        } else if (verb == QStringLiteral("pkgopen")) {          /* a double-click */
+            if (!m_pkgs->open(rest)) fail(QStringLiteral("no package %1 to open").arg(rest));
+        } else if (verb == QStringLiteral("pkgselect")) {
+            if (!m_pkgs->select(rest)) fail(QStringLiteral("no package %1 to select").arg(rest));
+        } else if (verb == QStringLiteral("pkgbuttons")) {       /* #! pkgbuttons Load|Unload|none names|nonames */
+            const QString a = rest.section(QChar(' '), 0, 0), b = rest.section(QChar(' '), 1, 1);
+            const QString got = m_pkgs->canToggle() ? m_pkgs->toggleText() : QStringLiteral("none");
+            check(got == a && m_pkgs->canNames() == (b == QStringLiteral("names")),
+                  QStringLiteral("the button reads \"%1\" and Its names is %2; wanted %3").arg(got, m_pkgs->canNames() ? "on" : "off", rest));
+        } else if (verb == QStringLiteral("pkgpress")) {         /* #! pkgpress toggle|names */
+            if (rest == QStringLiteral("names")) m_pkgs->pressNames(); else m_pkgs->pressToggle();
+        } else if (verb == QStringLiteral("pkgscroll")) {        /* bring this package's line to the top of the list */
+            if (!m_pkgs->scrollTo(rest)) fail(QStringLiteral("no package %1 to scroll to").arg(rest));
+        } else if (verb == QStringLiteral("pkgtop")) {           /* the first line of the list that is on screen */
+            check(m_pkgs->topName() == rest, QStringLiteral("the list's first line on screen is %1, wanted %2").arg(m_pkgs->topName(), rest));
+        } else if (verb == QStringLiteral("pkgsays")) {          /* the chosen package's description under the list (empty: none shown) */
+            check(m_pkgs->about() == rest, QStringLiteral("under the list: \"%1\", wanted \"%2\"").arg(m_pkgs->about(), rest));
+        } else if (verb == QStringLiteral("pkgnote")) {
+            check(m_pkgs->note().contains(rest), QStringLiteral("the Packages pane says \"%1\", wanted \"%2\" in it").arg(m_pkgs->note(), rest));
+        } else if (verb == QStringLiteral("pkgfront")) {         /* #! pkgfront yes|no: is the pane the one on show? */
+            const bool front = m_pkgDock->isVisible() && !m_pkgs->visibleRegion().isEmpty();
+            check(front == (rest == QStringLiteral("yes")), QStringLiteral("the Packages pane is %1").arg(front ? "in front" : "not in front"));
         } else if (verb == QStringLiteral("resize")) {           /* #! resize W H: the window's size */
             resize(rest.section(QChar(' '), 0, 0).toInt(), rest.section(QChar(' '), 1, 1).toInt());
             QCoreApplication::processEvents();
@@ -2519,6 +2819,8 @@ private:
     PlotView       *m_plot{};
     QDockWidget    *m_dataDock{}, *m_plotDock{}, *m_docsDock{};
     DocsPane       *m_docs{};
+    PackagesPane   *m_pkgs{};
+    QDockWidget    *m_pkgDock{};
     int             m_docsLeft = 0;
     bool            m_docsSized = false;
     QAction        *m_breakAct{}, *m_helpWordAct{};
@@ -2540,7 +2842,7 @@ private:
     int             m_scriptAt = 0, m_checks = 0, m_failures = 0, m_testBreakMs = 0, m_testCloseMs = 0, m_quitCode = -1;
     bool            m_testBreakArmed = false;
     QStringList     m_testBusy;
-    QString         m_testViewBusy, m_testHelpBusy;
+    QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy;
     QString         m_stream, m_testDir;
 };
 

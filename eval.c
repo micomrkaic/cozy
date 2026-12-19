@@ -8262,47 +8262,141 @@ static int pk_getc(void) { return cozy_term_active() ? cozy_term_readbyte(-1) : 
 #else
 static int pk_getc(void) { return getchar(); }
 #endif
-typedef struct { char name[256]; bool was; bool now; } PkRow;
+typedef struct { char name[256]; bool was; bool now; int shelf; } PkRow;
 
 static int pk_cmp(const void *a, const void *b)
 { return strcmp(((const PkRow *)a)->name, ((const PkRow *)b)->name); }
 
-static Value bi_packeur(Interp *I, Value *args, uint32_t n)
+/* The packages on offer: the *.cz files of the packages directory (the
+ * working directory's, else the one beside the binary, else the installed
+ * one), sorted, each with the shelf it is loaded on (-1: not loaded). The
+ * directory comes back in `dir`. -1: there is no such directory.
+ * A file's shelf is found by the label load gives it (lg_label of its
+ * path), so that it is found wherever the directory is. (Until 0.2.13 it
+ * was looked for as "packages/NAME.cz", which is its label in a build
+ * tree: at an installed cozy packeur drew a loaded package's box empty,
+ * and toggling it loaded the package again. tests/run_packeur.sh, 5.) */
+static int pk_scan(Interp *I, PkRow *rows, int max, char *dir, size_t dcap)
 {
-    (void)args; (void)n;
-    char dirbuf[1200];
-    const char *dir = "packages";
+    snprintf(dir, dcap, "packages");
     DIR *d = opendir(dir);
     if (!d && exe_dir()[0]) {
-        snprintf(dirbuf, sizeof dirbuf, "%.600s/packages", exe_dir());
-        dir = dirbuf;
+        snprintf(dir, dcap, "%.600s/packages", exe_dir());
         d = opendir(dir);
         if (!d) {                                        /* installed layout */
-            snprintf(dirbuf, sizeof dirbuf, "%.500s/../share/cozy/packages", exe_dir());
+            snprintf(dir, dcap, "%.500s/../share/cozy/packages", exe_dir());
             d = opendir(dir);
         }
     }
-    if (!d) runtime_error(I, "packeur: no packages directory found");
-    PkRow rows[128]; int nrows = 0;
+    if (!d) return -1;
+    int nrows = 0;
     struct dirent *e;
-    while ((e = readdir(d)) && nrows < 128) {
+    while ((e = readdir(d)) && nrows < max) {
         size_t l = strlen(e->d_name);
         if (l > 3 && !strcmp(e->d_name + l - 3, ".cz")) {
             snprintf(rows[nrows].name, sizeof rows[nrows].name, "%.250s", e->d_name);
             rows[nrows].was = rows[nrows].now = false;
+            rows[nrows].shelf = -1;
             nrows++;
         }
     }
     closedir(d);
-    if (!nrows) runtime_error(I, "packeur: no .cz packages in %s", dir);
     qsort(rows, (size_t)nrows, sizeof rows[0], pk_cmp);
     for (int i = 0; i < nrows; i++) {                 /* checkbox = live shelf */
-        char lbl[300];
-        snprintf(lbl, sizeof lbl, "packages/%.250s", rows[i].name);
+        char path[1600];
+        snprintf(path, sizeof path, "%.1200s/%.250s", dir, rows[i].name);
+        const char *lbl = lg_label(path);
         int gi = lg_find(lbl, (uint32_t)strlen(lbl));
-        if (gi < 0) gi = lg_find(rows[i].name, (uint32_t)strlen(rows[i].name));
-        rows[i].was = rows[i].now = gi >= 0 && lg_live(I, &g_lg[gi]) > 0;
+        if (gi >= 0 && lg_live(I, &g_lg[gi]) > 0) { rows[i].shelf = gi; rows[i].was = rows[i].now = true; }
     }
+    return nrows;
+}
+
+/* What a package is, in a line. The heading of its section of the Packages
+ * book says it for a reader ("## 1. dist.cz — probability distributions
+ * and MCMC"): that, where the book has the package. */
+static bool pk_about_book(FILE *book, const char *name, char *out, size_t cap)
+{
+    char line[1024], key[300];
+    snprintf(key, sizeof key, " %.250s \xe2\x80\x94 ", name);
+    rewind(book);
+    while (fgets(line, sizeof line, book)) {
+        if (strncmp(line, "## ", 3)) continue;
+        const char *at = strstr(line, key);
+        if (!at) continue;
+        at += strlen(key);
+        size_t l = strcspn(at, "\r\n");
+        while (l && at[l - 1] == ' ') l--;
+        snprintf(out, cap, "%.*s", (int)l, at);
+        return true;
+    }
+    return false;
+}
+/* For a package the book does not have (the user's own): the head of the
+ * file's first comment, after the file's name and a dash, through to its
+ * first full stop or the end of the comment's paragraph. */
+static void pk_about_file(const char *dir, const char *name, char *out, size_t cap)
+{
+    out[0] = '\0';
+    char path[1600], line[512];
+    snprintf(path, sizeof path, "%.1200s/%.250s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    size_t n = 0;
+    for (int k = 0; k < 6 && fgets(line, sizeof line, f); k++) {
+        if (line[0] != '#' && line[0] != '%') break;
+        char *t = line + 1;
+        while (*t == ' ') t++;
+        size_t l = strcspn(t, "\r\n");
+        while (l && t[l - 1] == ' ') l--;
+        if (l == 0) break;                               /* the paragraph is over */
+        if (k == 0) {                                    /* past "name.cz — " */
+            const char *dash = strstr(t, "\xe2\x80\x94");
+            if (dash && dash < t + l) { const char *u = dash + 3; while (*u == ' ') u++; l -= (size_t)(u - t); t = (char *)u; }
+        }
+        if (n && n + 1 < cap) out[n++] = ' ';
+        for (size_t i = 0; i < l && n + 1 < cap; i++) out[n++] = t[i];
+        out[n] = '\0';
+        if (n && out[n - 1] == '.') break;               /* a sentence is enough */
+    }
+    fclose(f);
+    while (n && (out[n - 1] == '.' || out[n - 1] == ':' || out[n - 1] == ',')) out[--n] = '\0';
+}
+
+/* For a host with a list of its own (cozy-qt's Packages pane): each package
+ * on offer, the label of its file (what clear() takes to unload it), whether
+ * it is loaded, how many of its names are in the workspace, and what it
+ * says it is. */
+void cozy_packages_each(Interp *I, void (*row)(void *ud, const char *name, const char *label, bool loaded, int names, const char *about), void *ud)
+{
+    PkRow rows[128]; char dir[1200];
+    int n = pk_scan(I, rows, 128, dir, sizeof dir);
+    FILE *book = n > 0 ? fopen_asset("PACKAGES.md") : nullptr;
+    for (int i = 0; i < n; i++) {
+        char path[1600], about[240], nm[256];
+        snprintf(path, sizeof path, "%.1200s/%.250s", dir, rows[i].name);
+        if (!book || !pk_about_book(book, rows[i].name, about, sizeof about))
+            pk_about_file(dir, rows[i].name, about, sizeof about);
+        snprintf(nm, sizeof nm, "%.*s", (int)(strlen(rows[i].name) - 3), rows[i].name);
+        row(ud, nm, lg_label(path), rows[i].was,
+            rows[i].shelf >= 0 ? (int)lg_live(I, &g_lg[rows[i].shelf]) : 0, about);
+    }
+    if (book) fclose(book);
+}
+
+/* A host that has such a list shows it when packeur is called, in place of
+ * the terminal's menu. */
+void (*cozy_packeur_hook)(void) = nullptr;
+
+static Value bi_packeur(Interp *I, Value *args, uint32_t n)
+{
+    (void)args; (void)n;
+    if (cozy_packeur_hook) { cozy_packeur_hook(); return val_null(); }
+    char dirbuf[1200];
+    PkRow rows[128];
+    int nrows = pk_scan(I, rows, 128, dirbuf, sizeof dirbuf);
+    if (nrows < 0) runtime_error(I, "packeur: no packages directory found");
+    if (!nrows) runtime_error(I, "packeur: no .cz packages in %s", dirbuf);
 
 #ifdef __EMSCRIPTEN__
     bool tty = cozy_term_active() != 0;              /* a terminal emulator is raw already */
@@ -8358,10 +8452,10 @@ static Value bi_packeur(Interp *I, Value *args, uint32_t n)
                 value_release(nm);
                 loaded++;
             } else if (!rows[i].now && rows[i].was) {
-                char lbl[300];
-                snprintf(lbl, sizeof lbl, "packages/%.250s", rows[i].name);
+                char path[1600];                      /* (a load above may have moved the shelves: found again) */
+                snprintf(path, sizeof path, "%.1200s/%.250s", dirbuf, rows[i].name);
+                const char *lbl = lg_label(path);
                 int gi = lg_find(lbl, (uint32_t)strlen(lbl));
-                if (gi < 0) gi = lg_find(rows[i].name, (uint32_t)strlen(rows[i].name));
                 if (gi >= 0) { lg_clear_shelf(I, gi); cleared++; }
             }
         }

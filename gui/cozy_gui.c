@@ -24,6 +24,8 @@ extern void (*cozy_exit_hook)(int code);
 void cozy_workspace_each(Interp *I, void (*row)(void *ud, const char *name, uint32_t len, bool pkg, const char *desc), void *ud);
 void cozy_describe(FILE *out, Value v);
 void cozy_help_text(Interp *I, const char *what, FILE *out);
+void cozy_packages_each(Interp *I, void (*row)(void *ud, const char *name, const char *label, bool loaded, int names, const char *about), void *ud);
+extern void (*cozy_packeur_hook)(void);
 
 static CozyGuiHost g_host;
 static Interp     *g_I;          /* the session, from the first prompt on */
@@ -64,6 +66,8 @@ static void host_exit(int code)
     g_host.quit(g_host.ud, code);
 }
 
+static void host_packeur(void) { if (getpid() == g_pid && g_host.packages) g_host.packages(g_host.ud); }
+
 static void at_prompt(Interp *I) { g_I = I; }
 
 int cozy_gui_run(const CozyGuiHost *host)
@@ -74,6 +78,7 @@ int cozy_gui_run(const CozyGuiHost *host)
     repl_prompt_hook = at_prompt;
     cozy_plot_hook = host_plot;
     cozy_exit_hook = host_exit;
+    cozy_packeur_hook = host_packeur;
     setenv("COZY_PLOT_TERM", "svg", 0);          /* plots as files the window shows, unless told otherwise */
     return repl_run();                           /* (the host keeps its lock from here on: g_I points at nothing) */
 }
@@ -337,4 +342,12 @@ char *cozy_gui_help(const char *what)
     cozy_help_text(g_I, what, ms);
     fclose(ms);
     return buf;
+}
+
+/* ---- packages --------------------------------------------------------- */
+
+void cozy_gui_packages(CozyGuiPkg row, void *ud)
+{
+    if (!g_I || !g_I->globals) return;
+    cozy_packages_each(g_I, row, ud);
 }

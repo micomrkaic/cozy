@@ -133,7 +133,7 @@ projects' files: the repository is the only memory the code has. The first sessi
 project advances.
 
 **Current task** (rewritten 2026-12-15, at 0.1.89, and kept current
-since, last at 0.2.12; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
+since, last at 0.2.13; the paragraph it replaces still described 0.0.5): the four founding capabilities are real
 (the 2026-08-13 baton below), and design entry 41 added to them `try`,
 tables, `pmap`, tensors and reverse-mode differentiation (0.1.76 to
 0.1.86); `kind` and `elt` followed at 0.1.88, and derivatives through
@@ -193,8 +193,8 @@ themes like notepad++ and micro emacs". Two rulings on it: the splash
 shows the Manual's cover (the wordmark on cream, the tagline, the
 version), and the editor's presets are key maps, with colours following
 the window's theme. One release each, in this order: (1) with (5), the
-Docs pane, shipped at 0.2.12 (entry 56); then (2); then (3) with (4);
-then (6).
+Docs pane, shipped at 0.2.12 (entry 56); (2), the Packages pane, at
+0.2.13 (entry 57); then (3) with (4); then (6).
 
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in
