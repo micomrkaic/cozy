@@ -21,6 +21,8 @@ Six sessions, each typed into the window by its own test driver
         maps, rebinding, find and replace, and running a file or lines.
   tests/gui/window.txt   The keys to the panes and the layouts (0.2.17,
         entry 60): where the keyboard goes, and where the panes are.
+  tests/gui/prefs.txt    Preferences (0.2.18, entry 61): each field put on
+        by Apply and OK, Cancel, the defaults, and what the dialog shows.
 
 And short ones written here: the books found from an installed binary,
 COZY_MANUAL, closing the window while something runs, and the history file.
@@ -39,7 +41,7 @@ COZY = os.path.join(ROOT, "cozy")
 NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
               "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth",
               "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll", "look", "splashset",
-              "ednew", "edopen", "edsaveto", "edclose", "edtype", "edset", "edkeys", "edcmd", "edgo", "edselect", "edmap", "edbind", "edanswer", "edime", "edmapmenu", "edmapdialog", "edown", "layout", "panekey",
+              "ednew", "edopen", "edsaveto", "edclose", "edtype", "edset", "edkeys", "edcmd", "edgo", "edselect", "edmap", "edbind", "edanswer", "edime", "edmapmenu", "edmapdialog", "edown", "layout", "panekey", "prefs", "monoface",
               "edbartype", "edbarwith", "edbarkeys", "edbarwithkeys", "edbarall"}   # the #! lines that act and check nothing
 failures = []
 
@@ -260,6 +262,55 @@ def window_sessions():
     print(f"gui: a layout chosen is kept: the editor below the console ({verdict or 'no verdict'}), the console alone ({verdict2 or 'no verdict'})")
     if not failures: shutil.rmtree(d, ignore_errors=True)
 
+def prefs_sessions():
+    """Preferences (0.2.18). COZY_GUI_ONLY=prefs runs these and nothing else."""
+    d, h = scratch()
+    verdict, _, _ = window("prefs.txt", d, h)
+    print(f"gui: prefs.txt: {verdict or 'no verdict'}")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+    # what Preferences sets is kept: the next session has it, and shows it in the dialog;
+    # with "open again the files that were open" unticked, they are not
+    d, h = scratch()
+    open(os.path.join(d, "a.cz"), "w").write("let a = 1\n")
+    one = os.path.join(d, "one.txt"); two = os.path.join(d, "two.txt")
+    open(one, "w").write("#! edopen a.cz\n#! shortcut Ctrl+,\n#! prefs set theme dark\n#! prefs set size 13\n#! prefs set keymap microemacs\n#! prefs set indent 3\n"
+                         "#! prefs set numbers no\n#! prefs set cover no\n#! prefs ok\n#! lookis dark\n#! ednumbers no\n")
+    open(two, "w").write("#! lookis dark\n#! monois 13\n#! edmapis microemacs\n#! ednumbers no\n#! splashwanted no\n#! edtab 1 a.cz\n#! shortcut Ctrl+,\n#! prefsnote cozy-qt.ini\n"
+                         "#! prefsis theme dark\n#! prefsis size 13\n#! prefsis keymap microemacs\n#! prefsis indent 3\n#! prefsis numbers no\n#! prefsis cover no\n"
+                         "#! prefsis reopen yes\n#! prefs set reopen no\n#! prefs ok\n#! edset if a then\n#! edgo 1 10\n#! edtype \\nb\n#! edline 2    b\n")
+    window(one, d, h, ["--persist"])
+    verdict, _, _ = window(two, d, h, ["--persist"])
+    ini = os.path.join(h, "cozy-config", "cozy", "cozy-qt.ini")
+    kept = open(ini).read() if os.path.exists(ini) else ""
+    for line in ("indent=3", "numbers=false", "reopen=false", "theme=dark"):
+        if line not in kept: fail(f"Preferences: the settings file has no {line!r}")
+    if "fontSize=13" not in kept: fail(f"Preferences: the settings file has no fontSize=13")
+    open(two, "w").write("#! edtab 1 untitled-1\n#! edcount 1 1\n#! shortcut Ctrl+,\n#! prefsis reopen no\n#! prefs defaults\n#! prefs ok\n#! lookis cozy\n#! ednumbers yes\n")
+    verdict2, _, _ = window(two, d, h, ["--persist"])
+    kept = open(ini).read() if os.path.exists(ini) else ""
+    if "fontFamily" in kept or "fontSize" in kept:                     # the defaults are the system's font, not a copy of its name
+        fail(f"Preferences: after Restore Defaults the settings file still names a font: {[l for l in kept.split(chr(10)) if 'font' in l]}")
+    # a settings file written by hand: a step of indent out of range is brought into it
+    d4, h4 = scratch()
+    os.makedirs(os.path.join(h4, "cozy-config", "cozy"))
+    open(os.path.join(h4, "cozy-config", "cozy", "cozy-qt.ini"), "w").write("[editor]\nindent=40\nnumbers=false\n")
+    four = os.path.join(d4, "four.txt")
+    open(four, "w").write("#! ednumbers no\n#! edset if a then\n#! edgo 1 10\n#! edtype \\nb\n#! edline 2         b\n#! shortcut Ctrl+,\n#! prefsis indent 8\n#! prefsis numbers no\n#! prefsis reopen yes\n#! prefs set size 12\n#! prefs ok\n#! monois 12\n")
+    verdict3, _, _ = window(four, d4, h4, ["--persist"])
+    kept = open(os.path.join(h4, "cozy-config", "cozy", "cozy-qt.ini")).read()
+    if "fontSize=12" not in kept:                                      # a size alone, with the theme and the cover as they were, is kept too
+        fail(f"Preferences: a font size set alone is not in the settings file: {[l for l in kept.split(chr(10)) if 'font' in l]}")
+    print(f"gui: what Preferences sets is kept and shown again ({verdict or 'no verdict'}); files are opened again only if asked ({verdict2 or 'no verdict'}); "
+          f"a settings file written by hand is read ({verdict3 or 'no verdict'})")
+    if not failures: shutil.rmtree(d4, ignore_errors=True)
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+
+if os.environ.get("COZY_GUI_ONLY") == "prefs":
+    prefs_sessions()
+    if failures:
+        print(f"gui: {len(failures)} failure(s) in the sessions of Preferences"); sys.exit(1)
+    print("gui: the sessions of Preferences pass (COZY_GUI_ONLY=prefs: the rest was not run)"); sys.exit(0)
+
 if os.environ.get("COZY_GUI_ONLY") == "window":
     window_sessions()
     if failures:
@@ -410,6 +461,7 @@ if not failures: shutil.rmtree(d, ignore_errors=True)
 
 editor_sessions()
 window_sessions()
+prefs_sessions()
 
 # ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----
 d, h = scratch()

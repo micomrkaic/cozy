@@ -2501,7 +2501,12 @@ protected:
 class CodeEdit : public QPlainTextEdit {
     Q_OBJECT
 public:
-    enum { INDENT = 4 };
+    /* Two things every buffer has alike, set in Preferences: the step of an
+     * indent in spaces, and whether the lines are numbered. */
+    static inline int  INDENT  = 4;
+    static inline bool NUMBERS = true;
+    void optionsChanged() { layoutGutter(); }                 /* (a strip of no width is no strip) */
+    bool numbered() const { return viewportMargins().left() > 0; }     /* (for the test: is the strip there) */
     explicit CodeEdit(const KeyMap *map) : m_map(map)
     {
         setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -3005,6 +3010,7 @@ private:
 
     int gutterWidth() const
     {
+        if (!NUMBERS) return 0;
         int digits = 1;
         for (int n = qMax(1, blockCount()); n >= 10; n /= 10) digits++;
         return 12 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * qMax(3, digits);
@@ -3193,6 +3199,185 @@ private:
 
 /* ---- the pane: buffers in tabs, a line to type into under them (find,
  * replace, go to a line), and a line that says where you are ---- */
+/* ---- Preferences ----
+ * What the window keeps between sessions, in one place. Every setting here
+ * can also be changed where it lives (View, Editor); this is the list of
+ * them. The dialog holds values and says when they are wanted (Apply, OK);
+ * the window applies them, by the same functions its menus use. */
+static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;      /* the fixed-width font's size, in points */
+static constexpr int INDENT_MIN = 1, INDENT_MAX = 8;          /* a step of indent in the editor, in spaces */
+struct Prefs {
+    QString theme;                       /* as the settings keep it: system, light, dark, cozy, cozy-dusk */
+    QString fontFamily;
+    double  fontSize = 10;
+    bool    cover = true;
+    QString keyMap;                      /* notepad++, microemacs */
+    int     indent = 4;
+    bool    numbers = true;
+    bool    reopen = true;
+    QString layout;                      /* a layout to put on, or nothing: leave the panes where they are */
+};
+
+class PrefsDialog : public QDialog {
+    Q_OBJECT
+public:
+    PrefsDialog(const Prefs &now, const QStringList &layoutKeys, const QStringList &layoutLabels, const QString &where, QWidget *parent)
+        : QDialog(parent)
+    {
+        setWindowTitle(QStringLiteral("Preferences"));
+        m_theme = new QComboBox;
+        for (int i = 0; i < THEME_COUNT; i++) m_theme->addItem(QString::fromUtf8(THEME_NAME[i]), QString::fromLatin1(THEME_KEY[i]));
+        /* The fixed-width faces, and whichever face is in use (set() adds it if
+         * it is not one of them, so that the box never shows a face other than
+         * the one it was given: Qt's own box of fonts shows its first). */
+        m_font = new QComboBox;
+        for (const QString &f : QFontDatabase::families()) if (QFontDatabase::isFixedPitch(f) && !QFontDatabase::isPrivateFamily(f)) m_font->addItem(f);
+        m_size = new QDoubleSpinBox;
+        m_size->setRange(FONT_MIN, FONT_MAX);
+        m_size->setDecimals(1);
+        m_size->setSingleStep(1.0);
+        m_size->setSuffix(QStringLiteral(" pt"));
+        m_cover = new QCheckBox(QStringLiteral("Show the cover while the session starts"));
+        auto *look = new QWidget;
+        auto *lf = new QFormLayout(look);
+        lf->addRow(QStringLiteral("Theme"), m_theme);
+        lf->addRow(QStringLiteral("Fixed-width font"), m_font);
+        lf->addRow(QStringLiteral("Its size"), m_size);
+        lf->addRow(QString(), m_cover);
+        lf->addRow(QString(), note(QStringLiteral("The font is the console's, the editor's and the data grid's. Ctrl with + and - change its size from the keyboard.")));
+
+        m_map = new QComboBox;
+        m_map->addItem(QStringLiteral("Notepad++"), QStringLiteral("notepad++"));
+        m_map->addItem(QStringLiteral("MicroEMACS"), QStringLiteral("microemacs"));
+        m_indent = new QSpinBox;
+        m_indent->setRange(INDENT_MIN, INDENT_MAX);
+        m_indent->setSuffix(QStringLiteral(" spaces"));
+        m_numbers = new QCheckBox(QStringLiteral("Number the lines"));
+        m_reopen = new QCheckBox(QStringLiteral("Open again the files that were open"));
+        auto *ed = new QWidget;
+        auto *ef = new QFormLayout(ed);
+        ef->addRow(QStringLiteral("Key map"), m_map);
+        ef->addRow(QStringLiteral("A step of indent"), m_indent);
+        ef->addRow(QString(), m_numbers);
+        ef->addRow(QString(), m_reopen);
+        ef->addRow(QString(), note(QStringLiteral("Each key map keeps the keys you changed in it. Single keys are changed in Editor, Keys.")));
+
+        m_layout = new QComboBox;
+        m_layout->addItem(QStringLiteral("As the panes are now"), QString());
+        for (int i = 0; i < layoutKeys.size(); i++) m_layout->addItem(QString(layoutLabels.value(i)).remove(QChar('&')), layoutKeys.at(i));
+        auto *win = new QWidget;
+        auto *wf = new QFormLayout(win);
+        wf->addRow(QStringLiteral("Layout"), m_layout);
+        wf->addRow(QString(), note(QStringLiteral("A layout is a place to start from: any pane can be dragged by its title to another side of the console, "
+                                                  "and the window remembers where. Ctrl+0 goes to the console, Ctrl+1 to Ctrl+7 to the panes (View).")));
+
+        m_tabs = new QTabWidget;
+        m_tabs->addTab(look, QStringLiteral("Look"));
+        m_tabs->addTab(ed, QStringLiteral("Editor"));
+        m_tabs->addTab(win, QStringLiteral("Window"));
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply | QDialogButtonBox::RestoreDefaults);
+        connect(box, &QDialogButtonBox::accepted, this, [this] { emit wanted(); accept(); });
+        connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(box->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] { apply(); });
+        connect(box->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] { emit defaultsWanted(); });
+        auto *lay = new QVBoxLayout(this);
+        lay->addWidget(m_tabs);
+        lay->addWidget(note(where));
+        lay->addWidget(box);
+        set(now);
+    }
+
+    /* what the dialog shows */
+    Prefs prefs() const
+    {
+        Prefs p;
+        p.theme = m_theme->currentData().toString();
+        p.fontFamily = m_font->currentText();
+        p.fontSize = m_size->value();
+        p.cover = m_cover->isChecked();
+        p.keyMap = m_map->currentData().toString();
+        p.indent = m_indent->value();
+        p.numbers = m_numbers->isChecked();
+        p.reopen = m_reopen->isChecked();
+        p.layout = m_layout->currentData().toString();
+        return p;
+    }
+    void set(const Prefs &p)
+    {
+        choose(m_theme, p.theme);
+        if (m_font->findText(p.fontFamily) < 0) m_font->addItem(p.fontFamily);
+        m_font->setCurrentText(p.fontFamily);
+        m_size->setValue(p.fontSize);
+        m_cover->setChecked(p.cover);
+        choose(m_map, p.keyMap);
+        m_indent->setValue(p.indent);
+        m_numbers->setChecked(p.numbers);
+        m_reopen->setChecked(p.reopen);
+        choose(m_layout, p.layout);
+    }
+    /* Apply: the values are wanted now, and the dialog stays. A layout is put
+     * on once: the box goes back to "as the panes are now", or the next Apply
+     * would undo whatever was dragged since. */
+    void apply() { emit wanted(); choose(m_layout, QString()); }
+
+    /* ---- for the test: a field by its name, set as the mouse would and read back ---- */
+    bool setField(const QString &name, const QString &value)
+    {
+        if (name == QStringLiteral("theme")) return choose(m_theme, value);
+        if (name == QStringLiteral("keymap")) return choose(m_map, value);
+        if (name == QStringLiteral("layout")) return choose(m_layout, value == QStringLiteral("asis") ? QString() : value);
+        if (name == QStringLiteral("font")) { const int i = m_font->findText(value); if (i >= 0) m_font->setCurrentIndex(i); return i >= 0; }
+        if (name == QStringLiteral("size")) { m_size->setValue(value.toDouble()); return true; }
+        if (name == QStringLiteral("indent")) { m_indent->setValue(value.toInt()); return true; }
+        QCheckBox *b = name == QStringLiteral("cover") ? m_cover : name == QStringLiteral("numbers") ? m_numbers : name == QStringLiteral("reopen") ? m_reopen : nullptr;
+        if (b) b->setChecked(value == QStringLiteral("yes"));
+        return b != nullptr;
+    }
+    QString field(const QString &name) const
+    {
+        const Prefs p = prefs();
+        if (name == QStringLiteral("theme")) return p.theme;
+        if (name == QStringLiteral("keymap")) return p.keyMap;
+        if (name == QStringLiteral("layout")) return p.layout.isEmpty() ? QStringLiteral("asis") : p.layout;
+        if (name == QStringLiteral("font")) return p.fontFamily;
+        if (name == QStringLiteral("size")) return QString::number(p.fontSize);
+        if (name == QStringLiteral("indent")) return QString::number(p.indent);
+        if (name == QStringLiteral("cover")) return p.cover ? QStringLiteral("yes") : QStringLiteral("no");
+        if (name == QStringLiteral("numbers")) return p.numbers ? QStringLiteral("yes") : QStringLiteral("no");
+        if (name == QStringLiteral("reopen")) return p.reopen ? QStringLiteral("yes") : QStringLiteral("no");
+        return QStringLiteral("(no such field)");
+    }
+    QStringList faces() const { QStringList f; for (int i = 0; i < m_font->count(); i++) f.append(m_font->itemText(i)); return f; }
+    QStringList pages() const { QStringList t; for (int i = 0; i < m_tabs->count(); i++) t.append(m_tabs->tabText(i)); return t; }
+
+signals:
+    void wanted();                       /* Apply or OK: prefs() is to be put on */
+    void defaultsWanted();               /* the window knows what they are */
+
+private:
+    static QLabel *note(const QString &text)
+    {
+        auto *l = new QLabel(text);
+        l->setWordWrap(true);
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        QFont f = l->font();
+        f.setPointSizeF(f.pointSizeF() > 0 ? f.pointSizeF() * 0.9 : 9);
+        l->setFont(f);
+        return l;
+    }
+    static bool choose(QComboBox *box, const QString &data)
+    {
+        const int i = box->findData(data);
+        if (i >= 0) box->setCurrentIndex(i);
+        return i >= 0;
+    }
+    QTabWidget     *m_tabs{};
+    QComboBox      *m_theme{}, *m_font{}, *m_map{}, *m_layout{};
+    QDoubleSpinBox *m_size{};
+    QSpinBox       *m_indent{};
+    QCheckBox      *m_cover{}, *m_numbers{}, *m_reopen{};
+};
+
 class EditorPane : public QWidget {
     Q_OBJECT
 public:
@@ -3246,7 +3431,15 @@ public:
         m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         m_colors = edColorsFor(palette());
         loadKeys();
-        if (m_persist) {                         /* the files that were open, and the one that was in front */
+        if (m_persist) {
+            QSettings st;
+            m_opt.indent  = qBound(INDENT_MIN, st.value(QStringLiteral("editor/indent"), 4).toInt(), INDENT_MAX);
+            m_opt.numbers = st.value(QStringLiteral("editor/numbers"), true).toBool();
+            m_opt.reopen  = st.value(QStringLiteral("editor/reopen"), true).toBool();
+        }
+        CodeEdit::INDENT = m_opt.indent;
+        CodeEdit::NUMBERS = m_opt.numbers;
+        if (m_persist && m_opt.reopen) {         /* the files that were open, and the one that was in front */
             QSettings st;
             const QStringList files = st.value(QStringLiteral("editor/files")).toStringList();
             const QString front = st.value(QStringLiteral("editor/front")).toString();
@@ -3347,6 +3540,23 @@ public:
         note(QStringLiteral("wrote %1").arg(full));
         return true;
     }
+    /* What Preferences sets for the editor: the step of an indent, numbered
+     * lines, and whether the files that were open are opened again. */
+    struct Options { int indent = 4; bool numbers = true; bool reopen = true; };
+    Options options() const { return m_opt; }
+    void setOptions(Options o)
+    {
+        m_opt = o;
+        CodeEdit::INDENT = o.indent;
+        CodeEdit::NUMBERS = o.numbers;
+        for (int i = 0; i < m_tabs->count(); i++) at(i)->optionsChanged();
+        if (!m_persist) return;
+        QSettings st;
+        st.setValue(QStringLiteral("editor/indent"), o.indent);
+        st.setValue(QStringLiteral("editor/numbers"), o.numbers);
+        st.setValue(QStringLiteral("editor/reopen"), o.reopen);
+    }
+
     /* What is to become of a buffer with changes: 's' save it, 'd' let them
      * go, 'c' stay. The window asks with a box; a test answers from its
      * script (edanswer); with neither there is nobody to ask. */
@@ -3751,6 +3961,7 @@ private:
 
     const bool    m_persist, m_dialogs;
     bool          m_busy = false;
+    Options       m_opt;
     QStringList   m_scratch;             /* files written to run buffers that have no file */
     QTabWidget   *m_tabs{};
     QWidget      *m_bar{};
@@ -3949,6 +4160,11 @@ public:
         auto *file = menuBar()->addMenu(QStringLiteral("&File"));
         file->addAction(aRun);
         file->addAction(aCd);
+        file->addSeparator();
+        QAction *aPrefs = file->addAction(QStringLiteral("&Preferences\u2026"));
+        aPrefs->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
+        aPrefs->setMenuRole(QAction::PreferencesRole);       /* (a Mac puts it where its users look for it) */
+        connect(aPrefs, &QAction::triggered, this, [this] { showPrefs(); });
         file->addSeparator();
         QAction *aQuit = file->addAction(QStringLiteral("&Quit"));
         aQuit->setShortcut(QKeySequence::Quit);
@@ -4166,6 +4382,60 @@ public:
         } else if (which == LAYOUT_CONSOLE) {
             for (int i = 1; i < PANE_COUNT; i++) paneDock(i)->hide();
         }
+    }
+
+    /* ---- Preferences ---- */
+    static double pointsOf(const QFont &f) { return f.pointSizeF() > 0 ? f.pointSizeF() : QFontInfo(f).pointSizeF(); }     /* (a font given in pixels has no points of its own) */
+    Prefs prefsNow() const
+    {
+        Prefs p;
+        p.theme = QString::fromLatin1(THEME_KEY[m_theme]);
+        p.fontFamily = QFontInfo(m_mono).family();
+        p.fontSize = pointsOf(m_mono);
+        p.cover = m_splashWanted;
+        p.keyMap = m_editor->keys().preset();
+        const EditorPane::Options o = m_editor->options();
+        p.indent = o.indent; p.numbers = o.numbers; p.reopen = o.reopen;
+        return p;                                /* (no layout: the panes stay where they are unless one is asked for) */
+    }
+    /* the window as it comes to someone who has set nothing */
+    Prefs prefsDefault() const
+    {
+        Prefs p;
+        p.theme = QStringLiteral("cozy");
+        p.fontFamily = QFontInfo(m_defaultMono).family();
+        p.fontSize = pointsOf(m_defaultMono);
+        p.keyMap = QStringLiteral("notepad++");
+        p.layout = QString::fromLatin1(LAYOUT_KEY[LAYOUT_BESIDE]);
+        return p;
+    }
+    /* Each value goes where its own menu item would have put it, and is kept as that item keeps it. */
+    void applyPrefs(const Prefs &p)
+    {
+        const Prefs def = prefsDefault();
+        if (p.fontFamily == def.fontFamily && qFuzzyCompare(p.fontSize, def.fontSize)) m_mono = m_defaultMono;     /* (so that "the default" stays the system's, whatever that becomes) */
+        else { m_mono.setFamily(p.fontFamily); m_mono.setPointSizeF(p.fontSize); }
+        m_splashAct->setChecked(p.cover);        /* (the View menu's item: it keeps the choice itself) */
+        applyTheme(themeOf(p.theme));            /* (which lays the fonts again, a new theme or not) */
+        saveLook();                              /* (a font alone is kept by nothing above) */
+        KeyMap m = m_editor->keys();
+        m.setPreset(p.keyMap);
+        m_editor->setKeys(m);
+        m_editor->setOptions({ p.indent, p.numbers, p.reopen });
+        for (int i = 0; i < LAYOUT_COUNT; i++) if (p.layout == QLatin1String(LAYOUT_KEY[i])) applyLayout(i);
+    }
+    void showPrefs()
+    {
+        if (m_prefs) { m_prefs->activateWindow(); return; }       /* one dialog: asked for again, it is the one that is open */
+        QStringList keys, labels;
+        for (int i = 0; i < LAYOUT_COUNT; i++) { keys.append(QString::fromLatin1(LAYOUT_KEY[i])); labels.append(QString::fromLatin1(LAYOUT_LABEL[i])); }
+        const QString where = m_persist ? QStringLiteral("Kept in %1").arg(QDir::toNativeSeparators(QSettings().fileName()))
+                                        : QStringLiteral("This session keeps nothing (a test).");
+        m_prefs = new PrefsDialog(prefsNow(), keys, labels, where, this);
+        m_prefs->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_prefs, &PrefsDialog::wanted, this, [this] { applyPrefs(m_prefs->prefs()); });
+        connect(m_prefs, &PrefsDialog::defaultsWanted, this, [this] { m_prefs->set(prefsDefault()); });
+        m_prefs->show();
     }
 
     /* ---- the editor ---- */
@@ -4458,7 +4728,6 @@ private slots:
 
 private:
     static constexpr int    LAYOUT_VERSION = 4;      /* 2: the Docs pane (0.2.12); 3: Packages (0.2.13); 4: the editor (0.2.15) */
-    static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;
     static constexpr int    SPLASH_MS = 1500;
 
     QDockWidget *makeDock(const QString &title, QWidget *w, const char *key)
@@ -5002,6 +5271,70 @@ private:
                 took = ev.isAccepted();
             }
             check(a.size() == 3 && took == (a.at(2) == QStringLiteral("yes")), QStringLiteral("%1 %2 %3").arg(a.value(0), took ? "takes" : "leaves", a.value(1)));
+        } else if (verb == QStringLiteral("prefs")) {            /* #! prefs set FIELD VALUE | apply | ok | cancel | defaults: the dialog's widgets and buttons */
+            const QString what = rest.section(QChar(' '), 0, 0);
+            if (!m_prefs) { fail(QStringLiteral("prefs %1: the dialog is not open").arg(what)); return; }
+            auto press = [this](QDialogButtonBox::StandardButton b) { m_prefs->findChild<QDialogButtonBox *>()->button(b)->click(); };
+            if (what == QStringLiteral("page")) {
+                auto *tabs = m_prefs->findChild<QTabWidget *>();
+                for (int i = 0; i < tabs->count(); i++) if (tabs->tabText(i) == rest.section(QChar(' '), 1)) tabs->setCurrentIndex(i);
+            } else if (rest == QStringLiteral("set font other")) {   /* a face of the box that is not the one in use, if it has two; monofacekept then asks for it */
+                m_testFace = m_prefs->field(QStringLiteral("font"));
+                for (const QString &f : m_prefs->faces()) if (f != m_testFace) { m_testFace = f; break; }
+                m_prefs->setField(QStringLiteral("font"), m_testFace);
+            } else if (what == QStringLiteral("set")) {
+                if (!m_prefs->setField(rest.section(QChar(' '), 1, 1), rest.section(QChar(' '), 2))) fail(QStringLiteral("prefs: cannot set %1").arg(rest.section(QChar(' '), 1)));
+            } else if (what == QStringLiteral("apply")) press(QDialogButtonBox::Apply);
+            else if (what == QStringLiteral("ok")) press(QDialogButtonBox::Ok);
+            else if (what == QStringLiteral("cancel")) press(QDialogButtonBox::Cancel);
+            else if (what == QStringLiteral("defaults")) press(QDialogButtonBox::RestoreDefaults);
+            else if (what == QStringLiteral("shot")) { QDir().mkpath(m_testDir); m_prefs->grab().save(m_testDir + QChar('/') + rest.section(QChar(' '), 1)); }
+            else fail(QStringLiteral("prefs: no such thing to do as %1").arg(what));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);     /* (a dialog closed is gone before the next line asks) */
+            QCoreApplication::processEvents();
+        } else if (verb == QStringLiteral("prefsis")) {          /* #! prefsis FIELD VALUE: what the dialog shows */
+            const QString got = m_prefs ? m_prefs->field(rest.section(QChar(' '), 0, 0)) : QStringLiteral("(the dialog is not open)");
+            QString want = rest.section(QChar(' '), 1);
+            if (rest == QStringLiteral("size default")) want = QString::number(prefsDefault().fontSize);
+            check(got == want, QStringLiteral("Preferences shows %1 = %2, wanted %3").arg(rest.section(QChar(' '), 0, 0), got, rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("prefsfonts")) {       /* #! prefsfonts N: the box of faces lists fixed-width ones, and N that are not (the face in use, when it is not one) */
+            QStringList wide;
+            if (m_prefs) for (const QString &f : m_prefs->faces()) if (!QFontDatabase::isFixedPitch(f)) wide.append(f);
+            const bool inUse = wide.isEmpty() || (wide.size() == 1 && wide.at(0) == m_prefs->field(QStringLiteral("font")));
+            const QStringList faces = m_prefs ? m_prefs->faces() : QStringList();
+            const int twice = int(faces.size() - QSet<QString>(faces.cbegin(), faces.cend()).size());
+            check(m_prefs && wide.size() == rest.toInt() && inUse && twice == 0,
+                  QStringLiteral("the box of faces lists %1 that are not fixed-width: %2; and %3 twice").arg(wide.size()).arg(wide.mid(0, 5).join(QStringLiteral(", "))).arg(twice));
+        } else if (verb == QStringLiteral("prefsfaceis")) {      /* the box shows the face monoface or "set font other" left */
+            check(m_prefs && m_prefs->field(QStringLiteral("font")) == m_testFace, QStringLiteral("the box of faces shows %1, wanted %2").arg(m_prefs ? m_prefs->field(QStringLiteral("font")) : QString(), m_testFace));
+        } else if (verb == QStringLiteral("prefsrole")) {        /* the item is marked as the application's Preferences (a Mac moves it by that mark) */
+            bool marked = false;
+            for (const QAction *a : findChildren<QAction *>()) if (a->shortcut() == QKeySequence(QStringLiteral("Ctrl+,"))) marked = a->menuRole() == QAction::PreferencesRole;
+            check(marked, QStringLiteral("the item on Ctrl+, is not marked as Preferences"));
+        } else if (verb == QStringLiteral("prefsnote")) {        /* #! prefsnote TEXT: one of the dialog's notes has this in it */
+            bool found = false;
+            QStringList notes;
+            if (m_prefs) for (const QLabel *l : m_prefs->findChildren<QLabel *>()) { notes.append(l->text()); found = found || l->text().contains(rest); }
+            check(found, QStringLiteral("Preferences says: %1; wanted \"%2\" in it").arg(notes.join(QStringLiteral(" | ")), rest));
+        } else if (verb == QStringLiteral("prefsopen")) {        /* #! prefsopen yes|no [PAGE, PAGE]: is the dialog there, and its pages */
+            int shown = 0;
+            for (const PrefsDialog *d : findChildren<PrefsDialog *>()) if (d->isVisible()) shown++;
+            const bool open = m_prefs && m_prefs->isVisible() && shown == 1;      /* (one, however often it was asked for) */
+            const QString pages = m_prefs ? m_prefs->pages().join(QStringLiteral(", ")) : QString();
+            const QString want = rest.section(QChar(' '), 1);
+            check(open == (rest.section(QChar(' '), 0, 0) == QStringLiteral("yes")) && (want.isEmpty() || want == pages),
+                  QStringLiteral("Preferences is %1%2").arg(open ? "open" : "not open", pages.isEmpty() ? QString() : QStringLiteral(", with the pages ") + pages));
+        } else if (verb == QStringLiteral("monoface")) {         /* #! monoface serif: the console's face, set as View, Console font would set it */
+            m_mono.setFamily(rest);
+            applyMono();
+            m_testFace = QFontInfo(m_mono).family();
+        } else if (verb == QStringLiteral("monofacekept")) {     /* the face is the one monoface left */
+            check(QFontInfo(m_mono).family() == m_testFace, QStringLiteral("the console's face is %1; it was %2").arg(QFontInfo(m_mono).family(), m_testFace));
+        } else if (verb == QStringLiteral("monois")) {           /* #! monois SIZE: the fixed-width font's size, in the console and in the editor */
+            /* ("default" is the system's fixed-width size, which is not one number: 9 on this Linux, larger on a Mac) */
+            const double c = QFontInfo(m_console->font()).pointSizeF(), e = QFontInfo(m_editor->current()->font()).pointSizeF();
+            const double want = rest == QStringLiteral("default") ? prefsDefault().fontSize : rest.toDouble();
+            check(qAbs(c - want) < 0.26 && qAbs(e - want) < 0.26, QStringLiteral("the console is set in %1 pt and the editor in %2, wanted %3 (%4)").arg(c).arg(e).arg(rest).arg(want));
         } else if (verb == QStringLiteral("layout")) {           /* #! layout below: the Layout menu's item, chosen */
             const auto acts = findChildren<QAction *>();
             for (QAction *a : acts) if (a->data().toString() == QStringLiteral("layout:") + rest) a->trigger();
@@ -5338,6 +5671,9 @@ private:
         } else if (verb == QStringLiteral("edcount")) {          /* #! edcount BUFFERS CURRENT */
             const QString got = QStringLiteral("%1 %2").arg(m_editor->count()).arg(m_editor->currentIndex() + 1);
             check(got == rest, QStringLiteral("%1 buffers, the current one is number %2; wanted %3").arg(m_editor->count()).arg(m_editor->currentIndex() + 1).arg(rest));
+        } else if (verb == QStringLiteral("ednumbers")) {        /* #! ednumbers yes|no: is there a strip of line numbers */
+            const bool on = e->numbered();
+            check(on == (rest == QStringLiteral("yes")), QStringLiteral("the editor's lines are %1").arg(on ? "numbered" : "not numbered"));
         } else if (verb == QStringLiteral("edmapmenuis")) {      /* the map the Editor menu shows as chosen */
             QString got = QStringLiteral("none");
             for (int i = 0; i < 2; i++) if (m_mapActs[i] && m_mapActs[i]->isChecked()) got = KeyMap::presets().value(i);
@@ -5421,6 +5757,7 @@ private:
     PackagesPane   *m_pkgs{};
     EditorPane     *m_editor{};
     QDockWidget    *m_editorDock{}, *m_wsDock{}, *m_histDock{};
+    QPointer<PrefsDialog> m_prefs;          /* open, or not */
     QAction        *m_mapActs[2]{};         /* Editor, Key map: one for each of KeyMap::presets() */
     QMenu          *m_edMenu{};
     bool            m_editorSized = false;
@@ -5449,7 +5786,7 @@ private:
     int             m_scriptAt = 0, m_checks = 0, m_failures = 0, m_testBreakMs = 0, m_testCloseMs = 0, m_quitCode = -1;
     bool            m_testBreakArmed = false;
     QStringList     m_testBusy;
-    QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy, m_testKeysNote, m_testEdBusy;
+    QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy, m_testKeysNote, m_testEdBusy, m_testFace;
     QStringList     m_testAsked;
     bool            m_testFontSaid = false;
     QString         m_stream, m_testDir;

@@ -1,0 +1,161 @@
+#! prefsopen no
+#! menukey Ctrl+, Preferences…
+#! prefsrole
+#! shortcut Ctrl+,
+#! prefsopen yes Look, Editor, Window
+#! prefsnote This session keeps nothing
+#! prefsfonts 0
+#! prefsnote Single keys are changed in Editor, Keys
+#! prefsis theme system
+#! prefsis cover yes
+#! prefsis keymap notepad++
+#! prefsis indent 4
+#! prefsis numbers yes
+#! prefsis reopen yes
+#! prefsis layout asis
+#! prefs set theme cozy-dusk
+#! lookis system
+#! prefs apply
+#! lookis cozy-dusk
+#! prefsopen yes
+#! prefs set theme dark
+#! prefs cancel
+#! prefsopen no
+#! lookis cozy-dusk
+#! shortcut Ctrl+,
+#! prefsis theme cozy-dusk
+#! prefs set size 14
+#! prefs set cover no
+#! prefs set keymap microemacs
+#! prefs set indent 2
+#! prefs set numbers no
+#! prefs set layout below
+#! monois default
+#! edmapis notepad++
+#! ednumbers yes
+#! where editor right beside
+#! splashwanted yes
+#! prefs ok
+#! prefsopen no
+#! monois 14
+#! splashwanted no
+#! edmapis microemacs
+#! edmapmenuis microemacs
+#! ednumbers no
+#! ednew
+#! ednumbers no
+#! where editor bottom below
+#! lookis cozy-dusk
+#! edset for i = 1:2 do
+#! edgo 1 15
+#! edtype \nx\nend
+#! edtext for i = 1:2 do\n  x\nend
+#! edgo 2 1
+#! edkeys Tab
+#! edline 2     x
+#! edcmd indent
+#! edline 2       x
+#! edcmd unindent
+#! edline 2     x
+#! edcmd unindent
+#! edline 2   x
+#! edcmd unindent
+#! edline 2 x
+#! edselect 2 1 3 2
+#! edcmd indent
+#! edline 2   x
+#! edline 3   end
+#! edcmd unindent
+#! edline 2 x
+#! edline 3 end
+#! shortcut Ctrl+,
+#! prefsis size 14
+#! prefsis cover no
+#! prefsis keymap microemacs
+#! prefsis indent 2
+#! prefsis numbers no
+#! prefsis layout asis
+#! prefs set layout above
+#! prefs apply
+#! where editor top above
+#! prefsis layout asis
+#! layout beside
+#! prefs apply
+#! where editor right beside
+#! edbind help = F6
+#! prefs defaults
+#! prefsis theme cozy
+#! prefsis size default
+#! prefsis cover yes
+#! prefsis keymap notepad++
+#! prefsis indent 4
+#! prefsis numbers yes
+#! prefsis reopen yes
+#! prefsis layout beside
+#! lookis cozy-dusk
+#! monois 14
+#! prefs ok
+#! lookis cozy
+#! monois default
+#! splashwanted yes
+#! edmapis notepad++
+#! edkeysof help F1
+#! edmap microemacs
+#! edkeysof help F6
+#! edown
+#! edmap notepad++
+#! ednumbers yes
+#! edcmd next-buffer
+#! ednumbers yes
+#! where editor right beside
+#! edset if a then
+#! edgo 1 10
+#! edtype \nb
+#! edline 2     b
+#! monoface serif
+#! shortcut Ctrl+,
+#! prefsfaceis
+#! prefsfonts 1
+#! prefs set size 11
+#! prefs ok
+#! monofacekept
+#! monois 11
+#! shortcut Ctrl+,
+#! prefsfaceis
+#! prefs set font other
+#! prefs defaults
+#! prefs set size 11
+#! prefs set font other
+#! prefs ok
+#! monofacekept
+#! monois 11
+#! shortcut Ctrl+,
+#! prefsfaceis
+#! prefsfonts 0
+#! prefs cancel
+#! shortcut Ctrl+,
+#! prefs defaults
+#! prefs ok
+#! monois default
+#! shortcut Ctrl+,
+#! shortcut Ctrl+,
+#! prefsopen yes
+#! ednumbers yes
+#! prefs set numbers no
+#! prefs apply
+#! ednumbers no
+#! prefs set numbers yes
+#! prefs apply
+#! ednumbers yes
+#! prefs set indent 99
+#! prefsis indent 8
+#! prefs set indent 0
+#! prefsis indent 1
+#! prefs set size 2
+#! prefsis size 6
+#! prefs set size 99
+#! prefsis size 48
+#! prefs cancel
+#! shortcuts
+let a = 1
+#! ws a int = 1
