@@ -964,17 +964,7 @@ public:
     {
         pos = qBound(0, pos, qMax(0, document()->characterCount() - 1));
         const QTextBlock b = document()->findBlock(pos);
-        QRectF box = document()->documentLayout()->blockBoundingRect(b);         /* (lays the document out as far as this) */
-        if (b.layout()->lineCount() == 0 && b.length() > 1) {
-            /* The block has a place and no lines: its layout was thrown away
-             * and not made again (seen on macOS, Qt 6.12, by the probe below:
-             * "box h 0, 0 lines", and every block after it a few pixels tall).
-             * A place taken from that is not a place. Lay the whole document
-             * out afresh, and ask again. */
-            document()->markContentsDirty(0, document()->characterCount());
-            (void)document()->documentLayout()->documentSize();
-            box = document()->documentLayout()->blockBoundingRect(b);
-        }
+        const QRectF box = document()->documentLayout()->blockBoundingRect(b);
         const QTextLayout *lay = b.layout();
         const QTextLine line = lay->lineForTextPosition(pos - b.position());
         const qreal y = box.top() - lay->boundingRect().top() + (line.isValid() ? line.y() : 0);
