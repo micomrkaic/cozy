@@ -959,11 +959,7 @@ public:
     int pageStep() const { return qMax(lineStep(), viewport()->height() - lineStep()); }
     void scrollBy(int px) { verticalScrollBar()->setValue(verticalScrollBar()->value() + px); }
     /* Bring this place in the text to the top of the view: the top of the
-     * LINE it is in, taken from the layout. (It was the top of the cursor's
-     * rectangle there, which is drawn for the font under the cursor: in a
-     * heading that has code in it, "The window: `cozy --cute`", the line is
-     * as tall as its tallest font, and on macOS the cursor's top was far
-     * enough below the line's that the heading went off the top.) */
+     * line it is in, as the layout has it. */
     void toPosition(int pos)
     {
         pos = qBound(0, pos, qMax(0, document()->characterCount() - 1));
@@ -1263,6 +1259,31 @@ public:
     int pageStep() const { return m_view->pageStep(); }
     int lineStep() const { return m_view->lineStep(); }
     QString topLine() const { return m_view->cursorForPosition(QPoint(6, 6)).block().text(); }
+    /* For a failure on a platform that cannot be looked at (macOS is CI's):
+     * where the view stands, where the layout puts the first heading that
+     * holds this text, and what the hit test finds down the left edge. */
+    QString probe(const QString &text) const
+    {
+        QString out = QStringLiteral("[scroll %1 of %2, view %3x%4").arg(at()).arg(bottom()).arg(m_view->viewport()->width()).arg(m_view->viewport()->height());
+        for (const Head &h : m_heads) {
+            if (!h.text.contains(text)) continue;
+            const QTextBlock b = m_view->document()->findBlock(h.pos);
+            const QRectF box = m_view->document()->documentLayout()->blockBoundingRect(b);
+            const QTextLayout *lay = b.layout();
+            QTextCursor c(m_view->document());
+            c.setPosition(h.pos);
+            const QRect cr = m_view->cursorRect(c);
+            out += QStringLiteral("; heading at %1: box y %2 h %3, layout pos y %4, bounding top %5, %6 lines, line0 y %7 h %8, margins %9/%10, cursor rect y %11 h %12")
+                       .arg(h.pos).arg(box.top()).arg(box.height()).arg(lay->position().y()).arg(lay->boundingRect().top()).arg(lay->lineCount())
+                       .arg(lay->lineCount() ? lay->lineAt(0).y() : -1).arg(lay->lineCount() ? lay->lineAt(0).height() : -1)
+                       .arg(b.blockFormat().topMargin()).arg(b.blockFormat().bottomMargin()).arg(cr.top()).arg(cr.height());
+            break;
+        }
+        out += QStringLiteral("; hit");
+        for (int y : { 0, 3, 6, 10, 16, 24, 40 })
+            out += QStringLiteral(" y%1=\"%2\"").arg(y).arg(m_view->cursorForPosition(QPoint(6, y)).block().text().left(14));
+        return out + QChar(']');
+    }
     int headings() const { return int(m_heads.size()); }
     int tocItems() const { int n = 0; for (QTreeWidgetItemIterator it(m_toc); *it; ++it) n++; return n; }
     bool tocOffered() const { return m_tocBtn->isEnabled(); }
@@ -2411,7 +2432,7 @@ private:
             const bool has = m_docs->status().contains(rest);
             check(has == (verb == QStringLiteral("docstatus")), QStringLiteral("the pager's line reads \"%1\", %2 \"%3\"").arg(m_docs->status(), has ? "which holds" : "without", rest));
         } else if (verb == QStringLiteral("doctop")) {           /* the line at the top of the view */
-            check(m_docs->topLine().contains(rest), QStringLiteral("the top line reads \"%1\", wanted \"%2\" in it").arg(m_docs->topLine(), rest));
+            check(m_docs->topLine().contains(rest), QStringLiteral("the top line reads \"%1\", wanted \"%2\" in it %3").arg(m_docs->topLine().left(60), rest, m_docs->probe(rest)));
         } else if (verb == QStringLiteral("docgo")) {            /* click a heading in the contents */
             check(m_docs->goHeading(rest), QStringLiteral("the contents have no heading \"%1\"").arg(rest));
         } else if (verb == QStringLiteral("doclink")) {          /* click a link */
