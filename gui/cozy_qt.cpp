@@ -964,7 +964,17 @@ public:
     {
         pos = qBound(0, pos, qMax(0, document()->characterCount() - 1));
         const QTextBlock b = document()->findBlock(pos);
-        const QRectF box = document()->documentLayout()->blockBoundingRect(b);   /* (lays the document out as far as this) */
+        QRectF box = document()->documentLayout()->blockBoundingRect(b);         /* (lays the document out as far as this) */
+        if (b.layout()->lineCount() == 0 && b.length() > 1) {
+            /* The block has a place and no lines: its layout was thrown away
+             * and not made again (seen on macOS, Qt 6.12, by the probe below:
+             * "box h 0, 0 lines", and every block after it a few pixels tall).
+             * A place taken from that is not a place. Lay the whole document
+             * out afresh, and ask again. */
+            document()->markContentsDirty(0, document()->characterCount());
+            (void)document()->documentLayout()->documentSize();
+            box = document()->documentLayout()->blockBoundingRect(b);
+        }
         const QTextLayout *lay = b.layout();
         const QTextLine line = lay->lineForTextPosition(pos - b.position());
         const qreal y = box.top() - lay->boundingRect().top() + (line.isValid() ? line.y() : 0);
@@ -1264,7 +1274,12 @@ public:
      * holds this text, and what the hit test finds down the left edge. */
     QString probe(const QString &text) const
     {
-        QString out = QStringLiteral("[scroll %1 of %2, view %3x%4").arg(at()).arg(bottom()).arg(m_view->viewport()->width()).arg(m_view->viewport()->height());
+        int bare = 0, blocks = 0;
+        for (QTextBlock b = m_view->document()->begin(); b.isValid(); b = b.next()) { blocks++; if (b.layout()->lineCount() == 0 && b.length() > 1) bare++; }
+        QString out = QStringLiteral("[scroll %1 of %2, view %3x%4, %5 of %6 blocks without lines, font %7 %8pt (widget %9 %10pt)")
+                          .arg(at()).arg(bottom()).arg(m_view->viewport()->width()).arg(m_view->viewport()->height()).arg(bare).arg(blocks)
+                          .arg(m_view->document()->defaultFont().family()).arg(m_view->document()->defaultFont().pointSizeF())
+                          .arg(m_view->font().family()).arg(m_view->font().pointSizeF());
         for (const Head &h : m_heads) {
             if (!h.text.contains(text)) continue;
             const QTextBlock b = m_view->document()->findBlock(h.pos);
@@ -1390,14 +1405,14 @@ private:
             size_t len = 0;
             char *t = cozy_gui_doc(p.name.toUtf8().constData(), &len);
             m_view->document()->clear();
-            m_view->document()->setDefaultFont(m_body);
+            m_view->setFont(m_body);
             if (t) { m_view->setMarkdown(QString::fromUtf8(t, qsizetype(len))); dress(); }
             else m_view->setPlainText(QStringLiteral("%1 was not found: beside cozy-qt, in ../share/cozy from it (make install puts it there), "
                                                      "or in the working folder.\n").arg(p.file));
             free(t);
         } else {
             m_view->document()->clear();
-            m_view->document()->setDefaultFont(m_mono);
+            m_view->setFont(m_mono);
             m_view->setPlainText(p.text.isEmpty() ? QString() : p.text);
         }
         /* laid out whole, now: the scroll bar's range is the document's, so
