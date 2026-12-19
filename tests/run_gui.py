@@ -140,7 +140,9 @@ def editor_sessions():
     print(f"gui: editor.txt: {verdict or 'no verdict'}")
     if os.path.exists(os.path.join(h7, ".config")) or os.path.exists(os.path.join(h7, "cozy-config")):
         fail("a test session's editor wrote under the configuration directory")
-    if 'run("tmp/cozy-' not in console:                 # (the scratch directory is under the working one, so its short name is typed)
+    # (the scratch directory is under the working one, so its short name is typed; on a Mac the two are
+    # reached by different names for one place, /var and /private/var, and the whole path is)
+    if not re.search(r'run\("[^"\n]*tmp/cozy-\d+-untitled', console):
         fail("the buffer with no file was not run from a scratch file in the temporary directory")
     if os.listdir(tmp7):
         fail(f"the editor left its scratch files behind: {os.listdir(tmp7)}")

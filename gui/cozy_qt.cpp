@@ -2019,6 +2019,13 @@ private:
  * IT RUNS NOTHING. Run types run("file") at the prompt; running lines
  * hands them to the console as a paste would. The REPL does the rest. */
 
+/* The MicroEMACS map lives on the Control key, which Qt on a Mac calls
+ * Meta: there the map's "Ctrl+" is written "Meta+" when the map is made.
+ * A test's script presses the keys as the map is written here, on every
+ * platform, so under --test the map is left as written. (That leaves the
+ * three lines that make the exchange untested anywhere: KNOWN_LIMITATIONS.) */
+static bool g_keysAsWritten = false;
+
 struct EdCommand { const char *id; const char *what; };
 static const EdCommand ED_COMMANDS[] = {
     { "new",            "a new, empty buffer" },
@@ -2282,7 +2289,7 @@ private:
                 QString key = normalize(k);
 #ifdef Q_OS_MACOS
                 /* MicroEMACS lives on the Control key, which Qt calls Meta on a Mac (Ctrl is Command there) */
-                if (emacs && !asWritten) key.replace(QStringLiteral("Ctrl+"), QStringLiteral("Meta+"));
+                if (emacs && !asWritten && !g_keysAsWritten) key.replace(QStringLiteral("Ctrl+"), QStringLiteral("Meta+"));
 #endif
                 (void)asWritten;
                 if (!key.isEmpty()) out.insert(key, QString::fromLatin1(t[i].cmd));
@@ -5194,6 +5201,7 @@ int main(int argc, char **argv)
     const int ti = int(args.indexOf(QStringLiteral("--test")));
     const bool test = ti >= 0 && ti + 1 < args.size();
     const int oi = int(args.indexOf(QStringLiteral("--out")));
+    g_keysAsWritten = test;
 
     auto *bridge = new Bridge;
     auto *pump = new OutputPump;

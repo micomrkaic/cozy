@@ -452,7 +452,9 @@ compiled.
   next word). Neither map has been tried on a Mac: there the Notepad++
   map's Ctrl is the Command key, as Qt has it, the MicroEMACS map is on
   the Control key, and the keys dialog writes those two as "Ctrl" and
-  "Meta".
+  "Meta". The tests press the MicroEMACS map's keys as they are written
+  for Linux on every platform, so the exchange of the two on a Mac is
+  code that no test runs.
 - **A key that types cannot be bound alone.** `K` or `Shift+K` is a
   command's key only after a prefix (`Ctrl+X K`). While the editor has
   the keyboard its keys come before the window's: Ctrl+L deletes a line
