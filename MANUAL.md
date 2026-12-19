@@ -2242,7 +2242,7 @@ supplies it. So the prompt's commands (`help norm`, `who`, `format long`,
 `pause`, `tutor` and the demo are what they are at a terminal. A session
 typed into both is compared character for character in `make test`.
 
-Around the console there are four panes. Each can be dragged, stacked as a
+Around the console there are five panes. Each can be dragged, stacked as a
 tab, floated or closed (View menu), and the window comes back as it was
 left.
 
@@ -2252,6 +2252,7 @@ left.
 | Data | One value as a grid, printed in the current `format`. An array is itself. A record whose fields are columns of one length is a table, a column to a field. Any other record is the list of its fields, and a field that has a grid opens with a double-click (the "up" button goes back). A sparse matrix is its stored entries: row, column, value. The grid follows the name: at the next prompt it shows what the name holds then. |
 | Plots | Every plot of the session, newest first shown, with arrows to the earlier ones. The window sets `COZY_PLOT_TERM=svg` unless you have set it, so `plot` and `hist` write `plot_N.svg` in the working directory as section 16 describes, and the pane keeps a copy. |
 | History | The entries of this session and of earlier ones (the terminal's `~/.cozy_history`). Double-click runs one again. |
+| Docs | The documents `manual` reads, help on any name, and output paged under `more on`: a reader with the keys of `less`, described below. |
 
 The keys at the prompt are the terminal's. On macOS they are on the
 Control key, as in Terminal; Command-C and Command-V copy and paste.
@@ -2281,11 +2282,55 @@ workers. One long builtin (`eig` of a large matrix) finishes first, and so
 does a shell command. At a question (`input`, `pause`) or in the middle of
 an entry, Break abandons it, as Ctrl-C does at a terminal.
 
+**The Docs pane** is where the window reads. Three things arrive there.
+
+- *The books.* `manual`, `manual book`, `manual packages` and the other
+  documents of section 2 open in it, rendered, and so do the first entries
+  of the Help menu. The Contents button lists the headings of the document
+  on show; a click goes to one. A link to a heading, or to another of the
+  documents, is followed.
+- *Help.* The box marked "help on a name, or words" asks the session: a
+  name (`eig`, `norm.pdf`, a loaded package) gets what `help` prints for
+  it, and several words get what `lookfor` finds. **F1** in the console
+  asks about the name the cursor stands in. `help eig` typed at the prompt
+  prints in the console, as at a terminal. The session answers while it
+  waits at a prompt: asked during a computation, help comes when the
+  prompt does.
+- *Paged output.* After `more on`, an entry's output that has more lines
+  than the console shows goes to the pane's Output page, and anything
+  shorter is printed as always.
+
+The pane takes the keyboard when something arrives, as a pager does, and
+`q` gives it back. Unlike a pager it does not hold the session: the prompt
+has already returned. With the text in focus the keys are those of `less`:
+
+| Key | Does |
+|---|---|
+| Space, f, PgDn | forward a page |
+| b, PgUp, Backspace | back a page |
+| d, u | forward, back half a page |
+| j, e, Enter, Down | forward a line; `5j`, five lines |
+| k, y, Up | back a line |
+| g, <, Home | the top; `120g`, line 120 of help or of paged output (in a book, paragraph 120) |
+| G, >, End | the bottom |
+| `40%`, `40p` | 40 percent of the way down |
+| / | find: type in the Find box, and the first match from the top of the view downwards is shown as you type. Enter keeps it and returns to the text; Shift-Enter steps the other way |
+| ? | the same, upwards |
+| n, N | the next match in the direction of the search; the one the other way |
+| h | a page with these keys |
+| q, Esc | back to the console |
+
+Ctrl-F and Ctrl-V page forward, Ctrl-B back; Ctrl-D and Ctrl-U move half a
+page; Ctrl-N and Ctrl-E, Ctrl-P and Ctrl-Y a line. A pattern with a capital
+letter in it matches case, and any other ignores it. The line under the
+text says where you are, as the prompt of `less` does: the document, the
+section, how far down, and which match of how many.
+
 What the window does not do is listed in KNOWN_LIMITATIONS.md under "The
-window". The short of it: no editor pane yet, no colour and no pager in the
-console (`manual` prints the whole book; scroll), the Data pane cannot be
-read while a computation runs (cells it had not drawn show a dot until the
-prompt returns), and nothing in it can be edited.
+window". The short of it: no editor pane yet, no colour in the console,
+the Docs pane's Find is plain text and not a regular expression, the Data
+pane cannot be read while a computation runs (cells it had not drawn show
+a dot until the prompt returns), and nothing in it can be edited.
 
 ## Embedding Cozy in a C program
 

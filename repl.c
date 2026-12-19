@@ -238,9 +238,63 @@ static void page_builtin(const char *buf, size_t sz)
     fflush(stdout);
 }
 
+/* A host that owns the screen (cozy-qt) has no terminal for a pager to draw
+ * on. What would be paged is handed to it down the output stream, between
+ * ENQ and ACK, so that it arrives after everything printed before it and
+ * before the prompt that follows: `what` on a line, then the text. The host
+ * shows it in its own pager, or in its console when it fits there. */
+static void host_page(const char *what, const char *buf, size_t sz)
+{
+    fflush(stdout); fflush(stderr);
+    fputc('\005', stdout);
+    fputs(what, stdout);
+    fputc('\n', stdout);
+    for (size_t i = 0; i < sz; i++)
+        if (buf[i] != '\006') fputc(buf[i], stdout);
+    fputc('\006', stdout);
+    fflush(stdout);
+}
+
+/* The documents `manual` reads, by the word that asks for each. One list
+ * for the command, for a host's menu, and for where each file is looked
+ * for: the working directory, /usr/local/share/cozy, beside the binary and
+ * ../share/cozy from it (after make install); COZY_MANUAL names another
+ * file for the manual itself. */
+static const struct { const char *name, *file, *title; } g_docs[] = {
+    { "",          "MANUAL.md",       "Manual" },
+    { "book",      "BOOK.md",         "Book of examples" },
+    { "packages",  "PACKAGES.md",     "Packages" },
+    { "changelog", "CHANGELOG.md",    "What changed" },
+    { "lessons",   "LESSONS.md",      "Lessons" },
+    { "design",    "DESIGN_NOTES.md", "Design notes" },
+    { "readme",    "README.md",       "Readme" },
+};
+bool repl_doc_at(int i, const char **name, const char **file, const char **title)
+{
+    if (i < 0 || (size_t)i >= sizeof g_docs / sizeof *g_docs) return false;
+    *name = g_docs[i].name; *file = g_docs[i].file; *title = g_docs[i].title;
+    return true;
+}
+FILE *repl_doc_open(const char *name, const char **file)
+{
+    *file = nullptr;
+    for (size_t di = 0; di < sizeof g_docs / sizeof *g_docs; di++)
+        if (strcmp(name, g_docs[di].name) == 0) { *file = g_docs[di].file; break; }
+    if (!*file) return nullptr;
+    FILE *mf = nullptr;
+    const char *envp = getenv("COZY_MANUAL");
+    if (*name == '\0' && envp && *envp && (mf = fopen(envp, "rb"))) return mf;   /* override */
+    if ((mf = fopen(*file, "rb"))) return mf;
+    char path[1100];
+    snprintf(path, sizeof path, "/usr/local/share/cozy/%s", *file);
+    if ((mf = fopen(path, "rb"))) return mf;
+    return fopen_asset(*file);                   /* beside the binary, wherever we run */
+}
+
 static void page_output(const char *buf, size_t sz)
 {
     if (!buf || sz == 0) return;
+    if (le_hosted()) { host_page("page", buf, sz); return; }
     if (pager_builtin_wanted()) { page_builtin(buf, sz); return; }
     size_t lines = 0;
     for (size_t i = 0; i < sz; i++) if (buf[i] == '\n') lines++;
@@ -553,6 +607,7 @@ int repl_run(void)
     Interp I;
     interp_init(&I);
     EnvObj *globals = globals_new();
+    I.globals = globals;                         /* from the start: a host may ask about a name before the first entry */
     Keep keep = {0};
     value_set_multiline(true);                   /* aligned matrices in the interactive shell */
 
@@ -678,33 +733,24 @@ int repl_run(void)
                  * found in the cwd, /usr/local/share/cozy, or beside the
                  * binary (../share/cozy after make install); set
                  * COZY_MANUAL to override the main manual's path. */
-                static const struct { const char *name, *file; } docs[] = {
-                    { "",          "MANUAL.md" },     { "packages", "PACKAGES.md" },
-                    { "book",      "BOOK.md" },
-                    { "changelog", "CHANGELOG.md" },  { "lessons",  "LESSONS.md" },
-                    { "design",    "DESIGN_NOTES.md" },{ "readme",   "README.md" },
-                };
                 const char *file = nullptr;
                 while (*arg == ' ') arg++;
-                for (size_t di = 0; di < sizeof docs / sizeof *docs; di++)
-                    if (strcmp(arg, docs[di].name) == 0) { file = docs[di].file; break; }
+                FILE *mf = repl_doc_open(arg, &file);
                 if (!file) {
                     fputs("manual: unknown document; try one of: manual, manual book, manual packages, "
                           "manual changelog, manual lessons, manual design, manual readme\n", stderr);
                     goto manual_done;
                 }
-                char path[1100]; FILE *mf = nullptr;
-                const char *envp = getenv("COZY_MANUAL");
-                if (*arg == '\0' && envp && *envp && (mf = fopen(envp, "rb"))) { /* override */ }
-                if (!mf && (mf = fopen(file, "rb"))) { }
-                if (!mf) {
-                    snprintf(path, sizeof path, "/usr/local/share/cozy/%s", file);
-                    mf = fopen(path, "rb");
-                }
-                if (!mf) mf = fopen_asset(file);          /* beside the binary, wherever we run */
                 if (!mf) {
                     fprintf(stderr, "manual: %s not found (run from the repo root, "
                             "make install, or set COZY_MANUAL for the main manual)\n", file);
+                    goto manual_done;
+                }
+                if (le_hosted()) {                     /* the host has a reader of its own: it is told which */
+                    fclose(mf);
+                    char what[64];
+                    snprintf(what, sizeof what, "doc %s", arg);
+                    host_page(what, "", 0);
                     goto manual_done;
                 }
                 bool tty = out_is_tty();
@@ -840,7 +886,7 @@ int repl_run(void)
 
         if (!synthetic) le_history_add(acc);
         char  *cap = nullptr; size_t capsz = 0; FILE *ms = nullptr;
-        bool   paging = g_more && out_is_tty();
+        bool   paging = g_more && (out_is_tty() || le_hosted());
         if (paging) {
             ms = open_memstream(&cap, &capsz);
             if (ms) value_set_out(ms); else paging = false;

@@ -3257,3 +3257,101 @@ NOT VERIFIED HERE. macOS on a screen (CI runs the test offscreen);
 how the window looks and feels on a real screen (seen here only as
 offscreen pictures); WSL.
 
+
+## 56. The Docs pane: the books, help and a pager — SHIPPED 0.2.12
+
+THE OWNER, 2026-12-18, after running the window of entry 55: "we need the
+following (1) a window for documentation and help files (2) a
+window/facility to load/un load packages like packeur [...] (3) a cozy
+theme, with cozy colors, fonts etc [...] (4) a full cozy graphical splash
+screen like on the cover of the manual (5) a full pager for manual etc.
+(6) a built in editor with reprogrammable key bindings and a few preset
+themes like notepad++ and micro emacs".
+TWO RULINGS, asked for before building. The splash: "Manual's cover",
+the wordmark on cream with the tagline and the version, and not the
+painted cover of the book. The editor's presets: "Key maps only", with
+colours following the window's theme.
+THE ORDER. One release each. (1) and (5) are one piece and come first,
+because a pane that shows a book is a pager and a pager that shows a
+book is the documentation pane. Then (2); then (3) with (4), which share
+the palette and the typefaces; then (6), the largest. This entry is the
+first.
+THE DESIGN.
+- One pane, three things: the seven documents `manual` reads, what help
+  or lookfor says of a name, and what `more on` catches.
+- THE REPL TELLS THE WINDOW DOWN THE OUTPUT STREAM, as it tells it that
+  it wants a line (entry 55): ENQ, a line saying what follows, the text,
+  ACK. `manual NAME` sends "doc NAME" and nothing else. A paged entry
+  sends "page" and its output. So a page comes after what was printed
+  before it and before the next prompt by construction, and the reader
+  of the stream has one place that flushes before any mark.
+  CONSIDERED: a callback and a queued signal, as plots have. A plot may
+  arrive at any time before the prompt; a page that fits is printed in
+  the console, and there its place among the other lines is the point.
+- ONE LOOKUP. repl.c had the list of documents and the four places a
+  file is looked for inside the `manual` command. They are now two
+  functions (repl_doc_at, repl_doc_open) that the command, the window's
+  menu and the pane all use, so that the pane cannot show a file the
+  command would not find, COZY_MANUAL included. The REPL sends the name,
+  not the text: the window reads the file by the same function.
+- WHO DECIDES WHETHER IT FITS. At a terminal the REPL does, by the
+  terminal's rows. Under a host it hands every paged entry over and the
+  window decides by the lines its console shows: fewer, and it is printed
+  there; otherwise it is the pane's.
+- THE PANE DOES NOT HOLD THE SESSION. At a terminal `manual` and a paged
+  entry block the REPL until q. Here the prompt is back at once and the
+  pane has the keyboard until q. CONSIDERED: blocking the REPL until q,
+  which would be the terminal's behaviour exactly. A window can show the
+  book and the prompt at once, which is why one opens a window; and a
+  session blocked behind a pane the user has closed is a hung program.
+- RENDERED BY Qt'S MARKDOWN READER (QTextDocument::setMarkdown).
+  Measured before deciding: 100 ms for the manual (126 KB), 68 ms for the
+  changelog (286 KB), laid out whole. CONSIDERED: the terminal's own
+  rendering (md_render) in a monospace view, for sameness; a window can
+  set a table as a table. CONSIDERED: the web page's HTML in a browser
+  widget; QtWebEngine is a dependency larger than Cozy.
+- HELP IS ASKED OF THE SESSION, on the window's thread, under the lock
+  that says the REPL is waiting (entry 55), through one new function in
+  eval.c that calls help or lookfor with the output stream pointed at a
+  buffer. Nothing is evaluating then, so a raise would have nowhere to
+  land: the function sets a landing of its own and restores what it
+  found. Asked while the REPL runs, the question waits for the prompt.
+- THE KEYS ARE LESS'S, because reading here and reading at a terminal
+  should be one habit. What is not less is in KNOWN_LIMITATIONS: find is
+  plain text, `N g` in a rendered book is a paragraph, and the pane does
+  not block.
+- THE CONTENTS DROP FROM A BUTTON. First built as a list beside the text.
+  The pane is a dock 400 to 560 pixels wide, and the text needs all of
+  it. The first time the pane is asked for, it is widened to 560 if it is
+  narrower; after that its width is the user's.
+WHAT WAS FOUND WHILE BUILDING.
+- Help asked before anything had been evaluated saw no names: the
+  interpreter learned of the session's names at the first evaluation.
+  Set at the start of the REPL now (PLAYBOOK, "the question asked before
+  anything had been said").
+- A dock behind another tab is not sent a show event when its tab is
+  clicked. The pane's first page was to be loaded on that event, and a
+  test that clicked the tab found an empty pane. It listens to the
+  dock's own signal.
+- The page of keys said "Ctrl with f, b, d, u, n, p, e, y, v does what
+  the letter does". n and p are other keys without Ctrl. Found while
+  writing the manual's table from the code.
+PLANTED DEFECTS: 57, each through `bash tests/run_gui.sh`. First run: 41
+caught, 7 did not compile as written, 9 passed. Of the nine: five were
+tests that could not fail (PLAYBOOK, "the tally kept beside the thing",
+and law 2 of the trap before it) and were rewritten; one was a second
+copy of a tested line, and the two were made one; three were places the
+script never went (a search begun in the middle of a page, output
+arriving while the Output page is on show, a heading of the fourth
+level). Run again in full after the changes,
+against the final code: 57 of 57 caught.
+NOT BUILT, and on what trigger.
+- Find by regular expression. TRIGGER: the owner typing one.
+- A way back after following a link. TRIGGER: the owner following one
+  and wanting the place he left.
+- Search across all the books from the pane: `lookfor` words does it by
+  section today, and prints titles, not places. TRIGGER: its results
+  being wanted as links.
+- Escapes inside a paged entry are not interpreted or removed (the
+  console's reader removes them). Nothing the interpreter prints through
+  its own stream has any. TRIGGER: something that does.

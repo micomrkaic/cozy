@@ -392,13 +392,14 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
-## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entry 55)
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 and 56)
 
-- **A prototype.** A console, the workspace, a data grid, the plots and the
-  history. No editor pane (the owner's ruling: "we will add the editor
-  later"), no documentation pane, no debugger, no menu of packages. It is
-  built only where Qt 6 and pkg-config are installed; `cozy --cute`
-  elsewhere says what to install.
+- **A prototype.** A console, the workspace, a data grid, the plots, the
+  history and, since 0.2.12, the books and help. No editor pane, no pane
+  for packages, no theme or splash screen of its own yet (asked for on
+  2026-12-18 with the Docs pane, and coming one release each), no
+  debugger. It is built only where Qt 6 and pkg-config are installed;
+  `cozy --cute` elsewhere says what to install.
 - **Break is not Ctrl-C.** At a terminal Ctrl-C is a signal and interrupts
   anywhere. In the window the REPL is one thread of several and a signal
   cannot be aimed at it safely, so Break raises a flag that the VM looks
@@ -419,11 +420,38 @@ compiled.
   slice of one is a matrix, and has); a sparse matrix is shown as its
   stored entries, not as a matrix.
 - **The console is not a terminal.** No colour (errors are red; nothing
-  else is), no pager: `more on` changes nothing, and `manual` prints the
-  whole book into the console, to scroll. `packeur`, which draws a menu
-  on a terminal, says "cancelled": use `load`. A program started with
-  `!cmd` that asks the keyboard a question gets no answer. Keys pressed
-  while something runs are not kept for the next prompt.
+  else is) and no pager in it: what a terminal session pages, the Docs
+  pane shows (next entry). `packeur`, which draws a menu on a terminal,
+  says "cancelled": use `load`. A program started with `!cmd` that asks
+  the keyboard a question gets no answer. Keys pressed while something
+  runs are not kept for the next prompt.
+- **The Docs pane is a reader, and not less.** Its keys are less's, but:
+  - *It does not hold the session.* At a terminal `manual` and a paged
+    entry stop the REPL until `q`. Here the prompt is back at once and
+    the pane keeps the keyboard until `q` or Esc; a click in the console
+    has the same effect.
+  - *Find is plain text*, not a regular expression, and it wraps at the
+    ends (saying so). A pattern with a capital letter in it matches
+    case; any other does not.
+  - *`N g` is line N on a page of lines* (help, paged output). In a
+    rendered book the lines are the pane's and change with its width:
+    there `N g` is paragraph N, and `N %` is the stable way to a place.
+  - *The books are rendered by Qt's Markdown reader*, not by the
+    terminal's `manual` or by GitHub, so a table or a list can break
+    differently. A picture is fitted to the pane's width when the page
+    is loaded and is not fitted again when the pane is resized.
+  - *Links.* One to a heading of the page, or to another of the seven
+    documents `manual` reads, is followed. One to any other file
+    (KNOWN_LIMITATIONS.md, from the manual's first paragraph) is not,
+    and the line under the text says so. One to a web address is handed
+    to the desktop's browser; the suite has no desktop, and does not
+    check that.
+  - *Output holds one entry's output*, the last one paged. Under
+    `more on` an entry's output arrives when the entry ends, as at a
+    terminal: nothing is shown while it runs.
+  - *Help is asked of the session*, so it needs the REPL to be waiting
+    (asked while something runs, it is answered at the next prompt) and
+    a package's names need the package loaded, as `help` does.
 - **`input()` inside `pmap` is refused in the window** ("interrupted"): a
   worker is a copy of the session and has no window to ask. (At a
   terminal the workers all read the terminal, which the manual says not

@@ -1615,3 +1615,51 @@ steps. The REPL now lets the lock go BEFORE it announces, so the
 announcement implies the lock, and the window only ever tries. (7) A
 timeout counted in sleeps is not a time.
 
+
+### Trap: the question asked before anything had been said (0.2.12)
+
+The Docs pane asks the session for help on a name. Asked for `eig` it
+answered "no name or loaded package called 'eig'". The interpreter's
+pointer to the session's names was set by the first evaluation and by
+nothing before it, and the question had come first: the REPL's own
+commands (`manual`, `more on`) evaluate nothing. Every reader of that
+pointer until then ran inside an evaluation. The workspace pane had been
+reading the same null since 0.2.11 and showing an empty list, which
+before the first entry is the right answer.
+
+It was found by a test that asked first thing. Then a line was added
+above that test, for another check, and the line was a `let`. The fix
+could now be taken out and the suite stayed green: the planted defect
+said so, forty minutes later.
+
+Laws. (1) State that "the first X sets" is absent before the first X. A
+new reader of the interpreter's state is tried on a session in which
+nothing has happened yet, and on one in which only commands have. (2)
+Where a test stands in a script is part of the test. A line added above
+it can disarm it, and nothing fails when that happens: plant again after
+the tests are edited, not only after the code is.
+
+### Trap: the tally kept beside the thing (0.2.12)
+
+"The examples stand on a ground of their own" was checked by a count,
+and the count was a variable the code incremented on the line after it
+set the ground. Take the setting out and the count was the same. The
+check read the program's opinion of what it had drawn.
+
+Two more of the same family in one run of plants. Help left the
+session's output stream pointing at a file it had closed, and the suite
+passed because the next thing printed happened to be under `more on`,
+which sets the stream itself. And "what was printed before a page is
+drawn before it" passed without the line that ensures it, because the
+reader had always flushed at the end of each read and the two arrived in
+separate reads; the line was a second copy of one that an older test
+does cover, so the two were made one.
+
+Laws. (1) A check reads the artifact: the document as drawn, the stream
+as written. A number kept for the test's convenience is checked against
+nothing. (2) After a call that borrows shared state (an output stream, a
+jump buffer, a lock), the next test line uses that state in the plain
+way, with nothing in between that would repair it. (3) An ordering that
+holds "because they never come in one read" holds by timing. Put it on
+the path that is already tested, or build the test that puts both in one
+read.

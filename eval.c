@@ -9045,6 +9045,39 @@ static Value bi_help(Interp *I, Value *args, uint32_t n)
     return val_null();
 }
 
+/* help or lookfor, written to `out`, for a host that shows it somewhere
+ * other than the console (cozy-qt's Docs pane). One word, or a dotted name,
+ * is help's; several words are lookfor's. Called on the host's thread while
+ * the REPL waits, with no evaluation running: a raise would have nowhere to
+ * land, so it lands here and its message is the text. */
+static void help_text_guarded(Interp *I, Value *s, bool words, FILE *out)
+{
+    Value *volatile sv = s;
+    FILE  *volatile o = out;
+    volatile bool   w = words;
+    jmp_buf saved;
+    memcpy(saved, I->jmp, sizeof(jmp_buf));
+    bool had = I->had_error;
+    value_set_out(o);
+    if (setjmp(I->jmp) == 0) {
+        if (w) bi_lookfor(I, sv, 1);
+        else   bi_help(I, sv, 1);
+    } else
+        fprintf(o, "  %s\n", I->err);
+    value_set_out(nullptr);
+    memcpy(I->jmp, saved, sizeof(jmp_buf));
+    I->had_error = had;
+}
+void cozy_help_text(Interp *I, const char *what, FILE *out)
+{
+    while (*what == ' ') what++;
+    size_t len = strlen(what);
+    while (len && what[len - 1] == ' ') len--;
+    Value s = val_string(what, (uint32_t)len);
+    help_text_guarded(I, &s, memchr(what, ' ', len) != nullptr, out);
+    value_release(s);
+}
+
 /* ------------------------------------------------------------------ */
 static void rng_seed(Interp *I, uint64_t seed);
 void interp_init(Interp *I) { *I = (Interp){0}; rng_seed(I, 0x9E3779B97F4A7C15ULL); }

@@ -1,5 +1,69 @@
 # Cozy changelog
 
+## 0.2.12 — the window reads: the books, help and a pager
+
+The owner, 2026-12-18, after running 0.2.11: "we need the following (1) a
+window for documentation and help files [...] (5) a full pager for manual
+etc.", with four more pieces that follow one release each (a pane for
+packages, a theme and a splash screen, an editor). Design entry 56.
+
+### Added
+- **The Docs pane** of `cozy --cute`. `manual`, `manual book`, `manual
+  packages` and the other documents open in it, rendered from their
+  Markdown: headings, tables, the examples on a ground of their own, the
+  books' pictures. The Help menu lists the seven documents. A Contents
+  button drops the list of headings; links to a heading or to another of
+  the documents are followed.
+- **Help in the pane.** A box takes a name (`eig`, `norm.pdf`, a loaded
+  package) and shows what `help` prints, or several words and shows what
+  `lookfor` finds. F1 in the console asks about the name at the cursor.
+  The session answers while it waits at a prompt; asked during a
+  computation, help arrives with the prompt.
+- **A pager.** With the text in focus the keys are less's: space, b, d,
+  u, j, k, g, G, `N g`, `N %`, `/`, `?`, n, N, h, q, and the Ctrl forms.
+  A line under the text says where you are: document, section, percent,
+  match k of n. `more on` works in the window now: an entry's output
+  with more lines than the console shows goes to the pane's Output page.
+- `tests/gui/docs.txt` drives all of it in `make test` where Qt is
+  installed (127 checks), with two more sessions: the books and their
+  pictures found in `../share/cozy` from an installed binary, and
+  `COZY_MANUAL`.
+
+### Changed
+- In the window `manual` no longer prints the whole book into the
+  console, and `more on` no longer does nothing. At a terminal both are
+  what they were.
+- One list of documents, and one place that looks for them
+  (`repl_doc_open`), serves the `manual` command, the window's menu and
+  the pane, `COZY_MANUAL` included.
+- The interpreter knows the session's names from the start of the REPL,
+  not from the first evaluation (a host may ask about a name first).
+  Nothing a terminal session can see changes.
+
+### Fixed
+- Found while building: help asked of a session that had evaluated
+  nothing yet could not see any name. No released version asked.
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test, 263 checks in six sessions: the parity session as
+  before (62 checks; 2535 characters and 40 prompts equal to the
+  terminal's), panes 55, docs 127, the books found from an installed
+  binary 10, `COZY_MANUAL` 6, the history file 3.
+- `make test-gui-tsan`, with the Docs session added: 0 reports of an
+  access made by this repository's code. With the lock taken out of the
+  pane's call for help: 2 (the runner now reads the sanitizer's reports
+  before it reads the session's verdict, so that both are printed).
+- 57 planted defects, each through `bash tests/run_gui.sh`. First run: 41
+  caught, 9 passed, 7 did not compile as written. The nine are in design
+  entry 56 with what each led to. After those changes, against the final
+  code: 57 of 57 caught.
+- macOS is CI's to say.
+
 ## 0.2.11 — the REPL in a window (a prototype)
 
 The owner, 2026-12-18: "one addition that would be very nice is a cozy GUI

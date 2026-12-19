@@ -55,7 +55,7 @@ bad = total = 0
 # runs, five times: there the REPL leaves by itself while the window is
 # still drawing the prompt it asked for last (0.2.11: found by the macOS
 # job as a crash, and here only by the sanitizer)
-for name in ("parity.txt", "panes.txt") + ("close",) * 5:
+for name in ("parity.txt", "panes.txt", "docs.txt") + ("close",) * 5:
     d = tempfile.mkdtemp(prefix="cozy_tsan_")
     home = os.path.join(d, "home"); os.mkdir(home, 0o700)
     open(os.path.join(d, "data_file.csv"), "w").write("a,b\n1,2\n")
@@ -71,10 +71,6 @@ for name in ("parity.txt", "panes.txt") + ("close",) * 5:
     except subprocess.TimeoutExpired:
         print(f"gui tsan: FAIL: {name} did not finish in 500 s"); sys.exit(1)
     verdict = [l for l in r.stderr.split("\n") if l.startswith("cozy-qt test: PASS") or l.startswith("cozy-qt test: FAIL,")]
-    if not verdict or not verdict[-1].startswith("cozy-qt test: PASS") or r.returncode != 0:
-        print(f"gui tsan: FAIL: {os.path.basename(name)}: the session itself did not pass under the sanitizer (exit {r.returncode})")
-        print("\n".join("    " + l for l in r.stderr.strip().split("\n")[-8:]))
-        sys.exit(1)
     here = mine = 0
     for f in glob.glob(os.path.join(d, "tsan.*")):
         for rep in open(f, errors="replace").read().split("==================\n"):
@@ -83,6 +79,12 @@ for name in ("parity.txt", "panes.txt") + ("close",) * 5:
             if made_here(rep):
                 mine += 1
                 if bad + mine <= 3: print(rep[:3000])
+    # (the reports are read first: a session that fails its own checks may have raced on the way)
+    if not verdict or not verdict[-1].startswith("cozy-qt test: PASS") or r.returncode != 0:
+        print(f"gui tsan: FAIL: {os.path.basename(name)}: the session itself did not pass under the sanitizer (exit {r.returncode}); "
+              f"{here} reports, {mine} of them made by this repository's code")
+        print("\n".join("    " + l for l in r.stderr.strip().split("\n")[-8:]))
+        sys.exit(1)
     print(f"gui tsan: {os.path.basename(name)}: {verdict[-1][len('cozy-qt test: '):]}; {here} reports, {mine} of them made by this repository's code")
     total += here; bad += mine
     shutil.rmtree(d, ignore_errors=True)
