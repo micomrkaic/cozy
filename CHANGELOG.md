@@ -1,5 +1,100 @@
 # Cozy changelog
 
+## 0.2.12 — the window reads: the books, help and a pager
+
+The owner, 2026-12-18, after running 0.2.11: "we need the following (1) a
+window for documentation and help files [...] (5) a full pager for manual
+etc.", with four more pieces that follow one release each (a pane for
+packages, a theme and a splash screen, an editor). Design entry 56.
+
+### Added
+- **The Docs pane** of `cozy --cute`. `manual`, `manual book`, `manual
+  packages` and the other documents open in it, rendered from their
+  Markdown: headings, tables, the examples on a ground of their own, the
+  books' pictures. The Help menu lists the seven documents. A Contents
+  button drops the list of headings; links to a heading or to another of
+  the documents are followed.
+- **Help in the pane.** A box takes a name (`eig`, `norm.pdf`, a loaded
+  package) and shows what `help` prints, or several words and shows what
+  `lookfor` finds. F1 in the console asks about the name at the cursor.
+  The session answers while it waits at a prompt; asked during a
+  computation, help arrives with the prompt.
+- **A pager.** With the text in focus the keys are less's: space, b, d,
+  u, j, k, g, G, `N g`, `N %`, `/`, `?`, n, N, h, q, and the Ctrl forms.
+  A line under the text says where you are: document, section, percent,
+  match k of n. `more on` works in the window now: an entry's output
+  with more lines than the console shows goes to the pane's Output page.
+- `tests/gui/docs.txt` drives all of it in `make test` where Qt is
+  installed (133 checks), with two more sessions: the books and their
+  pictures found in `../share/cozy` from an installed binary, and
+  `COZY_MANUAL`.
+
+### Changed
+- In the window `manual` no longer prints the whole book into the
+  console, and `more on` no longer does nothing. At a terminal both are
+  what they were.
+- One list of documents, and one place that looks for them
+  (`repl_doc_open`), serves the `manual` command, the window's menu and
+  the pane, `COZY_MANUAL` included.
+- The interpreter knows the session's names from the start of the REPL,
+  not from the first evaluation (a host may ask about a name first).
+  Nothing a terminal session can see changes.
+
+### Fixed
+- Found while building: help asked of a session that had evaluated
+  nothing yet could not see any name. No released version asked.
+- Found on the picture taken for the pull request: a pane made wider or
+  narrower breaks its lines anew, and the text then stood somewhere else
+  (the first time the pane is asked for it widens itself, so a section
+  opened at that moment was missed). The line at the top is put back
+  there after the width changes.
+- Found by the macOS job (Qt 6.12), which failed one check: the section
+  "The window: `cozy --cute`", chosen from the contents, was put just
+  above the view. A probe sent to that job showed the heading's block
+  with a place and no lines in it ("box h 0, 0 lines"; 168 of the
+  manual's 1800 blocks were so), and a place taken from such a block is
+  the place of its upper edge only. When the block asked for has no
+  lines the document is laid out afresh and the place is asked again.
+  The two runs that tell: the job passes with that change alone and
+  fails with the other candidate alone (the page's font set on the
+  widget), which was therefore not kept. Why Qt drops those lines there
+  and not on Linux (Qt 6.4) is not known.
+- A wrong account of that failure was written here first and has been
+  taken out: that a place was found by the cursor's rectangle, which
+  sits lower in a line that a taller font shares. It was a guess; the
+  job failed the same check with it mended. The place is still taken
+  from the layout's line and not from the cursor's rectangle, since the
+  relayout is written on it; whether that alone changes anything on
+  macOS was not measured. (PLAYBOOK, "the cause written down before it
+  was seen".)
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test, 269 checks in six sessions: the parity session as
+  before (62 checks; 2535 characters and 40 prompts equal to the
+  terminal's), panes 55, docs 133, the books found from an installed
+  binary 10, `COZY_MANUAL` 6, the history file 3.
+- `make test-gui-tsan`, with the Docs session added: 0 reports of an
+  access made by this repository's code. With the lock taken out of the
+  pane's call for help: 2 (the runner now reads the sanitizer's reports
+  before it reads the session's verdict, so that both are printed).
+- 58 planted defects, each through `bash tests/run_gui.sh`. First run of
+  57: 41 caught, 9 passed, 7 did not compile as written. The nine are in
+  design entry 56 with what each led to. After those changes all 57 were
+  run again: 57 caught. The 58th came with the last fix (the reader's
+  place when the pane's width changes) and was run with three of the
+  others after it: 4 of 4 caught. After the change to how a place is
+  found the four that move the text to a place were run again: 4 of 4.
+  The relayout for a block without lines has no plant: nothing here
+  (Linux, Qt 6.4) makes such a block, so no test on this machine can
+  fail without it. The macOS job is its test.
+- macOS is CI's to say, and said so three times: the failure, the probe,
+  and the two runs that separated the candidates (above).
+
 ## 0.2.11 — the REPL in a window (a prototype)
 
 The owner, 2026-12-18: "one addition that would be very nice is a cozy GUI

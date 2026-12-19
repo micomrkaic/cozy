@@ -85,6 +85,35 @@ int  cozy_gui_cell(const char *path, long r, long c, char *buf, size_t cap);
 /* The names Tab offers for `word`. add() returns false to stop. */
 void cozy_gui_complete(const char *word, bool (*add)(void *ud, const char *name), void *ud);
 
+/* ---- documents and help (0.2.12) ----
+ *
+ * What the REPL would hand a pager it hands a host down the output stream,
+ * between ENQ (5) and ACK (6), so that it comes after what was printed
+ * before it and before the next prompt: a first line saying what it is,
+ * then the text.
+ *     "page"       an entry's output under `more on`
+ *     "doc NAME"   `manual NAME` was typed (NAME as below; nothing follows)
+ * (The other marks in the stream: SOH..STX around a diagnostic, ETX "a line
+ * is wanted", EOT "the session is over".) */
+
+/* Call once before any thread is started: it settles what the calls below
+ * only read. */
+void  cozy_gui_prepare(void);
+
+/* The documents `manual` reads: the word that asks for each ("" for the
+ * manual itself), its file's name, and a title. False past the last. Any
+ * thread. */
+bool  cozy_gui_doc_at(int i, const char **name, const char **file, const char **title);
+
+/* The text of one, found where `manual` finds it: malloc'd, with its length;
+ * null when it is not installed. Reads files and nothing of the session:
+ * any thread, at any time. */
+char *cozy_gui_doc(const char *name, size_t *len);
+
+/* While the REPL waits: what `help WHAT` prints, or `lookfor WHAT` when
+ * WHAT is several words. malloc'd. */
+char *cozy_gui_help(const char *what);
+
 #ifdef __cplusplus
 }
 #endif

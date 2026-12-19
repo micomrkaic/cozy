@@ -23,6 +23,7 @@ extern void (*cozy_plot_hook)(const char *fname);
 extern void (*cozy_exit_hook)(int code);
 void cozy_workspace_each(Interp *I, void (*row)(void *ud, const char *name, uint32_t len, bool pkg, const char *desc), void *ud);
 void cozy_describe(FILE *out, Value v);
+void cozy_help_text(Interp *I, const char *what, FILE *out);
 
 static CozyGuiHost g_host;
 static Interp     *g_I;          /* the session, from the first prompt on */
@@ -294,3 +295,46 @@ void cozy_gui_workspace(CozyGuiRow row, void *ud)
 }
 
 void cozy_gui_complete(const char *word, bool (*add)(void *ud, const char *name), void *ud) { le_names(word, add, ud); }
+
+/* ---- documents and help ----------------------------------------------- */
+
+void cozy_gui_prepare(void) { (void)exe_dir(); }     /* found once, by one thread: after this it is only read */
+
+bool cozy_gui_doc_at(int i, const char **name, const char **file, const char **title)
+{
+    return repl_doc_at(i, name, file, title);
+}
+
+char *cozy_gui_doc(const char *name, size_t *len)
+{
+    const char *file;
+    FILE *f = repl_doc_open(name, &file);
+    if (!f) return nullptr;
+    char *buf = nullptr; size_t n = 0, cap = 0;
+    for (;;) {
+        if (n + 65536 + 1 > cap) {
+            cap = cap ? 2 * cap : 262144;
+            char *nb = realloc(buf, cap);
+            if (!nb) { free(buf); fclose(f); return nullptr; }
+            buf = nb;
+        }
+        size_t got = fread(buf + n, 1, 65536, f);
+        n += got;
+        if (got < 65536) break;
+    }
+    fclose(f);
+    buf[n] = '\0';
+    *len = n;
+    return buf;
+}
+
+char *cozy_gui_help(const char *what)
+{
+    if (!g_I) return nullptr;
+    char *buf = nullptr; size_t n = 0;
+    FILE *ms = open_memstream(&buf, &n);
+    if (!ms) return nullptr;
+    cozy_help_text(g_I, what, ms);
+    fclose(ms);
+    return buf;
+}

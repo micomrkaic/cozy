@@ -15,6 +15,8 @@
  *     the interpreter's memory a cell at a time while the REPL waits.
  *   - Plots: each SVG the session writes.
  *   - History: the entries the REPL kept.
+ *   - Docs (0.2.12): the books `manual` reads, help on a name, and whatever
+ *     `more on` would hand a pager, in a reader with less's keys.
  *
  * THREADS. The REPL's thread owns the interpreter. It holds Bridge::idle
  * whenever it is not waiting for a line; the window reads the interpreter
@@ -219,7 +221,7 @@ private:
 class OutputPump : public QThread {
     Q_OBJECT
 public:
-    enum { OUT = 0, ERR = 1, PROMPT = 2, ENDED = 3 };
+    enum { OUT = 0, ERR = 1, PROMPT = 2, ENDED = 3, PAGE = 4 };
     void begin()
     {
         g_real_err = dup(2);
@@ -254,16 +256,23 @@ protected:
     }
 private:
     /* SOH/STX bracket a diagnostic (repl.c: print_diag); ETX is "a line is
-     * wanted" and EOT "the session is over". Terminal escapes have no
-     * meaning here and are dropped. */
+     * wanted" and EOT "the session is over". ENQ/ACK bracket what the REPL
+     * would hand a pager (repl.c: host_page): it is not the console's, and
+     * goes on whole. Terminal escapes have no meaning here and are dropped. */
     void feed(unsigned char c)
     {
         switch (m_state) {
         case S_TEXT:
-            if (c >= 1 && c <= 4) {
+            if (m_inPage) {
+                if (c == 6) { m_inPage = false; send(QString::fromUtf8(m_page), PAGE); m_page.clear(); }
+                else m_page.append(static_cast<char>(c));
+                break;
+            }
+            if (c >= 1 && c <= 5) {
                 flush();                         /* what was printed before the mark goes before it */
                 if (c == 1)      m_err = true;
                 else if (c == 2) m_err = false;
+                else if (c == 5) m_inPage = true;
                 else send(QString(), c == 3 ? PROMPT : ENDED);
             }
             else if (c == 27) m_state = S_ESC;
@@ -286,8 +295,8 @@ private:
 
     enum { S_TEXT, S_ESC, S_CSI, S_OSC, S_OSC_ESC } m_state = S_TEXT;
     int m_rd = -1;
-    bool m_err = false;
-    QByteArray m_acc;
+    bool m_err = false, m_inPage = false;
+    QByteArray m_acc, m_page;
     QStringDecoder m_dec{QStringDecoder::Utf8};
 };
 
@@ -425,6 +434,22 @@ public:
         c.setPosition(m_promptPos, QTextCursor::KeepAnchor);
         return c.selectedText();
     }
+    /* what F1 asks about: the selection, or the name the cursor stands in */
+    QString wordAtCursor() const
+    {
+        QTextCursor c = textCursor();
+        if (c.hasSelection()) return c.selectedText().trimmed();
+        const QString line = c.block().text();
+        auto inName = [](QChar ch) { return ch.isLetterOrNumber() || ch == QChar('_') || ch == QChar('.'); };
+        int a = c.positionInBlock(), b = a;
+        while (a > 0 && inName(line.at(a - 1))) --a;
+        while (b < line.size() && inName(line.at(b))) ++b;
+        QString w = line.mid(a, b - a);
+        while (w.endsWith(QChar('.'))) w.chop(1);
+        while (w.startsWith(QChar('.'))) w.remove(0, 1);
+        return w;
+    }
+    int visibleLines() const { return viewport()->height() / qMax(1, QFontMetrics(font()).lineSpacing()); }
 
     /* Drives the line editor through its own key handler and reports the
      * first thing that came out wrong (empty: all good). */
@@ -912,6 +937,648 @@ private:
     QSvgRenderer m_r;
 };
 
+/* ================= the Docs pane: the books, help, and a pager ==============
+ * One reader for three things: the documents `manual` reads, rendered from
+ * their Markdown; what help or lookfor says of a name; and what `more on`
+ * would hand a pager at a terminal. The keys are less's, so that reading
+ * here and reading there are the same habit. */
+
+class PagerView : public QTextBrowser {
+    Q_OBJECT
+public:
+    PagerView()
+    {
+        setOpenLinks(false);
+        setUndoRedoEnabled(false);
+        setFocusPolicy(Qt::StrongFocus);
+    }
+    QStringList imageDirs;       /* where a document's pictures are looked for */
+    bool plain = false;          /* a page of lines (help, output), not a rendered document */
+
+    int lineStep() const { return qMax(1, QFontMetrics(document()->defaultFont()).lineSpacing()); }
+    int pageStep() const { return qMax(lineStep(), viewport()->height() - lineStep()); }
+    void scrollBy(int px) { verticalScrollBar()->setValue(verticalScrollBar()->value() + px); }
+    /* Bring this place in the text to the top of the view: the top of the
+     * line it is in, as the layout has it. */
+    void toPosition(int pos)
+    {
+        pos = qBound(0, pos, qMax(0, document()->characterCount() - 1));
+        const QTextBlock b = document()->findBlock(pos);
+        QRectF box = document()->documentLayout()->blockBoundingRect(b);         /* (lays the document out as far as this) */
+        if (b.layout()->lineCount() == 0 && b.length() > 1) {
+            /* The block has a place and no lines: its layout was thrown away
+             * and not made again (seen on macOS, Qt 6.12, by the probe below:
+             * "box h 0, 0 lines", and every block after it a few pixels tall).
+             * A place taken from that is not a place. Lay the whole document
+             * out afresh, and ask again. */
+            document()->markContentsDirty(0, document()->characterCount());
+            (void)document()->documentLayout()->documentSize();
+            box = document()->documentLayout()->blockBoundingRect(b);
+        }
+        const QTextLayout *lay = b.layout();
+        const QTextLine line = lay->lineForTextPosition(pos - b.position());
+        const qreal y = box.top() - lay->boundingRect().top() + (line.isValid() ? line.y() : 0);
+        verticalScrollBar()->setValue(int(y));
+    }
+    void toLine(int n)
+    {
+        QTextBlock b = document()->findBlockByNumber(qMax(0, n - 1));
+        toPosition(b.isValid() ? b.position() : document()->lastBlock().position());
+    }
+    QString count() const { return m_count; }
+
+    /* less's keys. False: not one of them. */
+    bool pagerKey(QKeyEvent *e)
+    {
+        const Qt::KeyboardModifiers mods = e->modifiers() & CHORD_MASK;
+        const int key = e->key();
+        QScrollBar *sb = verticalScrollBar();
+        const bool had = !m_count.isEmpty();
+        const int n = m_count.toInt();
+        auto done = [this] { if (!m_count.isEmpty()) { m_count.clear(); emit countChanged(); } return true; };
+        if (mods == EDIT_MOD) {
+            switch (key) {
+            case Qt::Key_F: case Qt::Key_V: scrollBy(pageStep());      return done();
+            case Qt::Key_B:                 scrollBy(-pageStep());     return done();
+            case Qt::Key_D:                 scrollBy(pageStep() / 2);  return done();
+            case Qt::Key_U:                 scrollBy(-pageStep() / 2); return done();
+            case Qt::Key_N: case Qt::Key_E: scrollBy(qMax(1, n) * lineStep());  return done();
+            case Qt::Key_P: case Qt::Key_Y: scrollBy(-qMax(1, n) * lineStep()); return done();
+            }
+            return false;
+        }
+        if (mods != Qt::NoModifier) return false;
+        switch (key) {
+        case Qt::Key_Escape:   emit leave(); return done();
+        case Qt::Key_PageDown: scrollBy(pageStep());  return done();
+        case Qt::Key_PageUp: case Qt::Key_Backspace: scrollBy(-pageStep()); return done();
+        case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Down: scrollBy(qMax(1, n) * lineStep());  return done();
+        case Qt::Key_Up:       scrollBy(-qMax(1, n) * lineStep()); return done();
+        case Qt::Key_Home:     sb->setValue(0);             return done();
+        case Qt::Key_End:      sb->setValue(sb->maximum()); return done();
+        }
+        const QChar ch = e->text().size() == 1 ? e->text().at(0) : QChar();
+        if (ch.isDigit()) { m_count += ch; emit countChanged(); return true; }
+        switch (ch.unicode()) {
+        case ' ': case 'f': scrollBy(pageStep());      return done();
+        case 'b':           scrollBy(-pageStep());     return done();
+        case 'd':           scrollBy(pageStep() / 2);  return done();
+        case 'u':           scrollBy(-pageStep() / 2); return done();
+        case 'j': case 'e': scrollBy(qMax(1, n) * lineStep());  return done();
+        case 'k': case 'y': scrollBy(-qMax(1, n) * lineStep()); return done();
+        case 'g': case '<': if (had) toLine(n); else sb->setValue(0);             return done();
+        case 'G': case '>': if (had) toLine(n); else sb->setValue(sb->maximum()); return done();
+        case 'p': case '%': sb->setValue(int(qMin(n, 100) / 100.0 * sb->maximum())); return done();
+        case '/': done(); emit findAsked(false); return true;
+        case '?': done(); emit findAsked(true);  return true;
+        case 'n': done(); emit findStep(false);  return true;
+        case 'N': done(); emit findStep(true);   return true;
+        case 'h': case 'H': done(); emit keysAsked(); return true;
+        case 'q': case 'Q': done(); emit leave();     return true;
+        }
+        return false;
+    }
+
+signals:
+    void findAsked(bool backward);
+    void findStep(bool reversed);
+    void keysAsked();
+    void leave();
+    void countChanged();
+
+protected:
+    void keyPressEvent(QKeyEvent *e) override { if (!pagerKey(e)) QTextBrowser::keyPressEvent(e); }
+    /* A pane made wider or narrower breaks its lines anew, and the same
+     * number of pixels down is then another place in the text. A reader
+     * keeps its place: the line that was at the top is put there again. */
+    void resizeEvent(QResizeEvent *e) override
+    {
+        const bool reflow = e->size().width() != e->oldSize().width() && e->oldSize().width() > 0 && verticalScrollBar()->value() > 0;
+        const int top = reflow ? cursorForPosition(QPoint(6, 6)).position() : 0;
+        QTextBrowser::resizeEvent(e);
+        if (reflow) toPosition(top);
+    }
+    /* the books' pictures, wherever this build keeps them, at a width a pane can hold */
+    QVariant loadResource(int type, const QUrl &name) override
+    {
+        if (type == QTextDocument::ImageResource && name.isRelative()) {
+            for (const QString &d : std::as_const(imageDirs)) {
+                QImage im(d + QChar('/') + name.path());
+                if (im.isNull()) continue;
+                const int room = qBound(160, viewport()->width() - 24, 520);
+                return im.width() > room ? im.scaledToWidth(room, Qt::SmoothTransformation) : im;
+            }
+            return QImage();
+        }
+        return QTextBrowser::loadResource(type, name);
+    }
+private:
+    QString m_count;             /* digits typed before a key: 40% or 120g */
+};
+
+class DocsPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit DocsPane(Bridge *b) : m_b(b)
+    {
+        const char *name, *file, *title;
+        for (int i = 0; cozy_gui_doc_at(i, &name, &file, &title); i++)
+            m_pages.append({ QString::fromUtf8(name), QString::fromUtf8(file), QString::fromUtf8(title), true, QString(), 0 });
+        m_helpAt = int(m_pages.size());
+        m_pages.append({ QString(), QString(), QStringLiteral("Help"), false,
+                         QStringLiteral("Type a name in the box above (eig, norm.pdf, a package) for its help, or several words to\n"
+                                        "search the descriptions and the books. F1 in the console asks about the name at the cursor.\n"), 0 });
+        m_outAt = int(m_pages.size());
+        m_pages.append({ QString(), QString(), QStringLiteral("Output"), false,
+                         QStringLiteral("After `more on`, output too long for the console is shown here.\n"), 0 });
+        m_keysAt = int(m_pages.size());
+        m_pages.append({ QString(), QString(), QStringLiteral("Pager keys"), false, QString::fromUtf8(
+            "The keys of this pane, with the text in focus (they are less's):\n\n"
+            "  space  f  PgDn        forward a page            b  PgUp  Backspace   back a page\n"
+            "  d                     forward half a page       u                    back half a page\n"
+            "  j  e  Enter  Down     forward a line            k  y  Up             back a line\n"
+            "  g  <  Home            the top                   G  >  End            the bottom\n"
+            "  N g                   line N (of a rendered book: paragraph N)\n"
+            "  N %   N p             N percent of the way down\n"
+            "  N j   N k             N lines\n\n"
+            "  /                     find, forward             ?                    find, backward\n"
+            "  n                     the next match            N                    the one before\n"
+            "                        (a pattern with a capital in it matches case; in the Find\n"
+            "                        box, Enter keeps the match and Shift-Enter goes back one)\n\n"
+            "  h                     this page                 q  Esc               back to the console\n\n"
+            "With Ctrl: f and v forward a page, b back; d and u half a page; n and e forward a line,\n"
+            "p and y back.\n"), 0 });
+
+        m_which = new QComboBox;
+        for (const Page &p : std::as_const(m_pages)) m_which->addItem(p.title);
+        connect(m_which, &QComboBox::activated, this, [this](int i) { show(i); m_view->setFocus(); });
+        /* the headings, in a list that drops from a button: the text keeps the pane's whole width */
+        m_toc = new QTreeWidget;
+        m_toc->setHeaderHidden(true);
+        m_toc->setUniformRowHeights(true);
+        m_toc->setMinimumSize(360, 440);
+        m_tocBtn = new QToolButton;
+        m_tocBtn->setText(QStringLiteral("Contents"));
+        m_tocBtn->setPopupMode(QToolButton::InstantPopup);
+        m_tocBtn->setEnabled(false);
+        auto *tocMenu = new QMenu(m_tocBtn);
+        auto *tocAct = new QWidgetAction(tocMenu);
+        tocAct->setDefaultWidget(m_toc);
+        tocMenu->addAction(tocAct);
+        m_tocBtn->setMenu(tocMenu);
+        connect(m_toc, &QTreeWidget::itemClicked, this, [this, tocMenu](QTreeWidgetItem *it) {
+            tocMenu->hide();
+            m_view->toPosition(it->data(0, Qt::UserRole).toInt());
+            m_view->setFocus();
+        });
+        m_helpEdit = new QLineEdit;
+        m_helpEdit->setPlaceholderText(QStringLiteral("help on a name, or words"));
+        m_helpEdit->setToolTip(QStringLiteral("a name (eig, norm.pdf, a package) for help; several words to search the descriptions and the books"));
+        m_helpEdit->setClearButtonEnabled(true);
+        connect(m_helpEdit, &QLineEdit::returnPressed, this, [this] { help(m_helpEdit->text()); m_view->setFocus(); });
+        m_findEdit = new FindEdit;
+        m_findEdit->setPlaceholderText(QStringLiteral("find in this page"));
+        m_findEdit->setClearButtonEnabled(true);
+        connect(m_findEdit, &QLineEdit::textEdited, this, [this] { refind(); m_matchAt = -1; step(m_backward); });
+        connect(m_findEdit, &QLineEdit::returnPressed, this, [this] { if (m_matchAt < 0) step(m_backward); m_view->setFocus(); });
+        m_findEdit->onBack = [this] { step(!m_backward); };
+        m_findEdit->onEscape = [this] { m_view->setFocus(); };
+        auto *prev = new QToolButton; prev->setText(QStringLiteral("\u2191")); prev->setToolTip(QStringLiteral("the match before (N)"));
+        auto *next = new QToolButton; next->setText(QStringLiteral("\u2193")); next->setToolTip(QStringLiteral("the next match (n)"));
+        connect(prev, &QToolButton::clicked, this, [this] { step(!m_backward); });
+        connect(next, &QToolButton::clicked, this, [this] { step(m_backward); });
+
+        auto *top = new QHBoxLayout;
+        top->setContentsMargins(4, 3, 4, 3);
+        top->addWidget(m_which);
+        top->addWidget(m_tocBtn);
+        top->addWidget(m_helpEdit, 2);
+        top->addWidget(m_findEdit, 2);
+        top->addWidget(prev);
+        top->addWidget(next);
+
+        m_view = new PagerView;
+        for (const char *sub : { "", "/docs", "/../share/cozy", "/../share/cozy/docs" })
+            m_view->imageDirs.append(QCoreApplication::applicationDirPath() + QString::fromUtf8(sub));
+        connect(m_view, &QTextBrowser::anchorClicked, this, &DocsPane::follow);
+        connect(m_view, &PagerView::findAsked, this, [this](bool backward) {
+            m_backward = backward;
+            m_findEdit->setFocus();
+            m_findEdit->selectAll();
+        });
+        connect(m_view, &PagerView::findStep, this, [this](bool reversed) { step(reversed ? !m_backward : m_backward); });
+        connect(m_view, &PagerView::keysAsked, this, [this] { show(m_keysAt); });
+        connect(m_view, &PagerView::leave, this, [this] { emit leave(); });
+        connect(m_view, &PagerView::countChanged, this, [this] { say(); });
+        connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { say(); });
+        connect(m_view->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this] { say(); });
+        m_status = new QLabel;
+        m_status->setContentsMargins(6, 2, 6, 2);
+        m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto *hint = new QLabel(QStringLiteral("space page \u00b7 / find \u00b7 q console \u00b7 h keys"));
+        hint->setContentsMargins(6, 2, 6, 2);
+        hint->setEnabled(false);
+        auto *foot = new QHBoxLayout;
+        foot->setContentsMargins(0, 0, 0, 0);
+        foot->addWidget(m_status, 1);
+        foot->addWidget(hint);
+
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+        lay->addLayout(top);
+        lay->addWidget(m_view, 1);
+        lay->addLayout(foot);
+        m_body = font();
+        m_mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    }
+
+    /* one of the documents, by the word `manual` takes ("" is the manual) */
+    void openDoc(const QString &name, const QString &anchor = QString())
+    {
+        for (int i = 0; i < m_pages.size(); i++)
+            if (m_pages.at(i).isDoc && m_pages.at(i).name == name) { show(i, anchor); emit wanted(); return; }
+    }
+    void openPage(int i) { if (i >= 0 && i < m_pages.size()) { show(i); emit wanted(); } }
+    int pageCount() const { return int(m_pages.size()); }
+    int docCount() const { return m_helpAt; }
+    int keysPage() const { return m_keysAt; }
+    QString pageTitle(int i) const { return m_pages.at(i).title; }
+
+    /* what `more on` caught */
+    void output(const QString &text)
+    {
+        m_pages[m_outAt].text = text;
+        m_pages[m_outAt].scroll = 0;
+        if (m_at == m_outAt) m_at = -1;          /* the page is another: nothing of the old one is kept */
+        show(m_outAt);
+        emit wanted();
+    }
+
+    /* help on a name, or lookfor on words. The interpreter can be asked only
+     * while the REPL waits: asked meanwhile, it is answered at the next prompt. */
+    void help(const QString &what)
+    {
+        const QString w = what.trimmed();
+        if (w.isEmpty()) return;
+        m_helpEdit->setText(w);
+        m_helpWhat = w;
+        Page &p = m_pages[m_helpAt];
+        if (m_b->tryIdle()) {
+            char *t = cozy_gui_help(w.toUtf8().constData());
+            m_b->idle.unlock();
+            p.text = QStringLiteral("%1 %2\n\n%3").arg(w.contains(QChar(' ')) ? QStringLiteral("lookfor") : QStringLiteral("help"), w,
+                                                     t ? QString::fromUtf8(t) : QString());
+            free(t);
+            m_helpPending = false;
+        } else {
+            p.text = QStringLiteral("help %1: at the next prompt\n").arg(w);
+            m_helpPending = true;
+        }
+        p.scroll = 0;
+        if (m_at == m_helpAt) m_at = -1;
+        show(m_helpAt);
+        emit wanted();
+    }
+    void atPrompt() { if (m_helpPending) help(m_helpWhat); }
+    void askHelp() { m_helpEdit->setFocus(); m_helpEdit->selectAll(); emit wanted(); }
+
+    /* the look changed (theme, text size): the page is drawn again where it stood */
+    void setFonts(const QFont &body, const QFont &mono) { m_body = body; m_mono = mono; redraw(); }
+    void redraw()
+    {
+        if (m_at < 0) return;
+        QScrollBar *sb = m_view->verticalScrollBar();
+        const double at = sb->maximum() > 0 ? double(sb->value()) / sb->maximum() : 0.0;
+        const int i = m_at;
+        m_at = -1;
+        show(i);
+        sb->setValue(qRound(at * sb->maximum()));
+    }
+    void focusText() { m_view->setFocus(); }
+    /* brought forward by its tab, with nothing asked of it: the manual */
+    void broughtForward() { if (m_at < 0) show(0); }
+
+    /* ---- for the test ---- */
+    QString title() const { return m_at < 0 ? QString() : m_pages.at(m_at).title; }
+    QString text() const { return m_view->toPlainText(); }
+    QString status() const { return m_status->text(); }
+    QString selected() const { return m_view->textCursor().selectedText(); }
+    int at() const { return m_view->verticalScrollBar()->value(); }
+    int bottom() const { return m_view->verticalScrollBar()->maximum(); }
+    int pageStep() const { return m_view->pageStep(); }
+    int lineStep() const { return m_view->lineStep(); }
+    QString topLine() const { return m_view->cursorForPosition(QPoint(6, 6)).block().text(); }
+    /* For a failure on a platform that cannot be looked at (macOS is CI's):
+     * where the view stands, where the layout puts the first heading that
+     * holds this text, and what the hit test finds down the left edge. */
+    QString probe(const QString &text) const
+    {
+        int bare = 0, blocks = 0;
+        for (QTextBlock b = m_view->document()->begin(); b.isValid(); b = b.next()) { blocks++; if (b.layout()->lineCount() == 0 && b.length() > 1) bare++; }
+        QString out = QStringLiteral("[scroll %1 of %2, view %3x%4, %5 of %6 blocks without lines, font %7 %8pt (widget %9 %10pt)")
+                          .arg(at()).arg(bottom()).arg(m_view->viewport()->width()).arg(m_view->viewport()->height()).arg(bare).arg(blocks)
+                          .arg(m_view->document()->defaultFont().family()).arg(m_view->document()->defaultFont().pointSizeF())
+                          .arg(m_view->font().family()).arg(m_view->font().pointSizeF());
+        for (const Head &h : m_heads) {
+            if (!h.text.contains(text)) continue;
+            const QTextBlock b = m_view->document()->findBlock(h.pos);
+            const QRectF box = m_view->document()->documentLayout()->blockBoundingRect(b);
+            const QTextLayout *lay = b.layout();
+            QTextCursor c(m_view->document());
+            c.setPosition(h.pos);
+            const QRect cr = m_view->cursorRect(c);
+            out += QStringLiteral("; heading at %1: box y %2 h %3, layout pos y %4, bounding top %5, %6 lines, line0 y %7 h %8, margins %9/%10, cursor rect y %11 h %12")
+                       .arg(h.pos).arg(box.top()).arg(box.height()).arg(lay->position().y()).arg(lay->boundingRect().top()).arg(lay->lineCount())
+                       .arg(lay->lineCount() ? lay->lineAt(0).y() : -1).arg(lay->lineCount() ? lay->lineAt(0).height() : -1)
+                       .arg(b.blockFormat().topMargin()).arg(b.blockFormat().bottomMargin()).arg(cr.top()).arg(cr.height());
+            break;
+        }
+        out += QStringLiteral("; hit");
+        for (int y : { 0, 3, 6, 10, 16, 24, 40 })
+            out += QStringLiteral(" y%1=\"%2\"").arg(y).arg(m_view->cursorForPosition(QPoint(6, y)).block().text().left(14));
+        return out + QChar(']');
+    }
+    int headings() const { return int(m_heads.size()); }
+    int tocItems() const { int n = 0; for (QTreeWidgetItemIterator it(m_toc); *it; ++it) n++; return n; }
+    bool tocOffered() const { return m_tocBtn->isEnabled(); }
+    /* the examples that stand on a ground of their own, counted in the document as it is drawn */
+    int codeBlocks() const
+    {
+        int n = 0; bool in = false;
+        for (QTextBlock b = m_view->document()->begin(); b.isValid(); b = b.next()) {
+            const bool code = b.blockFormat().background().style() != Qt::NoBrush;
+            if (code && !in) n++;
+            in = code;
+        }
+        return n;
+    }
+    /* the pictures the page names: how many were found and drawn, how many were not */
+    void pictures(int *drawn, int *missing) const
+    {
+        *drawn = *missing = 0;
+        for (QTextBlock b = m_view->document()->begin(); b.isValid(); b = b.next())
+            for (auto it = b.begin(); !it.atEnd(); ++it)
+                if (it.fragment().charFormat().isImageFormat()) {
+                    const QTextImageFormat f = it.fragment().charFormat().toImageFormat();
+                    const bool ok = !m_view->document()->resource(QTextDocument::ImageResource, QUrl(f.name())).value<QImage>().isNull();
+                    ++*(ok ? drawn : missing);
+                }
+    }
+    void press(const QString &keys)              /* words: a key's name, or the characters themselves */
+    {
+        static const QHash<QString, int> named = {
+            { QStringLiteral("space"), Qt::Key_Space }, { QStringLiteral("enter"), Qt::Key_Return }, { QStringLiteral("esc"), Qt::Key_Escape },
+            { QStringLiteral("pgdn"), Qt::Key_PageDown }, { QStringLiteral("pgup"), Qt::Key_PageUp }, { QStringLiteral("home"), Qt::Key_Home },
+            { QStringLiteral("end"), Qt::Key_End }, { QStringLiteral("up"), Qt::Key_Up }, { QStringLiteral("down"), Qt::Key_Down },
+            { QStringLiteral("bksp"), Qt::Key_Backspace },
+        };
+        for (const QString &w : keys.split(QChar(' '), Qt::SkipEmptyParts)) {
+            if (named.contains(w)) {
+                QKeyEvent ev(QEvent::KeyPress, named.value(w), Qt::NoModifier, w == QStringLiteral("space") ? QStringLiteral(" ") : QString());
+                m_view->pagerKey(&ev);
+            } else if (w.startsWith(QStringLiteral("C-")) && w.size() == 3) {
+                QKeyEvent ev(QEvent::KeyPress, w.at(2).toUpper().unicode(), EDIT_MOD);
+                m_view->pagerKey(&ev);
+            } else for (QChar ch : w) {
+                QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
+                m_view->pagerKey(&ev);
+            }
+        }
+    }
+    void typeFind(const QString &pat) { m_findEdit->setText(pat); emit m_findEdit->textEdited(pat); }
+    void findKey(const QString &k)               /* in the Find box: enter, back (Shift-Enter), esc */
+    {
+        QKeyEvent ev(QEvent::KeyPress, k == QStringLiteral("esc") ? Qt::Key_Escape : Qt::Key_Return,
+                     k == QStringLiteral("back") ? Qt::ShiftModifier : Qt::NoModifier);
+        QCoreApplication::sendEvent(m_findEdit, &ev);
+    }
+    bool goHeading(const QString &t)
+    {
+        for (QTreeWidgetItemIterator it(m_toc); *it; ++it)
+            if ((*it)->text(0) == t) { emit m_toc->itemClicked(*it, 0); return true; }
+        return false;
+    }
+    void click(const QString &url) { follow(QUrl(url)); }
+
+signals:
+    void wanted();               /* something asked for this pane: bring it forward */
+    void leave();                /* q: back to the console */
+
+private:
+    struct Page { QString name, file, title; bool isDoc; QString text; int scroll; };
+    struct Head { int pos; QString text; };
+
+    /* Shift-Enter and Esc in the Find box */
+    class FindEdit : public QLineEdit {
+    public:
+        std::function<void()> onBack, onEscape;
+    protected:
+        void keyPressEvent(QKeyEvent *e) override
+        {
+            if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && (e->modifiers() & Qt::ShiftModifier)) { if (onBack) onBack(); return; }
+            if (e->key() == Qt::Key_Escape) { if (onEscape) onEscape(); return; }
+            QLineEdit::keyPressEvent(e);
+        }
+    };
+
+    void show(int i, const QString &anchor = QString())
+    {
+        if (i < 0 || i >= m_pages.size()) return;
+        if (m_at >= 0) m_pages[m_at].scroll = m_view->verticalScrollBar()->value();
+        if (i != m_at) {
+            m_at = i;
+            { QSignalBlocker bl(m_which); m_which->setCurrentIndex(i); }
+            load();
+        }
+        if (!anchor.isEmpty()) jump(anchor);
+        say();
+    }
+
+    void load()
+    {
+        Page &p = m_pages[m_at];
+        m_heads.clear(); m_slugs.clear(); m_toc->clear();
+        m_view->plain = !p.isDoc;
+        m_view->setExtraSelections({});
+        if (p.isDoc) {
+            size_t len = 0;
+            char *t = cozy_gui_doc(p.name.toUtf8().constData(), &len);
+            m_view->document()->clear();
+            m_view->document()->setDefaultFont(m_body);
+            if (t) { m_view->setMarkdown(QString::fromUtf8(t, qsizetype(len))); dress(); }
+            else m_view->setPlainText(QStringLiteral("%1 was not found: beside cozy-qt, in ../share/cozy from it (make install puts it there), "
+                                                     "or in the working folder.\n").arg(p.file));
+            free(t);
+        } else {
+            m_view->document()->clear();
+            m_view->document()->setDefaultFont(m_mono);
+            m_view->setPlainText(p.text.isEmpty() ? QString() : p.text);
+        }
+        /* laid out whole, now: the scroll bar's range is the document's, so
+         * the bottom is the bottom and a remembered place is a place */
+        (void)m_view->document()->documentLayout()->documentSize();
+        m_view->verticalScrollBar()->setValue(p.scroll);
+        tocShown();
+        refind();
+        m_matchAt = -1;
+    }
+
+    /* after the Markdown is in: list the headings, and set the examples on a ground of their own */
+    void dress()
+    {
+        QTextDocument *doc = m_view->document();
+        const QColor ground = palette().color(QPalette::AlternateBase);
+        QTreeWidgetItem *open[7] = {};
+        QHash<QString, int> seen;
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            const QTextBlockFormat bf = b.blockFormat();
+            const int lvl = bf.headingLevel();
+            if (lvl > 0) {
+                const QString t = b.text().trimmed();
+                m_heads.append({ b.position(), t });
+                QString slug;
+                for (QChar ch : t.toLower()) {
+                    if (ch.isLetterOrNumber() || ch == QChar('_') || ch == QChar('-')) slug += ch;
+                    else if (ch == QChar(' ')) slug += QChar('-');
+                }
+                const int k = seen[slug]++;
+                m_slugs.insert(k ? QStringLiteral("%1-%2").arg(slug).arg(k) : slug, b.position());
+                if (lvl <= 3) {
+                    QTreeWidgetItem *parent = nullptr;
+                    for (int l = lvl - 1; l >= 1 && !parent; l--) parent = open[l];
+                    auto *it = parent ? new QTreeWidgetItem(parent, { t }) : new QTreeWidgetItem(m_toc, { t });
+                    it->setData(0, Qt::UserRole, b.position());
+                    open[lvl] = it;
+                    for (int l = lvl + 1; l < 7; l++) open[l] = nullptr;
+                }
+            } else if (bf.hasProperty(QTextFormat::BlockCodeFence) || bf.hasProperty(QTextFormat::BlockCodeLanguage)) {
+                QTextBlockFormat nf;
+                nf.setBackground(ground);
+                QTextCursor c(b);
+                c.mergeBlockFormat(nf);
+            }
+        }
+        /* a book's one title holds everything: open it, so the chapters show */
+        if (m_toc->topLevelItemCount() <= 2) m_toc->expandToDepth(0);
+    }
+
+    void tocShown() { m_tocBtn->setEnabled(m_at >= 0 && m_pages.at(m_at).isDoc && !m_heads.isEmpty()); }
+
+    void jump(const QString &anchor)
+    {
+        auto it = m_slugs.constFind(anchor.toLower());
+        if (it != m_slugs.constEnd()) m_view->toPosition(it.value());
+        else m_note = QStringLiteral("no heading \u201c%1\u201d here").arg(anchor);
+    }
+
+    /* a link: a heading of this page, another of the documents, or the world's */
+    void follow(const QUrl &u)
+    {
+        m_note.clear();
+        if (!u.scheme().isEmpty() && u.scheme() != QStringLiteral("file")) {
+            if (!QDesktopServices::openUrl(u)) m_note = QStringLiteral("could not open %1").arg(u.toString());
+            say();
+            return;
+        }
+        const QString file = QFileInfo(u.path()).fileName();
+        if (file.isEmpty()) { jump(u.fragment()); say(); return; }
+        for (int i = 0; i < m_pages.size(); i++)
+            if (m_pages.at(i).isDoc && m_pages.at(i).file == file) { show(i, u.fragment()); return; }
+        m_note = QStringLiteral("%1 is not one of the documents here").arg(u.path());
+        say();
+    }
+
+    /* ---- find ---- */
+    void refind()
+    {
+        m_matches.clear();
+        m_note.clear();
+        const QString pat = m_findEdit->text();
+        m_patLen = int(pat.size());
+        QList<QTextEdit::ExtraSelection> sel;
+        if (!pat.isEmpty()) {
+            QTextDocument::FindFlags fl;
+            if (pat != pat.toLower()) fl |= QTextDocument::FindCaseSensitively;
+            QTextEdit::ExtraSelection x;
+            x.format.setBackground(QColor(244, 166, 58, 110));       /* ember, thin */
+            for (QTextCursor c = m_view->document()->find(pat, 0, fl); !c.isNull(); c = m_view->document()->find(pat, c, fl)) {
+                m_matches.append(c.selectionStart());
+                if (sel.size() < 4000) { x.cursor = c; sel.append(x); }
+            }
+        }
+        m_view->setExtraSelections(sel);
+    }
+    /* to the next match (backward: the one before). The first step after a
+     * new pattern starts from what is on screen, as less does. */
+    void step(bool backward)
+    {
+        m_note.clear();
+        const int n = int(m_matches.size());
+        if (m_patLen == 0) { say(); return; }
+        if (n == 0) { m_matchAt = -1; m_note = QStringLiteral("not found"); say(); return; }
+        if (m_matchAt < 0) {
+            const int top = m_view->cursorForPosition(QPoint(6, 6)).position();
+            int k = int(std::lower_bound(m_matches.begin(), m_matches.end(), top) - m_matches.begin());
+            if (backward) k = k - 1;
+            if (k < 0 || k >= n) { k = backward ? n - 1 : 0; m_note = backward ? QStringLiteral("from the bottom") : QStringLiteral("from the top"); }
+            m_matchAt = k;
+        } else {
+            int k = m_matchAt + (backward ? -1 : 1);
+            if (k < 0)  { k = n - 1; m_note = QStringLiteral("from the bottom"); }
+            if (k >= n) { k = 0;     m_note = QStringLiteral("from the top"); }
+            m_matchAt = k;
+        }
+        QTextCursor c(m_view->document());
+        c.setPosition(m_matches.at(m_matchAt));
+        c.setPosition(m_matches.at(m_matchAt) + m_patLen, QTextCursor::KeepAnchor);
+        m_view->setTextCursor(c);
+        m_view->toPosition(m_matches.at(m_matchAt));
+        say();
+    }
+
+    /* the line under the text: where this is, as less's prompt says it */
+    void say()
+    {
+        if (m_at < 0) { m_status->clear(); return; }
+        QStringList parts{ m_pages.at(m_at).title };
+        QScrollBar *sb = m_view->verticalScrollBar();
+        if (!m_heads.isEmpty()) {
+            const int top = m_view->cursorForPosition(QPoint(6, 6)).position();
+            int k = -1;
+            for (int lo = 0, hi = int(m_heads.size()) - 1; lo <= hi; ) {
+                const int mid = (lo + hi) / 2;
+                if (m_heads.at(mid).pos <= top) { k = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            if (k >= 0) parts.append(m_heads.at(k).text);
+        }
+        parts.append(sb->maximum() <= 0 ? QStringLiteral("all") : sb->value() >= sb->maximum() ? QStringLiteral("end")
+                     : QStringLiteral("%1%").arg(int(100.0 * sb->value() / sb->maximum())));
+        if (m_patLen > 0 && m_matchAt >= 0) parts.append(QStringLiteral("match %1 of %2").arg(m_matchAt + 1).arg(m_matches.size()));
+        if (!m_note.isEmpty()) parts.append(m_note);
+        if (!m_view->count().isEmpty()) parts.append(QStringLiteral(":%1").arg(m_view->count()));
+        m_status->setText(parts.join(QStringLiteral(" \u00b7 ")));
+    }
+
+    Bridge       *m_b;
+    QVector<Page> m_pages;
+    int           m_at = -1, m_helpAt = 0, m_outAt = 0, m_keysAt = 0;
+    QComboBox    *m_which{};
+    QToolButton  *m_tocBtn{};
+    QLineEdit    *m_helpEdit{};
+    FindEdit     *m_findEdit{};
+    QTreeWidget  *m_toc{};
+    PagerView    *m_view{};
+    QLabel       *m_status{};
+    QFont         m_body, m_mono;
+    QVector<Head> m_heads;
+    QHash<QString, int> m_slugs;
+    QVector<int>  m_matches;
+    int           m_matchAt = -1, m_patLen = 0;
+    bool          m_backward = false, m_helpPending = false;
+    QString       m_helpWhat, m_note;
+};
+
 /* ================= main window ============================================== */
 
 class MainWindow : public QMainWindow {
@@ -1013,6 +1680,19 @@ public:
         m_plotDock = makeDock(QStringLiteral("Plots"), plotBox, "plots");
         addDockWidget(Qt::RightDockWidgetArea, m_plotDock);
         tabifyDockWidget(m_dataDock, m_plotDock);
+
+        m_docs = new DocsPane(m_b);
+        m_docsDock = makeDock(QStringLiteral("Docs"), m_docs, "docs");
+        addDockWidget(Qt::RightDockWidgetArea, m_docsDock);
+        tabifyDockWidget(m_plotDock, m_docsDock);
+        connect(m_docs, &DocsPane::wanted, this, [this] {
+            m_docsDock->show();
+            m_docsDock->raise();
+            if (!m_docsSized && !m_docsDock->isFloating() && m_docsDock->width() < 520) resizeDocks({ m_docsDock }, { 560 }, Qt::Horizontal);
+            m_docsSized = true;                  /* once: after that the width is the user's */
+        });
+        connect(m_docs, &DocsPane::leave, this, [this] { m_docsLeft++; m_console->setFocus(); });
+        connect(m_docsDock, &QDockWidget::visibilityChanged, this, [this](bool on) { if (on && m_shown) m_docs->broughtForward(); });
         m_dataDock->raise();
 
         /* toolbar and menus */
@@ -1087,7 +1767,23 @@ public:
         connect(aLayout, &QAction::triggered, this, [this] { restoreState(m_defaultState, LAYOUT_VERSION); });
 
         auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
-        for (const char *cmd : { "help", "tutor", "manual" }) {
+        for (int i = 0; i < m_docs->docCount(); i++) {
+            QAction *a = help->addAction(m_docs->pageTitle(i));
+            connect(a, &QAction::triggered, this, [this, i] { m_docs->openPage(i); m_docs->focusText(); });
+        }
+        help->addSeparator();
+        m_helpWordAct = help->addAction(QStringLiteral("Help on the &name at the cursor"));
+        m_helpWordAct->setShortcut(QKeySequence(Qt::Key_F1));
+        connect(m_helpWordAct, &QAction::triggered, this, [this] {
+            const QString w = m_console->wordAtCursor();
+            if (w.isEmpty()) m_docs->askHelp(); else m_docs->help(w);
+        });
+        QAction *aLook = help->addAction(QStringLiteral("&Look up\u2026"));
+        connect(aLook, &QAction::triggered, this, [this] { m_docs->askHelp(); });
+        QAction *aKeys = help->addAction(QStringLiteral("Pager &keys"));
+        connect(aKeys, &QAction::triggered, this, [this] { m_docs->openPage(m_docs->keysPage()); });
+        help->addSeparator();
+        for (const char *cmd : { "help", "tutor" }) {
             const QString c = QString::fromUtf8(cmd);
             QAction *a = help->addAction(QStringLiteral("Type \u201c%1\u201d").arg(c));
             connect(a, &QAction::triggered, this, [this, c] { if (atPrompt()) m_console->injectAndSubmit(c); });
@@ -1158,8 +1854,31 @@ private slots:
             if (m_b->endByExit) onQuitRequested(m_b->endCode); else onFinished(m_b->endCode);
             return;
         }
+        if (kind == OutputPump::PAGE) { onPage(text); return; }
         if (m_test) m_stream += text;
         m_console->appendOutput(text, kind == OutputPump::ERR);
+    }
+
+    /* What the REPL would have handed a pager (cozy_gui.h): `manual` asking
+     * for a document, or an entry's output under `more on`. Output that fits
+     * the console goes there, as at a terminal; the rest is the Docs pane's,
+     * which takes the keyboard as a pager does, until q. */
+    void onPage(const QString &text)
+    {
+        const int nl = int(text.indexOf(QChar('\n')));
+        const QString what = nl < 0 ? text : text.left(nl), body = nl < 0 ? QString() : text.mid(nl + 1);
+        if (what.startsWith(QStringLiteral("doc"))) {
+            m_docs->openDoc(what.mid(4));
+            m_docs->focusText();
+        } else if (what == QStringLiteral("page")) {
+            if (body.count(QChar('\n')) < m_console->visibleLines()) {
+                if (m_test) m_stream += body;
+                m_console->appendOutput(body, false);
+            } else {
+                m_docs->output(body);
+                m_docs->focusText();
+            }
+        }
     }
 
     /* the REPL waits for a line: everything it printed is on the screen */
@@ -1170,10 +1889,15 @@ private slots:
         m_parked = true;
         if (m_test) m_stream += prompt;
         refreshPanes();
+        m_docs->atPrompt();
         setBusy(false);
         m_console->setInlinePrompt(m_ask != COZY_ASK_PROMPT);
         m_console->showPrompt(prompt);
-        if (!m_shown) { m_shown = true; m_console->setFocus(); }
+        if (!m_shown) {
+            m_shown = true;
+            m_console->setFocus();
+            if (m_docsDock->isVisible() && !m_docs->visibleRegion().isEmpty()) m_docs->broughtForward();   /* the layout came back with it in front */
+        }
         if (m_test) QTimer::singleShot(0, this, &MainWindow::testStep);
     }
 
@@ -1199,6 +1923,15 @@ private slots:
                 viewValue(path);
                 check(!m_parked && m_gridTitle->text() == path + QStringLiteral(": at the next prompt") && m_grid->rowCount() == 0,
                       QStringLiteral("opened while running, the grid's title is \"%1\" with %2 rows").arg(m_gridTitle->text()).arg(m_grid->rowCount()));
+            });
+        }
+        if (!m_testHelpBusy.isEmpty()) {         /* ask for help while this line runs */
+            const QString what = m_testHelpBusy;
+            m_testHelpBusy.clear();
+            QTimer::singleShot(150, this, [this, what] {
+                m_docs->help(what);
+                check(!m_parked && m_docs->text().contains(QStringLiteral("help %1: at the next prompt").arg(what)),
+                      QStringLiteral("help asked while running: the page reads \"%1\"").arg(m_docs->text().left(80)));
             });
         }
         if (m_testCloseMs > 0) { QTimer::singleShot(m_testCloseMs, this, [this] { close(); }); m_testCloseMs = 0; }
@@ -1265,7 +1998,7 @@ private slots:
     }
 
 private:
-    static constexpr int    LAYOUT_VERSION = 1;
+    static constexpr int    LAYOUT_VERSION = 2;      /* 2: the Docs pane (0.2.12) */
     static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;
 
     QDockWidget *makeDock(const QString &title, QWidget *w, const char *key)
@@ -1462,6 +2195,7 @@ private:
         const bool dark = qApp->palette().color(QPalette::Base).lightness() < 128;
         m_console->setErrColor(dark ? QColor(240, 112, 92) : QColor(200, 60, 40));
         if (m_themeActs[t]) m_themeActs[t]->setChecked(true);
+        m_docs->redraw();                        /* its examples stand on a ground taken from the palette */
     }
     void applyMono()
     {
@@ -1469,6 +2203,10 @@ private:
         m_history->setFont(m_mono);
         m_gridView->setFont(m_mono);
         m_gridView->verticalHeader()->setDefaultSectionSize(QFontMetrics(m_mono).height() + 6);
+        QFont body = QApplication::font();       /* the books are read at the console's size */
+        const double pt = m_mono.pointSizeF() > 0 ? m_mono.pointSizeF() : QFontInfo(m_mono).pointSizeF();
+        if (pt > 0) body.setPointSizeF(pt);
+        m_docs->setFonts(body, m_mono);
     }
     void zoom(int d)
     {
@@ -1660,6 +2398,91 @@ private:
             applyTheme(THEME_LIGHT);  const bool light = base() >= 128;
             applyTheme(THEME_SYSTEM);
             check(dark && light && qApp->palette() == g_sysPalette, QStringLiteral("theme switch (dark %1, light %2)").arg(dark).arg(light));
+        } else if (verb == QStringLiteral("doc")) {              /* #! doc TITLE: the page the Docs pane shows, in front */
+            const bool front = m_docsDock->isVisible() && !m_docs->visibleRegion().isEmpty();
+            check(m_docs->title() == rest && front,
+                  QStringLiteral("the Docs pane shows \"%1\" (in front: %2), wanted \"%3\"").arg(m_docs->title()).arg(front).arg(rest));
+        } else if (verb == QStringLiteral("resize")) {           /* #! resize W H: the window's size */
+            resize(rest.section(QChar(' '), 0, 0).toInt(), rest.section(QChar(' '), 1, 1).toInt());
+            QCoreApplication::processEvents();
+        } else if (verb == QStringLiteral("docwidth")) {         /* #! docwidth N: the Docs pane, this many pixels wide */
+            resizeDocks({ m_docsDock }, { rest.toInt() }, Qt::Horizontal);
+        } else if (verb == QStringLiteral("doctab")) {           /* the pane's tab is clicked: nothing is asked of it */
+            m_docsDock->show();
+            m_docsDock->raise();
+        } else if (verb == QStringLiteral("order")) {            /* #! order A | B: the last A in the console stands before the last B */
+            const QString a = rest.section(QStringLiteral(" | "), 0, 0), b = rest.section(QStringLiteral(" | "), 1);
+            const QString all = m_console->toPlainText();
+            const int pa = int(all.lastIndexOf(a)), pb = int(all.lastIndexOf(b));
+            check(pa >= 0 && pb > pa, QStringLiteral("in the console \"%1\" stands at %2 and \"%3\" at %4").arg(a).arg(pa).arg(b).arg(pb));
+        } else if (verb == QStringLiteral("docopen")) {          /* as the Help menu opens one: by its number, from 1 */
+            m_docs->openPage(rest.toInt() - 1);
+        } else if (verb == QStringLiteral("dochas") || verb == QStringLiteral("docnot")) {
+            const bool has = m_docs->text().contains(rest);
+            check(has == (verb == QStringLiteral("dochas")), QStringLiteral("the page \"%1\" %2 \"%3\"").arg(m_docs->title(), has ? "holds" : "does not hold", rest));
+        } else if (verb == QStringLiteral("dockeys")) {          /* keys to the pager: characters, or space enter esc pgdn pgup home end up down bksp C-x */
+            m_docs->press(rest);
+        } else if (verb == QStringLiteral("docat")) {            /* #! docat top | end | pct N | [pages N] [lines N] [halves N] */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            const int at = m_docs->at(), bottom = m_docs->bottom();
+            bool ok = false; int want = 0;
+            if (rest == QStringLiteral("top")) ok = at == 0 && bottom > 0;
+            else if (rest == QStringLiteral("end")) ok = at == bottom && bottom > 0;
+            else if (a.size() == 2 && a.at(0) == QStringLiteral("pct")) { want = int(a.at(1).toInt() / 100.0 * bottom); ok = at == want && bottom > 0; }
+            else {
+                for (int i = 0; i + 1 < a.size(); i += 2)
+                    want += a.at(i + 1).toInt() * (a.at(i) == QStringLiteral("pages") ? m_docs->pageStep()
+                                                   : a.at(i) == QStringLiteral("halves") ? m_docs->pageStep() / 2 : m_docs->lineStep());
+                ok = at == want && want > 0 && want < bottom;
+            }
+            check(ok, QStringLiteral("the page stands at %1 of %2 (a page is %3, a line %4), wanted %5 (%6)")
+                          .arg(at).arg(bottom).arg(m_docs->pageStep()).arg(m_docs->lineStep()).arg(rest).arg(want));
+        } else if (verb == QStringLiteral("docfind")) {          /* as typed in the Find box */
+            m_docs->typeFind(rest);
+        } else if (verb == QStringLiteral("docfindkey")) {       /* a key in the Find box: enter, back (Shift-Enter), esc */
+            m_docs->findKey(rest);
+        } else if (verb == QStringLiteral("docsel")) {           /* the match the pager stands on */
+            check(m_docs->selected() == rest, QStringLiteral("the match selected is \"%1\", wanted \"%2\"").arg(m_docs->selected(), rest));
+        } else if (verb == QStringLiteral("docstatus") || verb == QStringLiteral("docnostatus")) {
+            const bool has = m_docs->status().contains(rest);
+            check(has == (verb == QStringLiteral("docstatus")), QStringLiteral("the pager's line reads \"%1\", %2 \"%3\"").arg(m_docs->status(), has ? "which holds" : "without", rest));
+        } else if (verb == QStringLiteral("doctop")) {           /* the line at the top of the view */
+            check(m_docs->topLine().contains(rest), QStringLiteral("the top line reads \"%1\", wanted \"%2\" in it %3").arg(m_docs->topLine().left(60), rest, m_docs->probe(rest)));
+        } else if (verb == QStringLiteral("docgo")) {            /* click a heading in the contents */
+            check(m_docs->goHeading(rest), QStringLiteral("the contents have no heading \"%1\"").arg(rest));
+        } else if (verb == QStringLiteral("doclink")) {          /* click a link */
+            m_docs->click(rest);
+        } else if (verb == QStringLiteral("dochelp")) {          /* as typed in the Help on box */
+            m_docs->help(rest);
+        } else if (verb == QStringLiteral("dochelpbusy")) {      /* the same, 150 ms into the next line */
+            m_testHelpBusy = rest;
+        } else if (verb == QStringLiteral("f1")) {               /* #! f1 TEXT: F1 with TEXT on the line, the cursor at its end */
+            m_console->typeText(rest);
+            m_helpWordAct->trigger();
+            m_console->typeText(QString());
+        } else if (verb == QStringLiteral("doctoc")) {           /* #! doctoc yes|no: is there a list of headings to offer? */
+            check(m_docs->tocOffered() == (rest == QStringLiteral("yes")), QStringLiteral("Contents is %1").arg(m_docs->tocOffered() ? "offered" : "not offered"));
+        } else if (verb == QStringLiteral("docheads")) {         /* #! docheads N M: N headings in the text, M in the contents */
+            const int n = rest.section(QChar(' '), 0, 0).toInt(), m = rest.section(QChar(' '), 1, 1).toInt();
+            check(m_docs->headings() == n && m_docs->tocItems() == m,
+                  QStringLiteral("%1 headings, %2 in the contents; wanted %3 and %4").arg(m_docs->headings()).arg(m_docs->tocItems()).arg(n).arg(m));
+        } else if (verb == QStringLiteral("doccode")) {          /* at least this many examples on their own ground */
+            check(m_docs->codeBlocks() >= rest.toInt() && rest.toInt() > 0, QStringLiteral("%1 examples set apart, wanted at least %2").arg(m_docs->codeBlocks()).arg(rest));
+        } else if (verb == QStringLiteral("docpics")) {          /* #! docpics N: every picture found, and N of them at least */
+            int drawn, missing;
+            m_docs->pictures(&drawn, &missing);
+            check(missing == 0 && drawn >= rest.toInt() && rest.toInt() > 0,
+                  QStringLiteral("%1 pictures drawn and %2 not found, wanted at least %3 and none missing").arg(drawn).arg(missing).arg(rest));
+        } else if (verb == QStringLiteral("docleft")) {          /* how often q has handed the keyboard back */
+            check(m_docsLeft == rest.toInt(), QStringLiteral("the pager was left %1 times, wanted %2").arg(m_docsLeft).arg(rest));
+        } else if (verb == QStringLiteral("doczoom")) {          /* larger text: the page keeps its place */
+            const double before = m_docs->bottom() > 0 ? double(m_docs->at()) / m_docs->bottom() : -1;
+            const int line = m_docs->lineStep();
+            zoom(+3);
+            const double after = m_docs->bottom() > 0 ? double(m_docs->at()) / m_docs->bottom() : -2;
+            check(m_docs->lineStep() > line && before > 0.05 && qAbs(after - before) < 0.01,
+                  QStringLiteral("larger text: a line went from %1 to %2, the place from %3 to %4").arg(line).arg(m_docs->lineStep()).arg(before).arg(after));
+            zoom(0);
         } else if (verb == QStringLiteral("paste")) {            /* several lines at once, \n between them */
             QString t = rest; t.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
             QApplication::clipboard()->setText(t);
@@ -1694,8 +2517,11 @@ private:
     QLabel         *m_gridTitle{}, *m_plotLabel{}, *m_state{};
     QToolButton    *m_gridUp{};
     PlotView       *m_plot{};
-    QDockWidget    *m_dataDock{}, *m_plotDock{};
-    QAction        *m_breakAct{};
+    QDockWidget    *m_dataDock{}, *m_plotDock{}, *m_docsDock{};
+    DocsPane       *m_docs{};
+    int             m_docsLeft = 0;
+    bool            m_docsSized = false;
+    QAction        *m_breakAct{}, *m_helpWordAct{};
     QAction        *m_themeActs[3]{};
     QFont           m_mono, m_defaultMono;
     QByteArray      m_defaultState;
@@ -1714,7 +2540,7 @@ private:
     int             m_scriptAt = 0, m_checks = 0, m_failures = 0, m_testBreakMs = 0, m_testCloseMs = 0, m_quitCode = -1;
     bool            m_testBreakArmed = false;
     QStringList     m_testBusy;
-    QString         m_testViewBusy;
+    QString         m_testViewBusy, m_testHelpBusy;
     QString         m_stream, m_testDir;
 };
 
@@ -1727,6 +2553,7 @@ int main(int argc, char **argv)
             printf("cozy-qt %s (Qt %s)\n", cozy_gui_version(), qVersion());
             return 0;
         }
+    cozy_gui_prepare();
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("cozy"));
     QCoreApplication::setApplicationName(QStringLiteral("cozy-qt"));

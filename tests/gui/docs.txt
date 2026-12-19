@@ -1,0 +1,231 @@
+#! doctoc no
+#! doctab
+more off
+#! doc Manual
+#! docat top
+#! dochelp eig
+#! doc Help
+#! dochas eigendecomposition -> {values, vectors}
+#! docnot no name or loaded package
+print(5 * 9)
+#! console 45
+#! doctoc no
+#! dochelp zzzqq
+#! dochas no name or loaded package called 'zzzqq'
+#! dochelp robust standard errors
+#! dochas lookfor robust standard errors
+#! dochas books
+#! f1 let v = norm
+#! dochas help norm
+#! dochas norm(x) | norm(x, p)
+load("dist")
+#! f1 2 * norm.pdf
+#! dochas help norm.pdf
+#! dochas normal density at x.
+manual
+#! doc Manual
+#! noconsole Getting started
+#! dochas 18. Grammar summary
+#! doctoc yes
+#! docpics 1
+#! doccode 60
+#! docat top
+#! docstatus Manual · The Cozy Manual · 0%
+#! dockeys space
+#! docat pages 1
+#! dockeys j
+#! docat pages 1 lines 1
+#! dockeys 5 j
+#! docat pages 1 lines 6
+#! dockeys 6 k
+#! docat pages 1
+#! dockeys b
+#! docat top
+#! dockeys d d u
+#! docat halves 1
+#! dockeys u e enter down C-n C-e
+#! docat lines 5
+#! dockeys y up C-p C-y
+#! docat lines 1
+#! dockeys k C-d
+#! docat halves 1
+#! dockeys C-u C-v
+#! docat pages 1
+#! dockeys C-b f
+#! docat pages 1
+#! dockeys bksp pgdn pgdn pgup
+#! docat pages 1
+#! dockeys 2 5 p
+#! docat pct 25
+#! dockeys G
+#! docat end
+#! docstatus end
+#! dockeys g
+#! docat top
+#! dockeys 5 0
+#! docstatus :50
+#! dockeys %
+#! docat pct 50
+#! docnostatus :50
+#! theme
+#! docat pct 50
+#! dochas 18. Grammar summary
+#! dockeys home
+#! docat top
+#! dockeys > <
+#! docat top
+#! dockeys end
+#! docat end
+#! docgo The window: cozy --cute
+#! doctop The window: cozy --cute
+#! docstatus Manual · The window: cozy --cute ·
+#! docfind Break
+#! docsel Break
+#! docstatus match 1 of
+#! dockeys n
+#! docstatus match 2 of
+#! dockeys N N
+#! docstatus from the bottom
+#! docfind zzzqq
+#! docstatus not found
+#! docnostatus match
+#! docfind cute
+#! docsel cute
+#! docfind Cute
+#! docstatus not found
+#! dockeys g
+#! docfind qr(
+#! docstatus match 1 of
+#! docfindkey enter
+#! docstatus match 1 of
+#! docfindkey back
+#! docstatus from the bottom
+#! dockeys /
+#! docfind getting started
+#! docsel Getting started
+#! docstatus match 1 of
+#! dockeys n
+#! docstatus match 2 of
+#! doclink #7-functions
+#! doctop 7. Functions
+#! doclink #no-such-heading
+#! docstatus no heading
+#! doclink PACKAGES.md
+#! doc Packages
+#! doclink KNOWN_LIMITATIONS.md
+#! docstatus is not one of the documents here
+#! doc Packages
+#! dockeys 3 0 %
+#! doczoom
+#! docleft 0
+#! dockeys q
+#! docleft 1
+#! dockeys esc
+#! docleft 2
+#! dockeys h
+#! doc Pager keys
+#! dochas back to the console
+#! dockeys ?
+#! docfind half
+#! docstatus match 3 of 3 · from the bottom
+#! dockeys n
+#! docstatus match 2 of 3
+#! docnostatus from the
+#! dockeys N
+#! docstatus match 3 of 3
+#! dockeys /
+#! docfind half
+#! docstatus match 1 of 3
+#! dockeys n
+#! docstatus match 2 of 3
+#! dockeys N
+#! docstatus match 1 of 3
+#! docsel half
+manual book
+#! doc Book of examples
+#! docpics 20
+manual changelog
+#! doc What changed
+manual lessons
+#! doc Lessons
+manual design
+#! doc Design notes
+manual readme
+#! doc Readme
+manual nosuch
+#! doc Readme
+#! console manual: unknown document; try one of: manual, manual book
+#! docopen 1
+#! doc Manual
+#! dockeys 4 0 %
+#! docopen 2
+#! doc Book of examples
+#! docopen 1
+#! docat pct 40
+more on
+print(6 * 7)
+#! console 42
+#! doc Manual
+for i = 1:300 do print(i * 7) end
+#! doc Output
+#! dochas 2093
+#! noconsole 2093
+#! doctoc no
+#! dockeys 1 2 0 g
+#! doctop 840
+#! docfind 00
+#! docstatus match 2 of 7
+#! doctop 1001
+#! docsel 00
+#! dockeys G
+#! docat end
+#! docopen 1
+#! doc Manual
+for i = 1:400 do print(i * 11) end; undefined_name
+#! doc Output
+#! dochas 4389
+#! docnot 2093
+#! docat top
+#! red undefined_name
+for i = 1:350 do print(i * 17) end
+#! doc Output
+#! dochas 5950
+#! docnot 4389
+system("echo $((100 + 11)) 1>&2"); print(11 * 11)
+#! order 111 | 121
+more off
+for i = 1:200 do print(i * 13) end
+#! console 2587
+#! docnot 2587
+let x = 0
+#! docopen 1
+#! docfind search the history backwards
+#! doctop Ctrl-R
+#! docsel search the history backwards
+#! docfind
+#! docopen 1
+#! docgo 9. Linear algebra
+#! doctop 9. Linear algebra
+#! docwidth 760
+let w1 = 1
+#! doctop 9. Linear algebra
+#! docwidth 430
+let w2 = 1
+#! doctop 9. Linear algebra
+#! resize 1280 420
+load("symb")
+#! dochelp symb
+#! dockeys G
+#! docat end
+#! docopen 1
+#! dochelp dist
+#! doc Help
+#! docat top
+#! dochas help dist
+#! dochelpbusy x
+#! break 600
+while true do x = x + 1 end
+#! doc Help
+#! dochas help x
+#! dochas a Int value
+#! docnot at the next prompt

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cozy-qt, the REPL in a window, driven offscreen (0.2.11, design entry 55).
 
-Two sessions, each typed into the window by its own test driver
+Three sessions, each typed into the window by its own test driver
 (cozy-qt --test FILE), in a scratch directory:
 
   tests/gui/parity.txt   The same lines go to the terminal REPL (./cozy, its
@@ -11,6 +11,11 @@ Two sessions, each typed into the window by its own test driver
         prompt to the end of input. Between the lines, checks of the panes.
   tests/gui/panes.txt    What only the window has: Break, Tab, the keys, a
         paste of several lines, the theme, quit.
+  tests/gui/docs.txt     The Docs pane (0.2.12, entry 56): the books, help on
+        a name, the pager's keys, find, links, and `more on`.
+
+And short ones written here: the books found from an installed binary,
+COZY_MANUAL, closing the window while something runs, and the history file.
 
 A line that starts with #! is a check the window makes while the REPL waits
 at a prompt; it is not typed (gui/cozy_qt.cpp, testDirective). The window
@@ -23,7 +28,8 @@ import os, pty, re, select, shutil, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "cozy-qt")
 COZY = os.path.join(ROOT, "cozy")
-NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll"}   # the #! lines that act and check nothing
+NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
+              "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth"}   # the #! lines that act and check nothing
 failures = []
 
 def fail(msg):
@@ -70,13 +76,15 @@ def terminal(lines, cwd, home):
     os.close(m)
     return out.decode("utf-8", "replace").replace("\r", "")
 
-def window(name, cwd, home, more=()):
+def window(name, cwd, home, more=(), qt=None, env=None):
     """cozy-qt --test: (verdict line, stream, console text)"""
+    qt = qt or QT
+    e = env_for(home); e.update(env or {})
     out = os.path.join(cwd, "out")
     path = name if os.path.isabs(name) else os.path.join(ROOT, "tests", "gui", name)
     try:
-        r = subprocess.run([QT, "--test", path, "--out", out, *more],
-                           cwd=cwd, env=env_for(home), capture_output=True, text=True, timeout=150)
+        r = subprocess.run([qt, "--test", path, "--out", out, *more],
+                           cwd=cwd, env=e, capture_output=True, text=True, timeout=150)
     except subprocess.TimeoutExpired:
         fail(f"{name}: the window did not finish in 150 s"); return "", "", ""
     said = r.stderr.strip().split("\n")
@@ -137,6 +145,37 @@ verdict, got, console = window("panes.txt", d3, h3)
 if verdict and "quit(3)" not in verdict:
     fail("panes.txt ends with quit(3), and the window did not report it: " + verdict)
 print(f"gui: panes.txt: {verdict or 'no verdict'}")
+
+# ---- the Docs pane: the books, help, and the pager `more on` and `manual` use ----
+d4, h4 = scratch()
+verdict, got, console = window("docs.txt", d4, h4)
+print(f"gui: docs.txt: {verdict or 'no verdict'}")
+if not failures: shutil.rmtree(d4, ignore_errors=True)
+
+# ---- installed, the books and their pictures are in ../share/cozy from the
+# binary, and a book that is not there is said to be missing (by the REPL in
+# the console, and by the pane when its menu asks) ----
+d, h = scratch()
+os.makedirs(os.path.join(d, "prefix", "bin")); os.makedirs(os.path.join(d, "prefix", "share", "cozy", "docs"))
+shutil.copy(QT, os.path.join(d, "prefix", "bin", "cozy-qt"))
+for f in ("MANUAL.md", "BOOK.md"): shutil.copy(os.path.join(ROOT, f), os.path.join(d, "prefix", "share", "cozy", f))
+for sub in ("brand", "vignettes"): shutil.copytree(os.path.join(ROOT, "docs", sub), os.path.join(d, "prefix", "share", "cozy", "docs", sub))
+inst = os.path.join(d, "installed.txt")
+open(inst, "w").write("manual\n#! doc Manual\n#! docpics 1\n#! dochas 18. Grammar summary\nmanual book\n#! doc Book of examples\n#! docpics 20\n"
+                      "manual packages\n#! console manual: PACKAGES.md not found\n#! doc Book of examples\n"
+                      "#! docopen 3\n#! doc Packages\n#! dochas PACKAGES.md was not found\n#! doctoc no\n")
+verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
+print(f"gui: installed: the books are found in ../share/cozy, and one that is missing is said to be ({verdict or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
+
+# ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----
+d, h = scratch()
+open(os.path.join(d, "mine.md"), "w").write("# A manual of my own\n\nIt has one section.\n\n## The only section\n\nForty-two.\n\n```\ncozy> 6 * 7\n42\n```\n\n### A part\n\n#### A detail\n\nSmall print.\n")
+own = os.path.join(d, "own.txt")
+open(own, "w").write("manual\n#! doc Manual\n#! dochas Forty-two.\n#! docnot Grammar summary\n#! docheads 4 3\n#! doccode 1\nmanual book\n#! dochas Cozy by Example\n")
+verdict, _, _ = window(own, d, h, env={"COZY_MANUAL": os.path.join(d, "mine.md")})
+print(f"gui: COZY_MANUAL: the pane shows the file it names ({verdict or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
 
 # ---- closing the window ends the session: at once when the REPL can be
 # stopped (a loop), within the three seconds the window allows when it
