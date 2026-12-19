@@ -66,6 +66,21 @@ jobs:
           printf '#! fonts yes\n#! cover cover.png\n' > /tmp/installed_look.txt
           cd /tmp && QT_QPA_PLATFORM=offscreen "$HOME/.local/bin/cozy-qt" --test /tmp/installed_look.txt --out /tmp/installed_look 2>&1 | grep -q 'PASS, 2 checks'
 
+  valgrind:
+    # The window's scripts under valgrind (0.2.19): memory read or written
+    # after it was freed, in Qt's code as well as ours. A job of its own:
+    # it takes about as long as the whole of the Linux job, and neither
+    # should wait for the other. gnuplot is for the scripts that plot.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y libreadline-dev qt6-base-dev qt6-svg-dev pkg-config valgrind gnuplot-nox
+      - name: build
+        run: make -j4 cozy cozy-qt
+      - name: the window under valgrind
+        run: make test-gui-valgrind
+
   refs:
     # The reference scripts: Cozy against numpy, scipy, pandas, sympy, ArviZ
     # and Dynare, on both Linux backends. COZY_REQUIRE_REFS turns "skipped,

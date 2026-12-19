@@ -1904,6 +1904,7 @@ public:
         const Row *cur = current();
         const QString was = cur ? cur->name : QString();
         m_building = true;
+        m_builds++;
         m_rows = rows;
         m_list->clear();
         QTreeWidgetItem *again = nullptr;
@@ -1930,7 +1931,6 @@ public:
                                          : QStringLiteral("%1 packages, %2 loaded").arg(m_rows.size()).arg(loaded));
         buttons();
     }
-    /* the box was not the user's to change just now: draw what is so again, and say why */
     /* The columns as wide as their widest cell or their heading, whichever
      * is wider. After the list changes, and after the theme does: a theme
      * changes the heading's face and padding, and so what it needs. */
@@ -1938,10 +1938,23 @@ public:
     {
         fitColumns(m_list);
     }
-    void refuse(const QString &why) { const QVector<Row> keep = m_rows; refresh(keep); m_note->setText(why); }
+    /* The box was not the user's to change just now: put every box back to
+     * what is so, and say why. In place, and never by making the list again:
+     * this runs inside the box's own "changed" signal, where Qt is still at
+     * work on the item, and making the list again frees the item under it
+     * (0.2.13 to 0.2.18 did; it was read after it was freed). */
+    void refuse(const QString &why)
+    {
+        for (int i = 0; i < m_list->topLevelItemCount(); i++) {
+            QTreeWidgetItem *it = m_list->topLevelItem(i);
+            it->setCheckState(0, m_rows.at(it->data(0, Qt::UserRole).toInt()).loaded ? Qt::Checked : Qt::Unchecked);
+        }
+        m_note->setText(why);
+    }
 
     /* ---- for the test ---- */
     const QVector<Row> &rows() const { return m_rows; }
+    int builds() const { return m_builds; }      /* how often the list was made again */
     QString note() const { return m_note->text(); }
     QString about() const { return m_about->isHidden() ? QString() : m_about->text(); }
     int shown() const { int n = 0; for (int i = 0; i < m_list->topLevelItemCount(); i++) n += !m_list->topLevelItem(i)->isHidden(); return n; }
@@ -2011,6 +2024,7 @@ private:
     QLabel       *m_note{}, *m_about{};
     QVector<Row>  m_rows;
     bool          m_building = false;
+    int           m_builds = 0;
 };
 
 /* ================= the editor ================================================
@@ -4505,7 +4519,9 @@ public:
         if (!f.open(QIODevice::ReadOnly)) { fail(QStringLiteral("cannot read %1").arg(file)); return; }
         m_script = QString::fromUtf8(f.readAll()).split(QChar('\n'));
         if (!m_script.isEmpty() && m_script.last().isEmpty()) m_script.removeLast();
-        QTimer::singleShot(120000, this, [this] { fail(QStringLiteral("timed out at script line %1").arg(m_scriptAt)); verdict(); });
+        /* (two minutes for a script, unless COZY_QT_TEST_SECONDS says more: under valgrind the program is twenty times slower) */
+        const int patience = qMax(120, qEnvironmentVariableIntValue("COZY_QT_TEST_SECONDS"));
+        QTimer::singleShot(patience * 1000, this, [this] { fail(QStringLiteral("timed out at script line %1").arg(m_scriptAt)); verdict(); });
     }
 
 protected:
@@ -4621,10 +4637,12 @@ private slots:
             m_testPkgBusy.clear();
             QTimer::singleShot(150, this, [this, name] {
                 const bool before = m_pkgs->ticked(name);
+                const int builds = m_pkgs->builds();
                 m_pkgs->click(name);
-                check(!m_parked && m_pkgs->ticked(name) == before && m_pkgs->note().contains(QStringLiteral("the session is busy")),
-                      QStringLiteral("a box clicked while running: it reads %1 (was %2) and the pane says \"%3\"")
-                          .arg(m_pkgs->ticked(name)).arg(before).arg(m_pkgs->note()));
+                /* (the list as it was, box for box, and not a new one: a list made again inside the click frees the item Qt is in) */
+                check(!m_parked && m_pkgs->ticked(name) == before && m_pkgs->builds() == builds && m_pkgs->note().contains(QStringLiteral("the session is busy")),
+                      QStringLiteral("a box clicked while running: it reads %1 (was %2), the list was made again %3 times, and the pane says \"%4\"")
+                          .arg(m_pkgs->ticked(name)).arg(before).arg(m_pkgs->builds() - builds).arg(m_pkgs->note()));
             });
         }
         if (!m_testEdBusy.isEmpty()) {           /* an editor command (run, run-lines) while this line runs */

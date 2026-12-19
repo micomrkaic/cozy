@@ -1775,3 +1775,31 @@ set between the value the code gives and the value its absence gives,
 and both are measured before the number is written down. (3) When a
 feature leads somewhere ("go to", "open", "show"), look at what can be
 done on arrival; a way in is not finished by arriving.
+
+### Trap: the crash that mostly passes (0.2.19)
+
+0.2.13 refused a click on a package's box, while the session was busy, by
+making the list of packages again. The refusal ran inside the signal the
+box sends when it changes, so Qt was still in the item when the item was
+freed, and went on to read it. The test of exactly this (a box clicked
+while a loop runs) passed in every run here, on CI's Linux and on CI's
+Mac for six releases: the freed memory is given at once to the new
+list's item, which holds the same thing. It failed once, on the owner's
+machine, in a run of the suite; it was found because `coredumpctl` was
+being read for another reason. The address sanitizer guards the
+interpreter and would not have seen this in the window: the read is
+made by Qt's code, which our builds do not instrument. Valgrind sees it
+at the first run, with the stack that freed the item.
+
+Laws. (1) Nothing that a signal came from is destroyed inside that
+signal: a list is not cleared, a widget not deleted, from a slot its own
+item or child is calling. Put the state back in place, or do the
+rebuilding after the signal has returned. (2) The window's scripts run
+under valgrind in the rite (`make test-gui-valgrind`): a sanitizer sees
+the code it compiled, and most of a window's code is the toolkit's.
+(3) A test that passes says the outcome was right this time. Where the
+defect is in how the outcome is reached (memory, order, timing), write a
+check on the how as well: here, that the list was not made again.
+(4) A core dump from a test run is a finding even if the next run
+passes: `coredumpctl list --since today` belongs after any run that
+failed and was run again, before it is called a fluke.

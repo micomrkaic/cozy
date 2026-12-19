@@ -1,5 +1,70 @@
 # Cozy changelog
 
+## 0.2.19 — a box clicked while the session is busy
+
+Found in the journal of the owner's X1 on 2026-12-19, while looking for
+something else: `coredumpctl` listed one core dump for the day, cozy-qt,
+a segmentation fault at 11:00:13 in the suite's own run of
+tests/gui/packages.txt.
+
+### Fixed
+- **A package's box clicked while something was running could crash the
+  window** (0.2.13 to 0.2.18). The click is refused ("the session is
+  busy"), and the refusal put the boxes back by making the whole list
+  again. That happened inside the box's own "changed" signal, so the
+  list's items were freed while Qt was still at work in one of them, and
+  Qt then read the freed item. Most runs survived, because the memory
+  was handed straight to the new list and looked the same; the owner's
+  run of the suite did not. A click with the mouse takes the same path
+  as the test's. The refusal now puts each box back in place and frees
+  nothing.
+
+### Added
+- **`make test-gui-valgrind`** (tests/run_gui_valgrind.py): every script
+  of the window under valgrind, which watches Qt's code as well as
+  ours, failing on any read or write of memory that is not the
+  program's. The window had the thread sanitizer only, and no sanitizer
+  build of ours would have seen this: the read was made by Qt's code,
+  which we do not compile. It is part of the rite and of CI's Linux job,
+  not of `make test` (it takes minutes).
+- The test of a box clicked while busy also checks that the list was
+  not made again, so the cause is caught at full speed too, and not only
+  its effect under valgrind.
+
+### Checked
+- **The fault, before the mend, on the program as 0.2.18 shipped it.**
+  Valgrind on packages.txt: "Invalid read of size 8", 56 bytes inside a
+  block of 96 "free'd" by `PackagesPane::refresh`, called from
+  `MainWindow::onPackage`, from the list's `itemChanged`, from the same
+  Qt function that then made the read, called from the test's click.
+  That is the owner's stack (the click's lambda, then Qt's widgets), with
+  the half his core dump could not show. The crash itself was not
+  reproduced here as the program stood: with freed memory scribbled over
+  (`MALLOC_PERTURB_`) it still passed, the memory being reused at once.
+  With the list cleared and not made again inside the click, it died on
+  the spot.
+- **After the mend:** `make test-gui-valgrind`, all eight scripts, no
+  access to memory that is not the program's, and every script's own
+  checks passing under it (docs.txt takes 26 minutes there, look.txt 17,
+  the rest two or less; side by side, half an hour in all).
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs). WebAssembly suite 4103 of 4103. The window's test,
+  26 lines, and `make test-gui-tsan` pass as in 0.2.18.
+- Planted defects, each through the whole of `bash tests/run_gui.sh`: 4,
+  of which 2 did not compile as written and were rewritten. All 4
+  caught, the old code among them: put back, the suite says "the list
+  was made again 1 times" at full speed, without valgrind.
+- The other lists of the window (workspace, history, the books'
+  contents, the keys dialog) were read for the same shape, a list
+  cleared from a slot that one of its own items called: none.
+- Every log of the run (22) was searched for "warning": none.
+- Not checked: the mend under Qt 6.10, which the owner's machine has and
+  where it crashed. Valgrind ran here, and runs in CI, on Ubuntu's Qt
+  6.4. CI's valgrind job is new with this pull request and has not run
+  before.
+
 ## 0.2.18 — Preferences
 
 The last of the four things the owner asked for on 2026-12-19: "(2) a
