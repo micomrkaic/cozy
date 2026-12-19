@@ -1405,14 +1405,14 @@ private:
             size_t len = 0;
             char *t = cozy_gui_doc(p.name.toUtf8().constData(), &len);
             m_view->document()->clear();
-            m_view->setFont(m_body);
+            m_view->document()->setDefaultFont(m_body);
             if (t) { m_view->setMarkdown(QString::fromUtf8(t, qsizetype(len))); dress(); }
             else m_view->setPlainText(QStringLiteral("%1 was not found: beside cozy-qt, in ../share/cozy from it (make install puts it there), "
                                                      "or in the working folder.\n").arg(p.file));
             free(t);
         } else {
             m_view->document()->clear();
-            m_view->setFont(m_mono);
+            m_view->document()->setDefaultFont(m_mono);
             m_view->setPlainText(p.text.isEmpty() ? QString() : p.text);
         }
         /* laid out whole, now: the scroll bar's range is the document's, so
