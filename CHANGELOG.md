@@ -1,5 +1,63 @@
 # Cozy changelog
 
+## 0.2.13 — the window's Packages pane
+
+The second of the owner's six of 2026-12-18: "a window/facility to load/un
+load packages like packeur (which does not work in the GUI". Design entry
+57.
+
+### Added
+- **The Packages pane** of `cozy --cute`: what `packeur` draws on a
+  terminal, as a list. Every package on offer, a box that says whether it
+  is loaded, how many of its names are in the workspace, and what it is
+  (the heading of its section of the Packages book; for a package the
+  book does not have, the head of its file's first comment). A filter
+  box narrows the list by words of the name or the description.
+- **The pane types; the REPL loads.** A box ticked puts `load("name")` at
+  the prompt and a box cleared puts `clear("label")` there, as a line in
+  the console and in the history. The list is read from the session
+  again at every prompt, so a load that failed leaves its box empty.
+  While something runs the box goes back and the pane says why.
+- "In the book" (or a double-click) opens the package's section of the
+  Packages book in the Docs pane; "Its names" asks `help` about a loaded
+  package.
+- `packeur` typed in the window brings the pane forward. (It printed
+  "cancelled" there.)
+
+### Fixed
+- **`packeur` at an installed cozy drew a loaded package's box empty**,
+  and toggling it loaded the package a second time where it should have
+  unloaded it. The box was looked up by the label a package has in a
+  build tree (`packages/dist.cz`); installed, the label is
+  `../share/cozy/packages/dist.cz`. Found while giving the pane the
+  same list: the lookup is one function now, by the label `load` itself
+  gives the file.
+  `tests/run_packeur.sh` has the scenario, and 0.2.12 built without the
+  change fails it. (Earlier releases were not built to see how far
+  back it goes.)
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test, 333 checks in eight sessions: parity 62 (2535
+  characters and 40 prompts equal to the terminal's), panes 55, docs
+  133, the installed books 10, packages 52, the installed packages 12,
+  `COZY_MANUAL` 6, the history file 3.
+- `tests/run_packeur.sh`: 5 scenarios. The fifth is the installed
+  layout, and 0.2.12 built without this change fails it ("loaded 1;
+  cleared 0" where a loaded package was toggled).
+- `make test-gui-tsan`, with the Packages session added: 0 reports of
+  an access made by this repository's code.
+- 35 planted defects, each through `bash tests/run_gui.sh`. First run:
+  29 caught, 2 passed, 4 did not compile as written. The two that
+  passed (the filter content with any one of its words; the button
+  loading a package that is loaded) each got a check, the four were
+  rewritten, and all 35 were run on the final code: 35 caught.
+- macOS is CI's to say.
+
 ## 0.2.12 — the window reads: the books, help and a pager
 
 The owner, 2026-12-18, after running 0.2.11: "we need the following (1) a

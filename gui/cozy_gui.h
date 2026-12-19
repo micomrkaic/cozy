@@ -39,6 +39,8 @@ typedef struct {
     void  (*plot)(void *ud, const char *path);
     /* exit() or quit() was called. Must not return. */
     void  (*quit)(void *ud, int code);
+    /* packeur was called: show the list of packages (0.2.13). */
+    void  (*packages)(void *ud);
     void  *ud;
 } CozyGuiHost;
 
@@ -113,6 +115,17 @@ char *cozy_gui_doc(const char *name, size_t *len);
 /* While the REPL waits: what `help WHAT` prints, or `lookfor WHAT` when
  * WHAT is several words. malloc'd. */
 char *cozy_gui_help(const char *what);
+
+/* ---- packages (0.2.13) ----
+ *
+ * While the REPL waits: the packages packeur offers, in its order. `name`
+ * is what load() takes ("dist"), `label` what clear() takes to unload it
+ * (the label of its file, as `who` shows it), `names` how many of its names
+ * are in the workspace now, `about` the head of the file's own first
+ * comment. The host does not load or unload anything: it types load(...)
+ * or clear(...) at the prompt, as its user would. */
+typedef void (*CozyGuiPkg)(void *ud, const char *name, const char *label, bool loaded, int names, const char *about);
+void cozy_gui_packages(CozyGuiPkg row, void *ud);
 
 #ifdef __cplusplus
 }

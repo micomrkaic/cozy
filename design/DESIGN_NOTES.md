@@ -3387,3 +3387,56 @@ NOT BUILT, and on what trigger.
 - Escapes inside a paged entry are not interpreted or removed (the
   console's reader removes them). Nothing the interpreter prints through
   its own stream has any. TRIGGER: something that does.
+
+## 57. The Packages pane — SHIPPED 0.2.13
+
+THE OWNER, 2026-12-18 (entry 56 has the whole list): "(2) a
+window/facility to load/un load packages like packeur (which does not
+work in the GUI".
+WHAT PACKEUR IS. A menu drawn on a terminal in raw mode: the *.cz files
+of the packages directory, a box for each that is loaded, space to
+toggle, Enter to apply the lot. In the window there is no terminal; it
+read no keys and said "cancelled".
+THE DESIGN.
+- A pane with the same list, read from the session at every prompt under
+  the lock of entry 55: name, whether loaded, how many of its names are
+  in the workspace, what it is.
+- THE PANE DOES NOT LOAD. A box ticked types load("name") at the prompt
+  and a box cleared types clear("label"); the REPL does it, the console
+  shows it, the history keeps it, and the next prompt's reading of the
+  list says whether it happened. Entry 55's rule (the window evaluates
+  nothing) is kept, and the user sees the command he could have typed.
+  CONSIDERED: calling load from the window's thread while the REPL waits,
+  as help is called (entry 56). Help reads; load runs a file, which can
+  print, raise, ask a question or run for a minute, all of which have a
+  home in the REPL and none in a pane.
+- UNLOADING IS BY LABEL, not by name. clear("dist") clears a variable
+  called dist if there is one, and a package's own name is often one of
+  its exports (scatter). The label (packages/dist.cz) names the file.
+- ONE CHANGE AT A TIME, at once. packeur collects toggles and applies
+  them on Enter because a terminal menu has to end. A pane does not.
+- WHAT IT IS, in a line: the heading of the package's section of the
+  Packages book, which was written for a reader ("probability
+  distributions and MCMC"). First built from each file's first comment,
+  which is written for whoever opens the file ("GENERATED from BOOK.md by
+  tools/gen_demo.py. Do not edit"). The comment is still what a package
+  of the user's own gets.
+- packeur() under a host calls a hook, and the window brings the pane
+  forward.
+WHAT WAS FOUND. packeur at an installed cozy drew loaded packages
+unticked (PLAYBOOK, "the label that was right where it was written").
+Fixed for the terminal and the window by the one function both now use.
+NOT BUILT.
+- Reloading a package after editing its file (load again does it; no
+  button). TRIGGER: the editor, entry to come, where it belongs.
+- A package's names as a tree under it. "Its names" asks help, which
+  lists them with a line each.
+- Packages from $COZY_PATH or a folder of the user's choosing in the
+  list. TRIGGER: the owner keeping packages outside packages/.
+PLANTED DEFECTS: 35, each through `bash tests/run_gui.sh`. First run: 29
+caught, 4 did not compile as written, 2 passed. The two: a filter of two
+words was content with either (the test's two words both matched the one
+package it expected), and the Load button loaded a loaded package (no
+test pressed it on one). Each got a check; the four were rewritten; all
+35 were then run on the final code: 35 caught.
+

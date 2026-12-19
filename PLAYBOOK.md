@@ -1685,3 +1685,28 @@ cause not known" and the commit says the same. (3) One candidate a run.
 Two together that pass leave one of them in the code for no reason, and
 a third run to pay for. (4) An explanation that fits every fact in hand
 has been tested against nothing: the facts were what it was built from.
+
+### Trap: the label that was right where it was written (0.2.13)
+
+packeur ticks the box of a loaded package. It found the package's shelf
+by the name "packages/dist.cz", which is what `who` calls it in a build
+tree, where every session of this project runs. Installed, the same file
+is "../share/cozy/packages/dist.cz". The box was empty, and toggling it
+loaded the package again where it should have unloaded it. The harness
+for packeur had four scenarios, all run from the repository.
+
+It was found by writing the same list for the window and asking what a
+label is, not by a test. The claim then went into a comment, and the
+first attempt to verify it "passed" on the old code: the old binary had
+been made by stashing the uncommitted changes, and the change in question
+was in the commit below them. A second build, from the released commit,
+failed as claimed.
+
+Laws. (1) A string that names a file relative to something is built by
+the function that built it the first time (here lg_label), not written
+out again where it is needed. Grep for the literal. (2) What runs
+"beside the binary" has three layouts (the working directory, the build
+tree, installed), and a test that copies the binary into a prefix costs
+ten lines: every lookup by path gets one. (3) "The old code fails this"
+is checked on a binary whose version line and commit were read, built
+from the release and nowhere near the working tree.
