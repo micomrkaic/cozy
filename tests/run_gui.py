@@ -19,6 +19,8 @@ Six sessions, each typed into the window by its own test driver
         cover that is the splash screen and About (0.2.14, entry 58).
   tests/gui/editor.txt   The editor (0.2.15, entry 59): buffers, the two key
         maps, rebinding, find and replace, and running a file or lines.
+  tests/gui/window.txt   The keys to the panes and the layouts (0.2.17,
+        entry 60): where the keyboard goes, and where the panes are.
 
 And short ones written here: the books found from an installed binary,
 COZY_MANUAL, closing the window while something runs, and the history file.
@@ -37,7 +39,7 @@ COZY = os.path.join(ROOT, "cozy")
 NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
               "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth",
               "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll", "look", "splashset",
-              "ednew", "edopen", "edsaveto", "edclose", "edtype", "edset", "edkeys", "edcmd", "edgo", "edselect", "edmap", "edbind", "edanswer", "edime",
+              "ednew", "edopen", "edsaveto", "edclose", "edtype", "edset", "edkeys", "edcmd", "edgo", "edselect", "edmap", "edbind", "edanswer", "edime", "edmapmenu", "edmapdialog", "edown", "layout", "panekey",
               "edbartype", "edbarwith", "edbarkeys", "edbarwithkeys", "edbarall"}   # the #! lines that act and check nothing
 failures = []
 
@@ -155,24 +157,37 @@ def editor_sessions():
     d, h = scratch()
     one = os.path.join(d, "one.txt"); two = os.path.join(d, "two.txt")
     open(os.path.join(d, "a.cz"), "w").write("let a = 1\n"); open(os.path.join(d, "b.cz"), "w").write("let b = 2\n")
-    open(one, "w").write("#! edmapis notepad++\n#! edmap microemacs\n#! edbind save = F2, Ctrl+X Ctrl+S\n#! edbind duplicate-line = Ctrl+C D\n#! edbind recenter =\n"
+    open(one, "w").write("#! edmapis notepad++\n#! edbind comment = Ctrl+J\n#! edmap microemacs\n#! edbind save = F2, Ctrl+X Ctrl+S\n#! edbind duplicate-line = Ctrl+C D\n#! edbind recenter =\n"
                          "#! edopen a.cz\n#! edopen b.cz\n#! edopen a.cz\n#! edcount 2 1\n")
     open(two, "w").write("#! edmapis microemacs\n#! edkeysof save Ctrl+X Ctrl+S, F2\n#! edkeysof duplicate-line Ctrl+C D\n#! edkeysof recenter\n#! edkeysof find Ctrl+S\n"
-                         "#! edcount 2 1\n#! edtab 1 a.cz\n#! edtab 2 b.cz\n#! edtext let a = 1\\n\n#! edkeys F2\n#! edstatus wrote\n")
+                         "#! edcount 2 1\n#! edtab 1 a.cz\n#! edtab 2 b.cz\n#! edtext let a = 1\\n\n#! edkeys F2\n#! edstatus wrote\n"
+                         "#! edmapmenu notepad++\n#! edkeysof comment Ctrl+J\n#! edkeysof save Ctrl+S\n#! edmapmenu microemacs\n#! edkeysof save Ctrl+X Ctrl+S, F2\n")
     window(one, d, h, ["--persist"])
     keys = os.path.join(h, "cozy-config", "cozy", "keys")
     got = open(keys, encoding="utf-8").read() if os.path.exists(keys) else None
-    want = "map = microemacs\nsave = Ctrl+X Ctrl+S, F2\nduplicate-line = Ctrl+C D\nrecenter = \n"
+    want = "map = microemacs\nsave = Ctrl+X Ctrl+S, F2\nduplicate-line = Ctrl+C D\nrecenter = \n[notepad++]\ncomment = Ctrl+J\n"
     if got is None or [l for l in got.split("\n") if l and not l.startswith("#")] != [l for l in want.split("\n") if l]:
         fail(f"the keys file a session leaves is {got!r}; wanted, after its comment, {want!r}")
     verdict, _, _ = window(two, d, h, ["--persist"])
     os.remove(os.path.join(d, "b.cz"))                                # a file that has gone is not opened again
-    open(keys, "w").write("# by hand\nmap = notepad++\nsave = ctrl+s, f2   # lower case is read\nfly = Ctrl+J\nfind = Q\nrun = Ctrl+Bogus\nno equals here\nmap = vim\ncomment = Ctrl+;\n")
+    open(keys, "w").write("# by hand\nmap = notepad++\nsave = ctrl+s, f2   # lower case is read\nfly = Ctrl+J\nfind = Q\nrun = Ctrl+Bogus\nno equals here\nmap = vim\ncomment = Ctrl+;\n"
+                          "[microemacs]\nsave = F2\n[vim]\nfind = F7\nfly = F9\n[notepad++]\nhelp = F6\n[microemacs]\nrecenter = F8\n")      # (under a map that is none, a line is not looked at: "fly" is not named twice)
     open(two, "w").write("#! edmapis notepad++\n#! edkeysof save Ctrl+S, F2\n#! edkeysof find Ctrl+F\n#! edkeysof run F5\n#! edkeysof comment Ctrl+;\n#! edcount 1 1\n#! edtab 1 a.cz\n"
-                         "#! edstatus keys file, line 4: no command called \"fly\" (and 4 more: Editor, Keys)\n#! edbind\n#! edkeysnote line 4: no command called \"fly\"\n#! edkeysnote line 5: Q types a character\n"
+                         "#! edstatus keys file, line 4: no command called \"fly\" (and 5 more: Editor, Keys)\n#! edbind\n#! edkeysnote line 4: no command called \"fly\"\n#! edkeysnote line 5: Q types a character\n"
                          "#! edkeysnote line 6: \"Ctrl+Bogus\" is not a key\n#! edkeysnote line 7: no = in\n#! edkeysnote line 8: no map called \"vim\"\n"
+                         "#! edkeysnote line 12: no map called \"vim\"\n#! edkeysof find Ctrl+F\n#! edkeysof help F6\n#! edmap microemacs\n#! edkeysof save F2\n#! edkeysof recenter F8\n#! edkeysof find Ctrl+S\n#! edmap notepad++\n"
                          "#! edbind comment = Ctrl+;\n#! ednostatus keys file\n")
     verdict2, _, _ = window(two, d, h, ["--persist"])
+    # a map that was visited and left as it came has no section in the file
+    d3, h3 = scratch()
+    three = os.path.join(d3, "three.txt")
+    open(three, "w").write("#! edmap microemacs\n#! edmap notepad++\n#! edbind help = F6\n#! edkeysof help F6\n")
+    window(three, d3, h3, ["--persist"])
+    keys3 = os.path.join(h3, "cozy-config", "cozy", "keys")
+    got3 = [l for l in open(keys3, encoding="utf-8").read().split("\n") if l and not l.startswith("#")] if os.path.exists(keys3) else None
+    if got3 != ["map = notepad++", "help = F6"]:
+        fail(f"the keys file of a session that visited the other map and changed nothing there is {got3!r}; wanted the map and one line")
+    if not failures: shutil.rmtree(d3, ignore_errors=True)
     print(f"gui: the editor's keys are kept in a text file and read back, with the files that were open ({verdict or 'no verdict'}); "
           f"a file written by hand is read and its bad lines are named ({verdict2 or 'no verdict'})")
     if not failures: shutil.rmtree(d, ignore_errors=True)
@@ -225,6 +240,31 @@ def editor_sessions():
     r = subprocess.run([COZY], input="let edit = 41\nedit + 1\n", cwd=d, env=env_for(h), capture_output=True, text=True, timeout=30)
     if "42" not in r.stdout: fail(f"at a terminal, a variable called edit: {r.stdout!r} {r.stderr!r}")
     shutil.rmtree(d, ignore_errors=True)
+
+def window_sessions():
+    """The keys that go to a pane and the layouts (0.2.17). COZY_GUI_ONLY=window
+    runs these and nothing else."""
+    d, h = scratch()
+    verdict, _, _ = window("window.txt", d, h)
+    print(f"gui: window.txt: {verdict or 'no verdict'}")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+    # a layout chosen is the window's the next time, and so is a pane put away
+    d, h = scratch()
+    one = os.path.join(d, "one.txt"); two = os.path.join(d, "two.txt")
+    open(one, "w").write("#! where editor right beside\n#! layout below\n#! shortcut Ctrl+7\n#! where editor bottom below\n")
+    open(two, "w").write("#! where editor bottom below\n#! where docs right beside\n#! front docs yes\n#! layout console\n#! where editor hidden\n")
+    window(one, d, h, ["--persist"])
+    verdict, _, _ = window(two, d, h, ["--persist"])
+    open(two, "w").write("#! where editor hidden\n#! where workspace hidden\n#! shortcut Ctrl+1\n#! where editor right beside\n#! focusis editor\n")
+    verdict2, _, _ = window(two, d, h, ["--persist"])
+    print(f"gui: a layout chosen is kept: the editor below the console ({verdict or 'no verdict'}), the console alone ({verdict2 or 'no verdict'})")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+
+if os.environ.get("COZY_GUI_ONLY") == "window":
+    window_sessions()
+    if failures:
+        print(f"gui: {len(failures)} failure(s) in the window's sessions"); sys.exit(1)
+    print("gui: the sessions of the window's keys and layouts pass (COZY_GUI_ONLY=window: the rest was not run)"); sys.exit(0)
 
 if os.environ.get("COZY_GUI_ONLY") == "editor":
     editor_sessions()
@@ -369,6 +409,7 @@ print(f"gui: installed, the faces and the wordmark are found in ../share/cozy ({
 if not failures: shutil.rmtree(d, ignore_errors=True)
 
 editor_sessions()
+window_sessions()
 
 # ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----
 d, h = scratch()

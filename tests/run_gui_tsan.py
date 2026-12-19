@@ -55,7 +55,7 @@ bad = total = 0
 # runs, five times: there the REPL leaves by itself while the window is
 # still drawing the prompt it asked for last (0.2.11: found by the macOS
 # job as a crash, and here only by the sanitizer)
-for name in ("parity.txt", "panes.txt", "docs.txt", "packages.txt", "editor.txt") + ("close",) * 5:
+for name in ("parity.txt", "panes.txt", "docs.txt", "packages.txt", "editor.txt", "window.txt") + ("close",) * 5:
     d = tempfile.mkdtemp(prefix="cozy_tsan_")
     home = os.path.join(d, "home"); os.mkdir(home, 0o700)
     open(os.path.join(d, "data_file.csv"), "w").write("a,b\n1,2\n")

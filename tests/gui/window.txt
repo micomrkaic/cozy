@@ -1,0 +1,120 @@
+#! shortcuts
+#! focusis console
+#! where editor right beside
+#! front editor no
+#! menukey Ctrl+0 Console
+#! menukey Ctrl+1 Editor
+#! menukey Ctrl+2 Workspace
+#! menukey Ctrl+3 Data
+#! menukey Ctrl+4 Plots
+#! menukey Ctrl+5 History
+#! menukey Ctrl+6 Packages
+#! menukey Ctrl+7 Docs
+#! submenu Panes shown = Editor, Workspace, Data, Plots, History, Packages, Docs
+#! submenu Layout = Editor beside the console, Editor below the console, Editor above the console, The console alone
+#! submenu Key map = Notepad++, MicroEMACS
+#! shortcut Ctrl+1
+#! focusis editor CodeEdit
+#! front editor yes
+#! atleast editor 560 300
+#! front docs no
+#! shortcut Ctrl+7
+#! focusis docs PagerView
+#! front docs yes
+#! front editor no
+#! shortcut Ctrl+4
+#! focusis plots QWidget
+#! front plots yes
+#! shortcut Ctrl+3
+#! focusis data QTableView
+#! front data yes
+#! front plots no
+#! shortcut Ctrl+2
+#! focusis workspace QTreeWidget
+#! shortcut Ctrl+6
+#! focusis packages QTreeWidget
+#! front packages yes
+#! front history no
+#! shortcut Ctrl+5
+#! focusis history QListWidget
+#! front history yes
+#! shortcut Ctrl+0
+#! focusis console Console
+let a = 1
+#! console cozy> let a = 1
+#! claims console Ctrl+3 no
+#! claims editor Ctrl+3 no
+#! claims editor Ctrl+S yes
+#! claims docs Ctrl+0 no
+#! edmap microemacs
+#! claims editor Ctrl+3 no
+#! claims editor Ctrl+0 no
+#! claims editor Ctrl+S yes
+#! edmap notepad++
+#! layout below
+#! where editor bottom below
+#! atleast editor 400 340
+#! front editor yes
+#! where docs right beside
+#! where workspace left beside
+#! shortcut Ctrl+1
+#! focusis editor
+#! shortcut Ctrl+0
+#! focusis console
+#! layout above
+#! where editor top above
+#! atleast editor 400 340
+#! front editor yes
+#! layout console
+#! where editor hidden
+#! where docs hidden
+#! where workspace hidden
+#! shortcut Ctrl+7
+#! where docs right beside
+#! front docs yes
+#! focusis docs
+#! where editor hidden
+#! shortcut Ctrl+1
+#! where editor right beside
+#! front editor yes
+#! atleast editor 560 300
+#! layout below
+#! where editor bottom below
+#! layout beside
+#! where editor right beside
+#! front editor yes
+#! atleast editor 560 300
+#! where docs right beside
+#! where history left beside
+#! front history yes
+#! shortcuts
+#! claims editor Ctrl+3 no
+#! edbind find = Ctrl+3
+#! claims editor Ctrl+3 yes
+#! claims console Ctrl+3 no
+#! shortcut Ctrl+1
+#! edkeys Ctrl+3
+#! focusis editor
+#! shortcut Ctrl+3
+#! focusis data
+#! edbind find = Ctrl+F
+#! claims editor Ctrl+3 no
+let b = a + 1
+#! ws b int = 2
+plot([1; 4; 9])
+plot([2; 3; 5])
+#! plots 2
+#! plotat 2
+#! shortcut Ctrl+4
+#! focusis plots QWidget
+#! panekey plots Left
+#! plotat 1
+#! panekey plots Left
+#! plotat 1
+#! panekey plots Right
+#! plotat 2
+#! panekey plots Right
+#! plotat 2
+#! clicktakes plots yes
+#! clicktakes data yes
+#! clicktakes docs yes

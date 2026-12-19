@@ -392,7 +392,7 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
-## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 59)
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 60)
 
 - **A prototype.** A console, the workspace, a data grid, the plots, the
   history, the books and help (0.2.12), the packages (0.2.13), a look
@@ -471,6 +471,23 @@ compiled.
   View, Console font, and to no theme. Plots are drawn by gnuplot on a
   white ground in every theme. Colours cannot be changed one by one:
   there are five themes and no file of colours to edit.
+- **The keys to the panes are fixed.** Ctrl+0 to Ctrl+7 (0.2.17) are
+  the window's and cannot be given to other panes or to other keys. The
+  editor's commands can be rebound, and a command given `Ctrl+3` there
+  has that key while the editor has the keyboard (the editor's keys come
+  first, as with Ctrl+L below); the keys dialog does not say that the
+  window had it, and from every other pane the key still goes to Data. On a
+  Mac they are Command+0 to Command+7 by Qt's rule, which no one has
+  pressed: the tests trigger the menu's items and compare their keys,
+  on Linux and macOS alike, and do not go through a keyboard.
+- **Four layouts, and dragging.** View, Layout has the editor beside,
+  below or above the console, and the console alone. There is none with
+  the editor on the left, none that moves the side columns, and no way
+  to name an arrangement of your own and call it back: the window keeps
+  the one it was left in and no other. A layout starts from the window
+  as it came, so it docks a floating pane again and undoes dragging. Each
+  layout was checked by where its panes are (which side of the console,
+  and by their pixels); the proportions were looked at once, on Linux.
 - **Where the window keeps its settings** (theme, fonts, the layout, the
   cover's tick) is the platform's place for them: `~/.config/cozy` on
   Linux, the user's preferences on a Mac. `COZY_QT_CONFIG=DIR` keeps

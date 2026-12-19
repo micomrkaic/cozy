@@ -3651,3 +3651,90 @@ blanks at the end of its line, which the script's reader drops. It was
 rewritten; two plants came with later changes (the count of matches
 left in the status line, the keys file's place); the 21 that those
 changes concern were run again: 21 caught.
+
+## 60. Keys to the panes, layouts, the key map in the menu — SHIPPED 0.2.17
+
+ASKED (2026-12-19, after a day with the editor of entry 59): "(1)
+shortcuts to switch between editor, plots etc. something like ctrl-0,
+ctrl-1 etc. (2) a preference editor (3) a way to change the layout, for
+example to have the editor below the command window and not to the
+right. (4) i don't see a way to switch between editor shortcuts inside
+the GUI". This entry is (1), (3) and (4); (2) is entry 61.
+DECISIONS.
+- CTRL+0 IS THE CONSOLE, CTRL+1 TO 7 THE PANES in the View menu's order
+  (Editor, Workspace, Data, Plots, History, Packages, Docs). The owner
+  named the keys; the order puts the two places one writes in on 0 and
+  1. Ctrl+0 was Default font, which keeps its menu item and loses its
+  key: a font is reset once a month and a pane is visited all day. They
+  are the window's shortcuts, so they work from every pane; neither key
+  map of the editor has a command on Ctrl and a digit.
+- A KEY TO A PANE DOES THREE THINGS: shows it, raises it over the tabs
+  it shares a place with, and gives the keyboard to the widget in it
+  that takes keys (the grid, not the pane's frame). The Plots pane took
+  no keys, so it got two: Left and Right. A key that led to a pane
+  where nothing can be typed would have been half the feature.
+- LAYOUTS ARE PRESETS OVER QT'S DOCKS, NOT A SECOND MECHANISM. Each is
+  "the window as it came, and then": the editor moved to the bottom or
+  the top area and given half the height, or every pane closed. The
+  window's corners belong to the side columns, so a pane above or below
+  the console is as wide as the console and no wider. Dragging stays,
+  and what is kept between sessions is still the docks' own state, so
+  there is no setting that says "below": the arrangement is the setting.
+  CONSIDERED: remembering the layout's name and applying it at start;
+  that would undo dragging at every start, which is what "the window
+  comes back as it was left" forbids.
+- "RESET LAYOUT" BECAME THE FIRST LAYOUT, and that one also shows the
+  editor in front: a layout named for the editor that left it behind a
+  tab would have read as a layout that did nothing.
+- THE KEY MAP IS IN THE MENU BECAUSE IT WAS NOT FOUND IN THE DIALOG.
+  It had been at the top of Editor, Keys since 0.2.15, under a label
+  ("Start from the map") that described what the dialog did with it and
+  not what the owner was looking for. Editor, Key map is a radio pair.
+- EACH MAP KEEPS ITS CHANGES. Choosing a map used to put it back as it
+  came, which was tolerable while the choice sat in a dialog about
+  changing keys and is a trap as a menu item: one click to look at the
+  other map would have cost every binding. So a map not in use is kept
+  beside the one in use, the file has a section for it under its name,
+  and "This map as it came" does on purpose what choosing used to do by
+  the way. A keys file of 0.2.15 is a file with no sections and reads
+  as before.
+FOUND ON THE WAY.
+- Asking what a plant in the layouts ought to break showed that a
+  layout left the editor at the width it came with (400) for the rest
+  of the session, since the widening to 620 happens once. A layout is a
+  new start now.
+- The check of where the keyboard went named the pane and not the
+  widget, so a key that gave the keyboard to a pane's frame passed.
+  It names the widget's class now, and that found the Plots pane.
+NOT BUILT.
+- Rebinding the pane keys. TRIGGER: the owner wanting another key; they
+  would join the editor's commands in one table, and one dialog.
+- Layouts of one's own, by name. TRIGGER: a third arrangement the owner
+  keeps rebuilding by dragging.
+- The editor on the left; moving the side columns. TRIGGER: asked.
+- A note in the keys dialog when a command is given a pane's key (in
+  the editor the command wins; KNOWN_LIMITATIONS says so).
+PLANTED DEFECTS: 54 in the first run, each through the suite's own
+entry with the sessions it concerns (`COZY_GUI_ONLY=editor` or `=window
+bash tests/run_gui.sh`, 25 seconds a plant): 42 caught, 2 did not
+compile as written, 10 passed. Of the ten, three were code that did
+nothing and came out (a condition in the keys file's reader; a show()
+of a pane the starting state already shows; a condition on where the
+editor stands before it is widened, where the asking changes nothing
+anyway), and seven were checks that could not fail: a section written
+for a map with no changes (no session visited a map and left it alone);
+a map named twice in the file; the dialog's note on a map with changes,
+and the dialog's box of maps, which no test had ever driven; the
+keyboard given to the frame of the Packages or the Docs pane (the check
+named the pane and not the widget); and the editor's height below the
+console, checked against a number the window reaches without being
+asked. Each got a check. Writing the plants had already taken out four
+lines none of them could have caught (an early return and a guard in
+choosing a map, a shortcut context that is Qt's default, a record of
+the layout chosen that nothing read) and turned the reader's resetting
+of the map into a maker of maps, which has nothing to reset. Second
+run, 23: the nine left of the twelve, nine for the code written since
+(the reader as a maker, Left and Right in Plots, the layouts' new
+start), and five of the first run again through the whole of `bash
+tests/run_gui.sh`: 23 caught, the five on the lines that caught them
+before.

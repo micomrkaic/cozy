@@ -2242,9 +2242,9 @@ supplies it. So the prompt's commands (`help norm`, `who`, `format long`,
 `pause`, `tutor` and the demo are what they are at a terminal. A session
 typed into both is compared character for character in `make test`.
 
-Around the console there are seven panes. Each can be dragged, stacked as a
-tab, floated or closed (View menu), and the window comes back as it was
-left.
+Around the console there are seven panes. Each has a key that goes to
+it, each can be dragged, stacked as a tab, floated or closed, and the
+window comes back as it was left.
 
 | Pane | What it shows |
 |---|---|
@@ -2255,6 +2255,43 @@ left.
 | Docs | The documents `manual` reads, help on any name, and output paged under `more on`: a reader with the keys of `less`, described below. |
 | Editor | Scripts in tabs, with the language's colours, two key maps and keys you can change; it runs a file or its lines through the prompt. Described below. |
 | Packages | The packages on offer, a box for each that says whether it is loaded: what `packeur` draws on a terminal. Tick a box and `load("name")` is typed at the prompt; clear it and `clear("packages/name.cz")` is. "In the book" (or a double-click) opens the package's section of the Packages book, and "Its names" asks `help` about a loaded one. Typing `packeur` brings the pane forward. |
+
+**A key to each pane.** They head the View menu, and they work wherever
+the keyboard is, the editor included:
+
+| Key | Goes to |
+|---|---|
+| Ctrl+0 | the console |
+| Ctrl+1 | the Editor |
+| Ctrl+2 | the Workspace |
+| Ctrl+3 | Data |
+| Ctrl+4 | Plots |
+| Ctrl+5 | History |
+| Ctrl+6 | Packages |
+| Ctrl+7 | Docs |
+
+The key shows the pane if it was closed, brings it to the front if it is
+a tab behind another, and gives it the keyboard: the arrows then move in
+the workspace's list or the grid, Left and Right go through the plots,
+and the Docs pane's reading keys work.
+On a Mac the keys are on Command. (Until 0.2.17 Ctrl+0 was View, Default
+font. That item is still there and has no key.)
+
+**The layout.** View, Layout puts the panes in one of four arrangements
+in one step:
+
+| Layout | What it is |
+|---|---|
+| Editor beside the console | the window as it comes, with the editor in front: to the right of the console |
+| Editor below the console | the console above and the editor under it, between the side columns |
+| Editor above the console | the same, the other way up |
+| The console alone | every pane closed; a pane's key brings it back |
+
+Each starts from the window as it came, so the first of them also undoes
+whatever dragging has done (it stands where "Reset layout" stood).
+Dragging a pane by its title still puts it anywhere a layout does not,
+and View, Panes shown opens and closes them one at a time. The
+arrangement is kept for the next session.
 
 The keys at the prompt are the terminal's. On macOS they are on the
 Control key, as in Terminal; Command-C and Command-V copy and paste.
@@ -2377,13 +2414,16 @@ began. A pattern with a capital letter in it matches case. **Replace**
 on and goes to the next, and All (Alt+Enter) replaces every match, as one
 step to undo. **Go to a line** (Ctrl+G) takes a number.
 
-**The keys are yours.** Editor, Keys opens the list of every command with
-its keys. Choose a map to start from, then give any command other keys:
+**The keys are yours.** There are two maps, and Editor, Key map says
+which is in use and changes it at a click. Editor, Keys opens the list
+of every command with its keys in that map; give any command other keys:
 one key (`F6`, `Ctrl+J`) or a prefix and a key (`Ctrl+C D`), and several
 for one command if you like. A key taken from another command is named.
 A key that types a character (`K`, `Shift+K`) cannot be a command's
-unless a prefix comes first. The Editor menu shows the keys as they are
-now. There are two maps:
+unless a prefix comes first. Each map keeps the changes made to it:
+going to the other map and back finds them as they were, and "This map
+as it came" in the dialog undoes them for the map in use. The Editor
+menu shows the keys as they are now. The two maps:
 
 - **Notepad++**: Ctrl+S, Ctrl+F, Ctrl+D to duplicate a line, Ctrl+Q to
   comment, and the rest as that editor has them. What the map does not
@@ -2399,14 +2439,18 @@ now. There are two maps:
 The keys are kept in a text file, which the dialog names
 (`~/.config/cozy/cozy-qt/keys` on Linux; `DIR/cozy/keys` where
 `COZY_QT_CONFIG=DIR` is set), and it can be written by hand.
-It holds the map and one line for each command whose keys differ from
-the map's:
+It holds the map in use and one line for each command whose keys differ
+from the map's; the changes kept for the other map follow under its name
+in brackets:
 
 ```
 map = microemacs
 save = Ctrl+X Ctrl+S, F2
 duplicate-line = Ctrl+C D
 recenter =
+
+[notepad++]
+comment = Ctrl+J
 ```
 
 A line the window cannot use is named in the editor's status line and

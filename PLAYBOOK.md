@@ -1756,3 +1756,22 @@ builds a configuration on the owner's machines builds it in CI: the
 newest GCC and the Mac's clang compile the sanitizer objects now, not
 only the release ones.
 
+
+### Trap: the check that names the room and not the thing in it (0.2.17)
+
+A key was to take the keyboard to a pane, and the check asked which pane
+the keyboard was in. Two planted defects gave the keyboard to the pane's
+frame, a widget that takes no keys, and both passed: the frame is in the
+pane. Making the check name the widget found a third case that was not a
+plant: the Plots pane had no widget that takes keys at all, so the key
+written for it led to a place where nothing could be pressed. The same
+shape once more in the same release: an editor checked to be "at least
+250 high" is 266 high when the code that sizes it is removed.
+
+Laws. (1) A check names the object that does the work, not the
+container it sits in: the widget and not the pane, the line and not the
+file, the whole of a message when its end matters. (2) A threshold is
+set between the value the code gives and the value its absence gives,
+and both are measured before the number is written down. (3) When a
+feature leads somewhere ("go to", "open", "show"), look at what can be
+done on arrival; a way in is not finished by arriving.
