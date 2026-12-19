@@ -4,7 +4,7 @@
 #! shortcut Ctrl+,
 #! prefsopen yes Look, Editor, Window
 #! prefsnote This session keeps nothing
-#! prefsfonts 0
+#! prefsfonts
 #! prefsnote Single keys are changed in Editor, Keys
 #! prefsis theme system
 #! prefsis cover yes

@@ -58,6 +58,12 @@ preference editor". Design entry 61.
   when the dialog is asked for twice; a system font given in pixels; the
   item's place in the application's menu on a Mac. Not seen: a Mac at
   all. CI runs the window's test there with this pull request.
+- CI's Mac failed the first push on 1 check of 102: the script expected
+  every face in the box to be fixed-width when the dialog opens, and
+  that machine's own fixed-width face (American Typewriter, offscreen)
+  is not marked as one, so the box listed it as the face in use, which
+  is what the box is for. The expectation was this Linux's; the check
+  now allows the face in use and nothing else.
 
 ## 0.2.17 — keys to the panes, layouts, and the key map in the menu
 

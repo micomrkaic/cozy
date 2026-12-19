@@ -5297,13 +5297,14 @@ private:
             QString want = rest.section(QChar(' '), 1);
             if (rest == QStringLiteral("size default")) want = QString::number(prefsDefault().fontSize);
             check(got == want, QStringLiteral("Preferences shows %1 = %2, wanted %3").arg(rest.section(QChar(' '), 0, 0), got, rest.section(QChar(' '), 1)));
-        } else if (verb == QStringLiteral("prefsfonts")) {       /* #! prefsfonts N: the box of faces lists fixed-width ones, and N that are not (the face in use, when it is not one) */
+        } else if (verb == QStringLiteral("prefsfonts")) {       /* #! prefsfonts [N]: the box of faces lists fixed-width ones, and N that are not: the face in use, when it is not
+                                                                  * one. Without N, none or that one: the system's own face is fixed-width on this Linux and not on CI's Mac. */
             QStringList wide;
             if (m_prefs) for (const QString &f : m_prefs->faces()) if (!QFontDatabase::isFixedPitch(f)) wide.append(f);
             const bool inUse = wide.isEmpty() || (wide.size() == 1 && wide.at(0) == m_prefs->field(QStringLiteral("font")));
             const QStringList faces = m_prefs ? m_prefs->faces() : QStringList();
             const int twice = int(faces.size() - QSet<QString>(faces.cbegin(), faces.cend()).size());
-            check(m_prefs && wide.size() == rest.toInt() && inUse && twice == 0,
+            check(m_prefs && (rest.isEmpty() || wide.size() == rest.toInt()) && inUse && twice == 0,
                   QStringLiteral("the box of faces lists %1 that are not fixed-width: %2; and %3 twice").arg(wide.size()).arg(wide.mid(0, 5).join(QStringLiteral(", "))).arg(twice));
         } else if (verb == QStringLiteral("prefsfaceis")) {      /* the box shows the face monoface or "set font other" left */
             check(m_prefs && m_prefs->field(QStringLiteral("font")) == m_testFace, QStringLiteral("the box of faces shows %1, wanted %2").arg(m_prefs ? m_prefs->field(QStringLiteral("font")) : QString(), m_testFace));
