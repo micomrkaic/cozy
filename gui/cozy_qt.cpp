@@ -1124,10 +1124,16 @@ private:
 
 class PlotView : public QWidget {
 public:
-    PlotView() { setAutoFillBackground(true); }
+    PlotView() { setAutoFillBackground(true); setFocusPolicy(Qt::StrongFocus); }
     bool show(const QByteArray &svg) { bool ok = m_r.load(svg); m_r.setAspectRatioMode(Qt::KeepAspectRatio); update(); return ok; }
     bool valid() const { return m_r.isValid(); }
+    std::function<void(int)> step;       /* Left and Right, once the pane has the keyboard: the plot before, the one after */
 protected:
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (step && (e->key() == Qt::Key_Left || e->key() == Qt::Key_Right)) step(e->key() == Qt::Key_Left ? -1 : 1);
+        else QWidget::keyPressEvent(e);
+    }
     void paintEvent(QPaintEvent *) override
     {
         if (!m_r.isValid()) return;
@@ -1483,6 +1489,7 @@ public:
         return QString();
     }
     void focusText() { m_view->setFocus(); }
+    QWidget *textWidget() const { return m_view; }
     /* brought forward by its tab, with nothing asked of it: the manual */
     void broughtForward() { if (m_at < 0) show(0); }
 
@@ -1827,6 +1834,7 @@ class PackagesPane : public QWidget {
     Q_OBJECT
 public:
     struct Row { QString name, label, about; bool loaded; int names; };
+    QWidget *list() const { return m_list; }
 
     PackagesPane()
     {
@@ -2088,14 +2096,21 @@ static const int ED_NCOMMANDS = int(sizeof ED_COMMANDS / sizeof *ED_COMMANDS);
 class KeyMap {
 public:
     static QStringList presets() { return { QStringLiteral("notepad++"), QStringLiteral("microemacs") }; }
-    KeyMap() { setPreset(QStringLiteral("notepad++")); }
+    KeyMap() : m_preset(QStringLiteral("notepad++")), m_cmd(presetTable(m_preset)) { }
 
     QString preset() const { return m_preset; }
+    /* The map in use. Each map keeps the keys that were changed in it:
+     * going to the other one and coming back loses nothing (since 0.2.17;
+     * before, choosing a map put it back as it came). */
     void setPreset(const QString &name)
     {
-        m_preset = presets().contains(name) ? name : QStringLiteral("notepad++");
-        m_cmd = presetTable(m_preset);
+        const QString to = presets().contains(name) ? name : QStringLiteral("notepad++");
+        m_kept.insert(m_preset, m_cmd);          /* (the map in use named again: put by and taken back, as it was) */
+        m_preset = to;
+        m_cmd = m_kept.contains(to) ? m_kept.take(to) : presetTable(to);
     }
+    /* the map in use, as it came */
+    void restoreOwn() { m_cmd = presetTable(m_preset); }
     static bool isCommand(const QString &id)
     {
         for (int i = 0; i < ED_NCOMMANDS; i++) if (id == QLatin1String(ED_COMMANDS[i].id)) return true;
@@ -2113,17 +2128,18 @@ public:
     /* These keys, and no others, for this command. A key is taken from
      * whatever had it; a key that is another binding's prefix (or has one
      * for its own) takes that binding with it. Returns what was displaced. */
-    QStringList bind(const QString &cmd, const QStringList &keys)
+    QStringList bind(const QString &cmd, const QStringList &keys) { return bindIn(m_cmd, cmd, keys); }
+    static QStringList bindIn(QMap<QString, QString> &table, const QString &cmd, const QStringList &keys)
     {
         QStringList gone;
-        for (const QString &k : m_cmd.keys(cmd)) m_cmd.remove(k);
+        for (const QString &k : table.keys(cmd)) table.remove(k);
         for (const QString &k : keys) {
             const QString first = k.section(QChar(' '), 0, 0);
-            for (const QString &other : m_cmd.keys()) {
+            for (const QString &other : table.keys()) {
                 const bool clash = other == k || other.startsWith(k + QChar(' ')) || (k.contains(QChar(' ')) && other == first);
-                if (clash) { gone.append(QStringLiteral("%1 (was %2)").arg(other, m_cmd.value(other))); m_cmd.remove(other); }
+                if (clash) { gone.append(QStringLiteral("%1 (was %2)").arg(other, table.value(other))); table.remove(other); }
             }
-            m_cmd.insert(k, cmd);
+            table.insert(k, cmd);
         }
         return gone;
     }
@@ -2189,35 +2205,53 @@ public:
         return !e->text().isEmpty() && e->text().at(0).isPrint();
     }
 
-    /* The file: the preset it starts from, then one line for each command
-     * whose keys are not the preset's.
+    /* The file: the map in use, then one line for each command whose keys
+     * are not that map's own; then, under its name in brackets, the same
+     * for a map that is not in use but has keys of yours in it.
      *     map = microemacs
      *     save = Ctrl+X Ctrl+S, F2
-     *     duplicate-line =            (no key at all) */
+     *     duplicate-line =            (no key at all)
+     *
+     *     [notepad++]
+     *     comment = Ctrl+J */
     QString toFile() const
     {
         QString out = QStringLiteral(
             "# The editor's keys (cozy --cute). One line a command:  command = key, key ...\n"
             "# A key is written as Qt writes it (Ctrl+S, Alt+F, F5, Shift+Tab); two in a row\n"
             "# (Ctrl+X Ctrl+S) are a prefix and a key. A command with nothing after the =\n"
-            "# has no key. Lines here change the map named first; every other command\n"
-            "# keeps that map's keys. The maps: notepad++, microemacs.\n\n");
-        out += QStringLiteral("map = %1\n").arg(m_preset);
-        const QMap<QString, QString> base = presetTable(m_preset);
+            "# has no key. The lines after \"map =\" change the map in use; every other\n"
+            "# command keeps that map's keys. Lines under a [name] are your changes to a\n"
+            "# map that is not in use now. The maps: notepad++, microemacs.\n\n");
+        out += QStringLiteral("map = %1\n").arg(m_preset) + differences(m_preset, m_cmd);
+        for (const QString &p : presets()) {
+            if (p == m_preset || !m_kept.contains(p)) continue;
+            const QString d = differences(p, m_kept.value(p));
+            if (!d.isEmpty()) out += QStringLiteral("\n[%1]\n").arg(p) + d;
+        }
+        return out;
+    }
+    static QString differences(const QString &preset, const QMap<QString, QString> &table)
+    {
+        QString out;
+        const QMap<QString, QString> base = presetTable(preset);
         for (int i = 0; i < ED_NCOMMANDS; i++) {
             const QString id = QString::fromLatin1(ED_COMMANDS[i].id);
-            QStringList mine = m_cmd.keys(id), theirs = base.keys(id);
+            QStringList mine = table.keys(id), theirs = base.keys(id);
             mine.sort(); theirs.sort();
             if (mine != theirs) out += QStringLiteral("%1 = %2\n").arg(id, mine.join(QStringLiteral(", ")));
         }
         return out;
     }
-    /* Reads such a file. Returns the lines it could not use, each with why;
-     * the rest are applied. */
-    QStringList fromFile(const QString &text)
+    /* Reads such a file: the map it describes, and in `bad` the lines that
+     * could not be used, each with why; the rest are applied. */
+    static KeyMap fromFile(const QString &text, QStringList *bad) { KeyMap m; *bad = m.read(text); return m; }
+private:
+    /* (into a map as it is made, which is why fromFile is the way in) */
+    QStringList read(const QString &text)
     {
         QStringList bad;
-        setPreset(QStringLiteral("notepad++"));
+        QString into = m_preset;                 /* the map the lines being read belong to; empty under a [name] that is no map */
         int n = 0;
         for (QString line : text.split(QChar('\n'))) {
             n++;
@@ -2225,14 +2259,23 @@ public:
             if (hash >= 0) line.truncate(hash);
             line = line.trimmed();
             if (line.isEmpty()) continue;
+            if (line.startsWith(QChar('[')) && line.endsWith(QChar(']'))) {
+                into = line.mid(1, line.size() - 2).trimmed();
+                if (!presets().contains(into)) {
+                    bad.append(QStringLiteral("line %1: no map called \"%2\" (notepad++, microemacs); the lines under it are not used").arg(n).arg(into));
+                    into.clear();
+                } else if (!m_kept.contains(into)) m_kept.insert(into, presetTable(into));      /* (named twice: the second adds to the first) */
+                continue;
+            }
             const int eq = int(line.indexOf(QChar('=')));
             if (eq < 0) { bad.append(QStringLiteral("line %1: no = in \"%2\"").arg(n).arg(line)); continue; }
             const QString name = line.left(eq).trimmed(), rest = line.mid(eq + 1).trimmed();
             if (name == QStringLiteral("map")) {
-                if (presets().contains(rest)) setPreset(rest);
+                if (presets().contains(rest)) { setPreset(rest); into = m_preset; }
                 else bad.append(QStringLiteral("line %1: no map called \"%2\" (notepad++, microemacs)").arg(n).arg(rest));
                 continue;
             }
+            if (into.isEmpty()) continue;
             if (!isCommand(name)) { bad.append(QStringLiteral("line %1: no command called \"%2\"").arg(n).arg(name)); continue; }
             QStringList keys; bool ok = true;
             for (const QString &k : rest.split(QChar(','), Qt::SkipEmptyParts)) {
@@ -2241,12 +2284,11 @@ public:
                 else if (!unusable(norm).isEmpty()) { bad.append(QStringLiteral("line %1: %2 %3").arg(n).arg(norm, unusable(norm))); ok = false; }
                 else keys.append(norm);
             }
-            if (ok) bind(name, keys);
+            if (ok) bindIn(into == m_preset ? m_cmd : m_kept[into], name, keys);
         }
         return bad;
     }
 
-private:
     static QMap<QString, QString> presetTable(const QString &name, bool asWritten = false)
     {
         struct B { const char *cmd, *keys; };
@@ -2298,7 +2340,8 @@ private:
     }
 
     QString m_preset;
-    QMap<QString, QString> m_cmd;        /* sequence -> command */
+    QMap<QString, QString> m_cmd;        /* sequence -> command, in the map in use */
+    QMap<QString, QMap<QString, QString>> m_kept;   /* the same for a map not in use, once it has been in use or the file named it */
 };
 
 /* ---- colours: the language, on whatever ground the window has ---- */
@@ -3049,9 +3092,13 @@ public:
         connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
         connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+        auto *own = new QPushButton(QStringLiteral("This map as it came"));
+        own->setToolTip(QStringLiteral("take back every change made to the map chosen; the other map keeps its own"));
+        connect(own, &QPushButton::clicked, this, [this] { restoreOwn(); });
         auto *top = new QHBoxLayout;
-        top->addWidget(new QLabel(QStringLiteral("Start from the map")));
+        top->addWidget(new QLabel(QStringLiteral("The map in use")));
         top->addWidget(m_preset);
+        top->addWidget(own);
         top->addStretch(1);
         auto *row = new QHBoxLayout;
         row->addWidget(m_edit, 3);
@@ -3083,12 +3130,19 @@ public:
         return QString();
     }
 
-    /* the map named, as it comes: what was changed before is gone */
+    /* the map named, with whatever was changed in it before */
     void choosePreset(const QString &name)
     {
         m_map.setPreset(name);
         m_preset->setCurrentText(m_map.preset());
-        m_note->setText(QStringLiteral("the keys are %1's").arg(m_map.preset()));
+        m_note->setText(QStringLiteral("the keys are %1's%2").arg(m_map.preset(), m_map.changed() ? QStringLiteral(", with your changes to it") : QString()));
+        fill();
+    }
+    /* the map in use, as it came: your changes to it are gone (the other map's stay) */
+    void restoreOwn()
+    {
+        m_map.restoreOwn();
+        m_note->setText(QStringLiteral("%1 as it came").arg(m_map.preset()));
         fill();
     }
     /* "Ctrl+S, Ctrl+X Ctrl+S" for a command; false, and nothing changed, if a key is not one */
@@ -3504,7 +3558,7 @@ private:
         if (!m_persist) return;
         QFile f(keysPath());
         if (!f.open(QIODevice::ReadOnly)) return;
-        m_keyProblems = m_map.fromFile(QString::fromUtf8(f.readAll()));
+        m_map = KeyMap::fromFile(QString::fromUtf8(f.readAll()), &m_keyProblems);
     }
     void saveKeys()
     {
@@ -3743,6 +3797,12 @@ public:
         connect(m_console, &Console::endOfInput, this, [this] { if (m_parked && m_ask == COZY_ASK_PROMPT) sendEof(); });
         connect(m_console, &Console::breakRequested, this, &MainWindow::onBreak);
         setCentralWidget(m_console);
+        /* A pane put above or below the console is as wide as the console: the
+         * columns of panes at the sides run the window's whole height. */
+        setCorner(Qt::TopLeftCorner, Qt::LeftDockWidgetArea);
+        setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+        setCorner(Qt::TopRightCorner, Qt::RightDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
         /* left: workspace and history */
         m_ws = new QTreeWidget;
@@ -3755,13 +3815,14 @@ public:
             if (it->data(0, Qt::UserRole).toBool()) viewValue(it->text(0));
             else m_console->insertAtPrompt(it->text(0));
         });
-        addDockWidget(Qt::LeftDockWidgetArea, makeDock(QStringLiteral("Workspace"), m_ws, "workspace"));
+        m_wsDock = makeDock(QStringLiteral("Workspace"), m_ws, "workspace");
+        addDockWidget(Qt::LeftDockWidgetArea, m_wsDock);
 
         m_history = new QListWidget;
         connect(m_history, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it) {
             if (m_parked && m_ask == COZY_ASK_PROMPT) m_console->injectAndSubmit(it->data(Qt::UserRole).toString());
         });
-        QDockWidget *historyDock = makeDock(QStringLiteral("History"), m_history, "history");
+        QDockWidget *historyDock = m_histDock = makeDock(QStringLiteral("History"), m_history, "history");
         addDockWidget(Qt::LeftDockWidgetArea, historyDock);
 
         m_pkgs = new PackagesPane;
@@ -3808,6 +3869,7 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, m_dataDock);
 
         m_plot = new PlotView;
+        m_plot->step = [this](int d) { showPlot(m_plotAt + d); };
         m_plotLabel = new QLabel;
         m_plotLabel->setContentsMargins(6, 3, 6, 3);
         auto *prev = new QToolButton; prev->setText(QStringLiteral("\u2190"));
@@ -3919,13 +3981,43 @@ public:
             connect(a, &QAction::triggered, this, [this, cmd] { showEditor(); m_editor->command(cmd); });
         }
         m_edMenu->addSeparator();
+        /* The map in use, to be seen and changed here. Each map keeps what
+         * was changed in it, so going from one to the other loses nothing. */
+        auto *mapMenu = m_edMenu->addMenu(QStringLiteral("Key &map"));
+        auto *mapGroup = new QActionGroup(this);
+        static const char *const MAP_LABEL[] = { "&Notepad++", "&MicroEMACS" };
+        const QStringList maps = KeyMap::presets();
+        for (int i = 0; i < maps.size() && i < 2; i++) {
+            QAction *a = mapMenu->addAction(QString::fromLatin1(MAP_LABEL[i]));
+            a->setCheckable(true);
+            mapGroup->addAction(a);
+            m_mapActs[i] = a;
+            const QString name = maps.at(i);
+            connect(a, &QAction::triggered, this, [this, name] { KeyMap m = m_editor->keys(); m.setPreset(name); m_editor->setKeys(m); });
+        }
         QAction *aEdKeys = m_edMenu->addAction(QStringLiteral("&Keys\u2026"));
         connect(aEdKeys, &QAction::triggered, this, [this] { m_editor->editKeys(); });
         editorMenu();
 
         auto *view = menuBar()->addMenu(QStringLiteral("&View"));
-        const auto docks = findChildren<QDockWidget *>();
-        for (QDockWidget *d : docks) view->addAction(d->toggleViewAction());
+        /* Ctrl+0 is the console, Ctrl+1 to Ctrl+7 the panes: shown if it was
+         * hidden, brought in front of the panes it shares a place with, and
+         * given the keyboard. */
+        for (int i = 0; i < PANE_COUNT; i++) {
+            QAction *a = view->addAction(QString::fromLatin1(PANE_LABEL[i]));
+            a->setShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(i)));
+            a->setData(QStringLiteral("pane:%1").arg(QString::fromLatin1(PANE_KEY[i])));
+            connect(a, &QAction::triggered, this, [this, i] { goTo(i); });
+        }
+        view->addSeparator();
+        auto *shown = view->addMenu(QStringLiteral("&Panes shown"));
+        for (int i = 1; i < PANE_COUNT; i++) shown->addAction(paneDock(i)->toggleViewAction());
+        auto *layouts = view->addMenu(QStringLiteral("La&yout"));
+        for (int i = 0; i < LAYOUT_COUNT; i++) {
+            QAction *a = layouts->addAction(QString::fromLatin1(LAYOUT_LABEL[i]));
+            a->setData(QStringLiteral("layout:%1").arg(QString::fromLatin1(LAYOUT_KEY[i])));
+            connect(a, &QAction::triggered, this, [this, i] { applyLayout(i); });
+        }
         view->addSeparator();
         auto *themeMenu = view->addMenu(QStringLiteral("&Theme"));
         auto *themeGroup = new QActionGroup(this);
@@ -3953,12 +4045,8 @@ public:
         QAction *aSmall = view->addAction(QStringLiteral("&Smaller text"));
         aSmall->setShortcut(QKeySequence::ZoomOut);
         connect(aSmall, &QAction::triggered, this, [this] { zoom(-1); });
-        QAction *aReset = view->addAction(QStringLiteral("&Default font"));
-        aReset->setShortcut(QKeySequence(QStringLiteral("Ctrl+0")));
+        QAction *aReset = view->addAction(QStringLiteral("&Default font"));      /* (Ctrl+0 was its key until 0.2.17: the console's now) */
         connect(aReset, &QAction::triggered, this, [this] { zoom(0); });
-        view->addSeparator();
-        QAction *aLayout = view->addAction(QStringLiteral("&Reset layout"));
-        connect(aLayout, &QAction::triggered, this, [this] { restoreState(m_defaultState, LAYOUT_VERSION); });
 
         auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
         for (int i = 0; i < m_docs->docCount(); i++) {
@@ -4016,11 +4104,76 @@ public:
         setBusy(true);
     }
 
+    /* ---- the panes: going to one, and where they are ---- */
+    enum { PANE_CONSOLE, PANE_EDITOR, PANE_WORKSPACE, PANE_DATA, PANE_PLOTS, PANE_HISTORY, PANE_PACKAGES, PANE_DOCS, PANE_COUNT };
+    static constexpr const char *PANE_KEY[PANE_COUNT]   = { "console", "editor", "workspace", "data", "plots", "history", "packages", "docs" };
+    static constexpr const char *PANE_LABEL[PANE_COUNT] = { "&Console", "&Editor", "&Workspace", "&Data", "P&lots", "&History", "Pac&kages", "D&ocs" };
+    QDockWidget *paneDock(int pane) const
+    {
+        switch (pane) {
+        case PANE_EDITOR:    return m_editorDock;
+        case PANE_WORKSPACE: return m_wsDock;
+        case PANE_DATA:      return m_dataDock;
+        case PANE_PLOTS:     return m_plotDock;
+        case PANE_HISTORY:   return m_histDock;
+        case PANE_PACKAGES:  return m_pkgDock;
+        case PANE_DOCS:      return m_docsDock;
+        default:             return nullptr;     /* the console is the window's centre, not a pane that can be put away */
+        }
+    }
+    /* what takes the keyboard in a pane */
+    QWidget *paneWidget(int pane) const
+    {
+        if (pane < 0 || pane >= PANE_COUNT) return nullptr;
+        switch (pane) {
+        case PANE_EDITOR:    return m_editor->current();
+        case PANE_WORKSPACE: return m_ws;
+        case PANE_DATA:      return m_gridView;
+        case PANE_PLOTS:     return m_plot;
+        case PANE_HISTORY:   return m_history;
+        case PANE_PACKAGES:  return m_pkgs->list();
+        case PANE_DOCS:      return m_docs->textWidget();
+        default:             return m_console;
+        }
+    }
+    static int paneOf(const QString &key)
+    {
+        for (int i = 0; i < PANE_COUNT; i++) if (key == QLatin1String(PANE_KEY[i])) return i;
+        return -1;
+    }
+    void goTo(int pane)
+    {
+        if (pane == PANE_EDITOR) showEditor();
+        else if (QDockWidget *d = paneDock(pane)) { d->show(); d->raise(); }
+        if (QWidget *w = paneWidget(pane)) w->setFocus(Qt::ShortcutFocusReason);
+    }
+
+    /* Layouts to start from; after that every pane can still be dragged by
+     * its title to another place, and the window remembers where. */
+    enum { LAYOUT_BESIDE, LAYOUT_BELOW, LAYOUT_ABOVE, LAYOUT_CONSOLE, LAYOUT_COUNT };
+    static constexpr const char *LAYOUT_KEY[LAYOUT_COUNT]   = { "beside", "below", "above", "console" };
+    static constexpr const char *LAYOUT_LABEL[LAYOUT_COUNT] = { "Editor &beside the console", "Editor b&elow the console",
+                                                                "Editor &above the console", "The &console alone" };
+    void applyLayout(int which)
+    {
+        restoreState(m_defaultState, LAYOUT_VERSION);        /* every pane where it came, shown, not floating */
+        m_editorSized = false;                               /* (and the editor as narrow as it came: the next showing widens it) */
+        if (which == LAYOUT_BELOW || which == LAYOUT_ABOVE) {
+            addDockWidget(which == LAYOUT_BELOW ? Qt::BottomDockWidgetArea : Qt::TopDockWidgetArea, m_editorDock);
+            resizeDocks({ m_editorDock }, { qMax(160, centralWidget()->height() / 2) }, Qt::Vertical);
+        } else if (which == LAYOUT_BESIDE) {
+            showEditor();                                    /* a layout named for the editor shows it: in front of its tabs, at a width to write in */
+        } else if (which == LAYOUT_CONSOLE) {
+            for (int i = 1; i < PANE_COUNT; i++) paneDock(i)->hide();
+        }
+    }
+
     /* ---- the editor ---- */
     void showEditor()
     {
         m_editorDock->show();
         m_editorDock->raise();
+        /* (the first time. Above or below the console it is as wide as the console, and asking changes nothing there) */
         if (!m_editorSized && !m_editorDock->isFloating() && m_editorDock->width() < 560) resizeDocks({ m_editorDock }, { 620 }, Qt::Horizontal);
         m_editorSized = true;                    /* once: after that the width is the user's */
     }
@@ -4034,6 +4187,8 @@ public:
             keys.sort();
             a->setText(keys.isEmpty() ? a->property("label").toString() : a->property("label").toString() + QChar('\t') + keys.join(QStringLiteral(", ")));
         }
+        const int at = int(KeyMap::presets().indexOf(m_editor->keys().preset()));
+        if (at >= 0 && at < 2 && m_mapActs[at]) m_mapActs[at]->setChecked(true);
     }
     /* the language's words for the editor's colours: the reserved ones, and the builtins' names */
     void editorWords()
@@ -4659,6 +4814,19 @@ private:
         } else if (verb == QStringLiteral("plots")) {
             check(m_plots.size() == rest.toInt() && (rest.toInt() == 0 || (m_plotOk && m_plot->valid())),
                   QStringLiteral("%1 plots (last one drawn: %2), wanted %3").arg(m_plots.size()).arg(m_plotOk).arg(rest));
+        } else if (verb == QStringLiteral("plotat")) {           /* #! plotat 2: which of the session's plots the pane shows */
+            check(!m_plots.isEmpty() && m_plotAt + 1 == rest.toInt() && m_plotLabel->text().startsWith(QStringLiteral("%1 of %2").arg(rest).arg(m_plots.size())),
+                  QStringLiteral("the pane shows \"%1\", wanted plot %2").arg(m_plotLabel->text(), rest));
+        } else if (verb == QStringLiteral("panekey")) {          /* #! panekey plots Left: a key pressed in the widget of the pane that takes keys */
+            const QKeySequence ks = QKeySequence::fromString(rest.section(QChar(' '), 1), QKeySequence::PortableText);
+            if (QWidget *w = paneWidget(paneOf(rest.section(QChar(' '), 0, 0)))) {
+                QKeyEvent press(QEvent::KeyPress, ks[0].key(), ks[0].keyboardModifiers());
+                QCoreApplication::sendEvent(w, &press);
+            }
+        } else if (verb == QStringLiteral("clicktakes")) {       /* #! clicktakes plots yes: a click in the pane gives it the keyboard (Qt's rule for the widget; no mouse is moved here) */
+            const QWidget *w = paneWidget(paneOf(rest.section(QChar(' '), 0, 0)));
+            const bool takes = w && (w->focusPolicy() & Qt::ClickFocus);
+            check(takes == (rest.section(QChar(' '), 1) == QStringLiteral("yes")), QStringLiteral("a click in %1 %2 it the keyboard").arg(rest.section(QChar(' '), 0, 0), takes ? "gives" : "does not give"));
         } else if (verb == QStringLiteral("history")) {          /* the newest entry, a newline written \n */
             QString want = rest; want.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
             const QString got = m_console->history().isEmpty() ? QString() : m_console->history().last();
@@ -4786,6 +4954,96 @@ private:
         } else if (verb == QStringLiteral("pkgfront")) {         /* #! pkgfront yes|no: is the pane the one on show? */
             const bool front = m_pkgDock->isVisible() && !m_pkgs->visibleRegion().isEmpty();
             check(front == (rest == QStringLiteral("yes")), QStringLiteral("the Packages pane is %1").arg(front ? "in front" : "not in front"));
+        } else if (verb == QStringLiteral("shortcut")) {         /* #! shortcut Ctrl+3: the one action of the window that has this key, done */
+            const QKeySequence want = QKeySequence::fromString(rest, QKeySequence::PortableText);
+            QList<QAction *> owners;
+            const auto acts = findChildren<QAction *>();
+            for (QAction *a : acts) if (a->shortcuts().contains(want)) owners.append(a);
+            check(owners.size() == 1, QStringLiteral("%1 is the key of %2 actions, wanted one").arg(rest).arg(owners.size()));
+            if (owners.size() == 1) owners.first()->trigger();
+        } else if (verb == QStringLiteral("shortcuts")) {        /* #! shortcuts: no key is two actions' */
+            QMap<QString, QStringList> by;
+            const auto acts = findChildren<QAction *>();
+            for (QAction *a : acts)
+                for (const QKeySequence &k : a->shortcuts()) by[k.toString(QKeySequence::PortableText)].append(a->text().remove(QChar('&')).section(QChar('\t'), 0, 0));
+            QStringList twice;
+            for (auto it = by.constBegin(); it != by.constEnd(); ++it) if (it.value().size() > 1) twice.append(it.key() + QStringLiteral(": ") + it.value().join(QStringLiteral(" and ")));
+            check(twice.isEmpty() && by.size() >= PANE_COUNT, QStringLiteral("%1 keys in the menus; shared: %2").arg(by.size()).arg(twice.join(QStringLiteral("; "))));
+        } else if (verb == QStringLiteral("menukey")) {          /* #! menukey Ctrl+3 Data: the label of the action that has the key */
+            const QKeySequence want = QKeySequence::fromString(rest.section(QChar(' '), 0, 0), QKeySequence::PortableText);
+            QString got = QStringLiteral("(none)");
+            const auto acts = findChildren<QAction *>();
+            for (QAction *a : acts) if (a->shortcuts().contains(want)) got = a->text().remove(QChar('&'));
+            check(got == rest.section(QChar(' '), 1), QStringLiteral("%1 is the key of \"%2\", wanted \"%3\"").arg(rest.section(QChar(' '), 0, 0), got, rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("focusis")) {          /* #! focusis PANE: the pane that has the keyboard (console, editor, ...) */
+            const QWidget *f = focusWidget();
+            QString got = QStringLiteral("nothing");
+            for (int i = 0; i < PANE_COUNT && f; i++) {
+                const QWidget *top = i == PANE_CONSOLE ? static_cast<QWidget *>(m_console) : static_cast<QWidget *>(paneDock(i));
+                if (f == top || top->isAncestorOf(f)) got = QString::fromLatin1(PANE_KEY[i]);
+            }
+            /* #! focusis PANE CLASS: and with the widget of the pane that takes keys, not with its frame */
+            const QString cls = f ? QString::fromLatin1(f->metaObject()->className()) : QStringLiteral("no widget"), wantCls = rest.section(QChar(' '), 1);
+            check(got == rest.section(QChar(' '), 0, 0) && (wantCls.isEmpty() || wantCls == cls), QStringLiteral("the keyboard is with %1 (%2), wanted %3").arg(got, cls, rest));
+        } else if (verb == QStringLiteral("front")) {            /* #! front PANE yes|no: shown, and not behind the panes it shares a place with */
+            const int p = paneOf(rest.section(QChar(' '), 0, 0));
+            const QDockWidget *d = paneDock(p);
+            const bool front = d && d->isVisible() && !d->widget()->visibleRegion().isEmpty();
+            check(d && front == (rest.section(QChar(' '), 1) == QStringLiteral("yes")), QStringLiteral("%1 is %2").arg(rest.section(QChar(' '), 0, 0), !d ? "no pane" : front ? "in front" : "not in front"));
+        } else if (verb == QStringLiteral("claims")) {           /* #! claims PANE KEY yes|no: does the pane take this key before the window's shortcuts see it */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            const QKeySequence ks = QKeySequence::fromString(a.value(1), QKeySequence::PortableText);
+            QWidget *w = paneWidget(paneOf(a.value(0)));
+            bool took = false;
+            if (w && ks.count() == 1) {
+                QKeyEvent ev(QEvent::ShortcutOverride, ks[0].key(), ks[0].keyboardModifiers());
+                ev.ignore();
+                QCoreApplication::sendEvent(w, &ev);
+                took = ev.isAccepted();
+            }
+            check(a.size() == 3 && took == (a.at(2) == QStringLiteral("yes")), QStringLiteral("%1 %2 %3").arg(a.value(0), took ? "takes" : "leaves", a.value(1)));
+        } else if (verb == QStringLiteral("layout")) {           /* #! layout below: the Layout menu's item, chosen */
+            const auto acts = findChildren<QAction *>();
+            for (QAction *a : acts) if (a->data().toString() == QStringLiteral("layout:") + rest) a->trigger();
+            QCoreApplication::processEvents();               /* (the panes take their places when the window next lays itself out) */
+        } else if (verb == QStringLiteral("where")) {            /* #! where PANE right|left|top|bottom|hidden|floating [above|below|beside]: where a pane is, and how it lies to the console */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            QDockWidget *d = paneDock(paneOf(a.value(0)));
+            QString got = QStringLiteral("no pane");
+            if (d) {
+                const Qt::DockWidgetArea ar = dockWidgetArea(d);
+                got = !d->isVisible() && d->toggleViewAction()->isChecked() == false ? QStringLiteral("hidden") : d->isFloating() ? QStringLiteral("floating")
+                    : ar == Qt::LeftDockWidgetArea ? QStringLiteral("left") : ar == Qt::RightDockWidgetArea ? QStringLiteral("right")
+                    : ar == Qt::TopDockWidgetArea ? QStringLiteral("top") : ar == Qt::BottomDockWidgetArea ? QStringLiteral("bottom") : QStringLiteral("nowhere");
+            }
+            QString lies;
+            if (d && a.size() == 3) {                            /* by the pixels: where its rectangle is, in the window, against the console's */
+                const QRect c(m_console->mapTo(this, QPoint(0, 0)), m_console->size()), e(d->mapTo(this, QPoint(0, 0)), d->size());
+                const int shared = qMin(c.right(), e.right()) - qMax(c.left(), e.left());
+                lies = e.top() >= c.bottom() && shared * 10 >= c.width() * 9 && e.width() <= c.width() + 4 ? QStringLiteral("below")
+                     : e.bottom() <= c.top() && shared * 10 >= c.width() * 9 && e.width() <= c.width() + 4 ? QStringLiteral("above")
+                     : e.left() >= c.right() || e.right() <= c.left() ? QStringLiteral("beside") : QStringLiteral("across");
+            }
+            check(got == a.value(1) && (a.size() < 3 || lies == a.at(2)),
+                  QStringLiteral("%1 is %2%3, wanted %4").arg(a.value(0), got, lies.isEmpty() ? QString() : QStringLiteral(" and lies ") + lies, rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("atleast")) {          /* #! atleast PANE WIDTH HEIGHT: the pane is no smaller than this */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            const QDockWidget *d = paneDock(paneOf(a.value(0)));
+            QCoreApplication::processEvents();                   /* (a size asked for is given when the window next lays itself out) */
+            check(d && a.size() == 3 && d->isVisible() && d->width() >= a.at(1).toInt() && d->height() >= a.at(2).toInt(),
+                  d ? QStringLiteral("%1 is %2 by %3%4, wanted %5 by %6 at the least").arg(a.value(0)).arg(d->width()).arg(d->height()).arg(d->isVisible() ? "" : " and not shown", a.value(1), a.value(2))
+                    : QStringLiteral("no pane called %1").arg(a.value(0)));
+        } else if (verb == QStringLiteral("submenu")) {          /* #! submenu Layout = ITEM, ITEM: the items of the menu of that title, as they read */
+            const QString title = rest.section(QStringLiteral(" = "), 0, 0).trimmed();
+            QStringList items;
+            bool found = false;
+            for (const QMenu *m : menuBar()->findChildren<QMenu *>()) {
+                if (QString(m->title()).remove(QChar('&')) != title) continue;
+                found = true;
+                for (const QAction *a : m->actions()) if (!a->isSeparator()) items.append(QString(a->text()).remove(QChar('&')));
+            }
+            check(found && items.join(QStringLiteral(", ")) == rest.section(QStringLiteral(" = "), 1).trimmed(),
+                  found ? QStringLiteral("the menu %1 has: %2").arg(title, items.join(QStringLiteral(", "))) : QStringLiteral("no menu called %1").arg(title));
         } else if (verb.startsWith(QStringLiteral("ed"))) {
             editorDirective(verb, rest);
         } else if (verb == QStringLiteral("look")) {             /* choose a theme, by the word the settings keep */
@@ -5031,6 +5289,22 @@ private:
             }
         }
         else if (verb == QStringLiteral("edmap")) { KeyMap m = m_editor->keys(); m.setPreset(rest); m_editor->setKeys(m); }
+        else if (verb == QStringLiteral("edmapmenu")) {          /* #! edmapmenu microemacs: Editor, Key map, that item */
+            const int at = int(KeyMap::presets().indexOf(rest));
+            if (at >= 0 && at < 2 && m_mapActs[at]) m_mapActs[at]->trigger();
+        }
+        else if (verb == QStringLiteral("edmapdialog")) {        /* #! edmapdialog microemacs: the keys dialog's box of maps, that one chosen, then OK */
+            KeysDialog d(m_editor->keys(), this);
+            if (auto *box = d.findChild<QComboBox *>()) { box->setCurrentText(rest); emit box->activated(box->currentIndex()); }
+            m_testKeysNote = d.note();
+            m_editor->setKeys(d.map());
+        }
+        else if (verb == QStringLiteral("edown")) {              /* the dialog's "This map as it came", then OK */
+            KeysDialog d(m_editor->keys(), this);
+            for (QPushButton *b : d.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("This map as it came")) b->click();
+            m_testKeysNote = d.note();
+            m_editor->setKeys(d.map());
+        }
         else if (verb == QStringLiteral("edbind")) {             /* #! edbind COMMAND = KEYS: as the dialog's Set does, then OK */
             KeysDialog d(m_editor->keys(), this, QString(), m_editor->keyProblems());
             if (rest.trimmed().isEmpty()) { m_testKeysNote = d.note(); return; }     /* (the dialog as it opens) */
@@ -5064,6 +5338,10 @@ private:
         } else if (verb == QStringLiteral("edcount")) {          /* #! edcount BUFFERS CURRENT */
             const QString got = QStringLiteral("%1 %2").arg(m_editor->count()).arg(m_editor->currentIndex() + 1);
             check(got == rest, QStringLiteral("%1 buffers, the current one is number %2; wanted %3").arg(m_editor->count()).arg(m_editor->currentIndex() + 1).arg(rest));
+        } else if (verb == QStringLiteral("edmapmenuis")) {      /* the map the Editor menu shows as chosen */
+            QString got = QStringLiteral("none");
+            for (int i = 0; i < 2; i++) if (m_mapActs[i] && m_mapActs[i]->isChecked()) got = KeyMap::presets().value(i);
+            check(got == rest, QStringLiteral("the menu's map is %1, wanted %2").arg(got, rest));
         } else if (verb == QStringLiteral("edmapis")) {
             check(m_editor->keys().preset() == rest, QStringLiteral("the map is %1, wanted %2").arg(m_editor->keys().preset(), rest));
         } else if (verb == QStringLiteral("edkeysof")) {         /* #! edkeysof COMMAND KEY, KEY (sorted; nothing: no key) */
@@ -5072,6 +5350,8 @@ private:
             check(k.join(QStringLiteral(", ")) == rest.section(QChar(' '), 1), QStringLiteral("%1 is on \"%2\", wanted \"%3\"").arg(rest.section(QChar(' '), 0, 0), k.join(QStringLiteral(", ")), rest.section(QChar(' '), 1)));
         } else if (verb == QStringLiteral("edkeysnote")) {       /* what the keys dialog said of the last edbind */
             check(m_testKeysNote.contains(rest), QStringLiteral("the keys dialog said \"%1\", wanted \"%2\" in it").arg(m_testKeysNote, rest));
+        } else if (verb == QStringLiteral("edkeysnoteis")) {     /* the same, the whole of it */
+            check(m_testKeysNote == rest, QStringLiteral("the keys dialog said \"%1\", wanted \"%2\"").arg(m_testKeysNote, rest));
         } else if (verb == QStringLiteral("edbar")) {            /* #! edbar none|find|replace|goto */
             static const char *const names[] = { "none", "find", "replace", "goto" };
             check(QLatin1String(names[m_editor->bar()]) == rest, QStringLiteral("the mini-bar is %1, wanted %2").arg(QLatin1String(names[m_editor->bar()]), rest));
@@ -5120,7 +5400,7 @@ private:
             QFile c(m_testDir + QStringLiteral("/console.txt"));
             if (c.open(QIODevice::WriteOnly)) c.write(m_console->toPlainText().toUtf8());
         }
-        m_editor->dropScratch();
+        saveWindow();                            /* as every other way out does: a test with --persist can then ask the next session where the panes are */
         dprintf(g_real_err, "cozy-qt test: %s, %d checks, %d failed%s\n", m_failures ? "FAIL" : "PASS", m_checks, m_failures,
                 m_quitCode >= 0 ? QStringLiteral(", quit(%1)").arg(m_quitCode).toUtf8().constData() : "");
         std::_Exit(m_failures ? 1 : 0);
@@ -5140,7 +5420,8 @@ private:
     DocsPane       *m_docs{};
     PackagesPane   *m_pkgs{};
     EditorPane     *m_editor{};
-    QDockWidget    *m_editorDock{};
+    QDockWidget    *m_editorDock{}, *m_wsDock{}, *m_histDock{};
+    QAction        *m_mapActs[2]{};         /* Editor, Key map: one for each of KeyMap::presets() */
     QMenu          *m_edMenu{};
     bool            m_editorSized = false;
     QDockWidget    *m_pkgDock{};

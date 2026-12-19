@@ -198,6 +198,14 @@ Docs pane, shipped at 0.2.12 (entry 56); (2), the Packages pane, at
 0.2.14 (entry 58); (6), the editor with its two key maps, at 0.2.15
 (entry 59). The list is done.
 
+A second list, 2026-12-19, after a day with the editor: "(1) shortcuts
+to switch between editor, plots etc. something like ctrl-0, ctrl-1 etc.
+(2) a preference editor (3) a way to change the layout, for example to
+have the editor below the command window and not to the right. (4) i
+don't see a way to switch between editor shortcuts inside the GUI".
+(1), (3) and (4) shipped at 0.2.17 (entry 60): Ctrl+0 to Ctrl+7, View,
+Layout, and Editor, Key map.
+
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in
 KNOWN_LIMITATIONS.md.

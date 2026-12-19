@@ -1,5 +1,85 @@
 # Cozy changelog
 
+## 0.2.17 — keys to the panes, layouts, and the key map in the menu
+
+Three of the four things the owner asked for on 2026-12-19, after a day
+with the editor: "(1) shortcuts to switch between editor, plots etc.
+something like ctrl-0, ctrl-1 etc. [...] (3) a way to change the layout,
+for example to have the editor below the command window and not to the
+right. (4) i don't see a way to switch between editor shortcuts inside
+the GUI". (2), a preference editor, is the next release. Design entry 60.
+
+### Added
+- **A key to each pane.** Ctrl+0 is the console; Ctrl+1 to Ctrl+7 are
+  the Editor, Workspace, Data, Plots, History, Packages and Docs. The key
+  shows the pane if it was closed, brings it in front of the tabs it
+  shares a place with, and gives it the keyboard. They head the View
+  menu, and they work from the editor under both key maps.
+- **Left and Right in the Plots pane** go to the plot before and the one
+  after, once the pane has the keyboard (its key, or a click on the
+  plot). Until now the pane took no keys, so a key to it would have led
+  nowhere.
+- **View, Layout**: the editor beside the console, below it, above it,
+  or the console alone. Below and above, the editor is as wide as the
+  console and the side columns run the window's height. Each layout
+  starts from the window as it came; dragging does the rest, as before,
+  and the window keeps the arrangement it was left in.
+- **Editor, Key map**: Notepad++ or MicroEMACS, with a mark on the one
+  in use. The switch was there since 0.2.15, inside Editor, Keys, at the
+  top of a dialog about something else, which is why it was not found.
+- **Each key map keeps its own changes.** Until now choosing a map put
+  it back as it came, so trying the other map cost every key you had
+  set. Now going there and back loses nothing, and the keys dialog has
+  "This map as it came" for the map in use. The keys file holds the
+  other map's changes under its name in brackets (`[notepad++]`); a file
+  written by 0.2.15 or 0.2.16 reads as it did.
+
+### Changed
+- **Ctrl+0 is the console.** It was View, Default font, which is still
+  in the menu and has no key now.
+- **View, "Reset layout" is View, Layout, "Editor beside the console"**,
+  which also brings the editor to the front. The panes' own items (shown
+  or not) moved into View, Panes shown.
+
+### Fixed
+- Found while planning the checks: a layout that started from the window
+  as it came left the editor as narrow as it came (400 pixels) the next
+  time it was shown beside the console, because the widening happens
+  once a session. A layout now counts as a new start.
+
+### Not done
+- The pane keys cannot be changed, there is no layout with the editor on
+  the left, and an arrangement of your own cannot be named and called
+  back (KNOWN_LIMITATIONS.md, "The window").
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test: 24 lines, all pass. New in it: window.txt (102
+  checks: each key, where the keyboard is and in which widget, which
+  pane is in front, the four layouts by the panes' places and sizes,
+  Left and Right in Plots), two sessions that keep a layout for the
+  next start, and a session whose keys file must have no section for a
+  map that was only visited. editor.txt is 389 checks (354 at 0.2.15):
+  the Key map menu, each map's own changes, "This map as it came", the
+  dialog's box of maps. The hand-written keys file has sections now, one
+  of them for a map that does not exist and one named twice.
+- `make test-gui-tsan` with window.txt added to its sessions: no report
+  made by this repository's code.
+- Planted defects: 54, then 23 (design entry 60). First run: 42 caught,
+  2 did not compile as written, 10 passed. The ten were three pieces of
+  code that did nothing, removed, and seven checks that could not fail,
+  rewritten. Second run, on the code as it ships: 23 of 23 caught, five
+  of them through the whole of `bash tests/run_gui.sh`.
+- The layouts were looked at in pictures once, at 1280 by 840 on Linux.
+- Every log of the run (21) was searched for "warning": none.
+- Not seen: any of it on a Mac, where the pane keys are on Command and
+  the test triggers menu items without a keyboard. CI runs the window's
+  test there with this pull request.
+
 ## 0.2.16 — a warning nobody read
 
 The owner's deploy of 0.2.15 printed a compiler warning ("null

@@ -626,5 +626,54 @@ edit
 #! edkeys Ctrl+S T
 #! edbar find
 #! edbarkeys Esc
+#! edmapmenuis notepad++
+#! edstatus keys: notepad++, changed
+#! edmapmenu microemacs
+#! edmapis microemacs
+#! edmapmenuis microemacs
+#! edkeysof find Ctrl+X F
+#! edkeysof save Ctrl+K
+#! edstatus keys: microemacs, changed
+#! edmenu save Ctrl+K
+#! edown
+#! edkeysnote microemacs as it came
+#! edkeysof find Ctrl+S
+#! edkeysof save Ctrl+X Ctrl+S
+#! ednostatus , changed
+#! edmenu save Ctrl+X Ctrl+S
+#! edbind recenter = F8
+#! edstatus keys: microemacs, changed
+#! edmapmenu notepad++
+#! edmapis notepad++
+#! edmapmenuis notepad++
+#! edkeysof find Ctrl+S T
+#! edkeysof save
+#! edstatus keys: notepad++, changed
+#! edmenu find Ctrl+S T
+#! edmapmenu microemacs
+#! edkeysof recenter F8
+#! edown
+#! edkeysof recenter Ctrl+L
+#! ednostatus , changed
+#! edmapmenu notepad++
+#! edkeysof find Ctrl+S T
+#! edown
+#! edkeysof find Ctrl+F
+#! edkeysof save Ctrl+S
+#! edmapdialog microemacs
+#! edkeysnoteis the keys are microemacs's
+#! edmapis microemacs
+#! edmapmenuis microemacs
+#! edbind recenter = F8
+#! edmapdialog notepad++
+#! edkeysnoteis the keys are notepad++'s
+#! edmapdialog microemacs
+#! edkeysnoteis the keys are microemacs's, with your changes to it
+#! edkeysof recenter F8
+#! edown
+#! edkeysof recenter Ctrl+L
+#! edmapdialog notepad++
+#! edmapis notepad++
+#! ednostatus , changed
 #! edmap notepad++
 #! edkeysof save Ctrl+S
