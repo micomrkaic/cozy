@@ -3494,6 +3494,18 @@ while its columns would fit) then failed on something older: a stretched
 last column keeps the 100 pixels it had before it was stretched, and
 with a long name in the first column the list grew a scroll bar to show
 a few pixels. Since 0.2.11; mended in the same function.
+FOUND BY CI, on the pull request's first run. The macOS job runs the
+suite twice (two backends) and failed the second time: a window "nobody
+had set up" came up in the System theme with the cover unticked, which
+is what the first run's last session had saved. The tests' scratch HOME
+does not move a Mac's preferences (PLAYBOOK, "the scratch home that was
+not the home"), so since 0.2.11 `make test` on a Mac had been reading
+and writing the real settings of whoever ran it. The place is now named:
+COZY_QT_CONFIG, which the window obeys and the tests set, and the test
+looks for the file there. The explanation was checked against what the
+job printed before it was written down (first run passes, second fails,
+on exactly the two values the first leaves); the mend is CI's to
+confirm.
 NOT BUILT.
 - A file of colours to edit, or a theme editor. TRIGGER: the owner
   wanting a colour changed that is not the logo's.
@@ -3512,4 +3524,5 @@ and needs 51", on the line after the theme changed) showed where the
 defect was; they became two plants about fitting the columns when the
 theme changes, with a third for the last column's width. Those three,
 the two rewritten and the one that had passed were run on the final
-code: 6 of 6 caught. The other 39 were not run again.
+code: 6 of 6 caught. The other 39 were not run again. A 46th (COZY_QT_CONFIG
+not heard) came with the mend above: caught.

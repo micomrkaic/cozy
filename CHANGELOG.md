@@ -66,7 +66,7 @@ graphical splash screen like on the cover of the manual". Design entry
   smoke asks the same.
 - `make test-gui-tsan`: 0 reports of an access made by this repository's
   code.
-- 45 planted defects, each through `bash tests/run_gui.sh`. First run of
+- 46 planted defects, each through `bash tests/run_gui.sh`. First run of
   44: 41 caught, 2 did not compile as written, 1 passed (two font files
   of three were taken for all three: no test removed one). It got a
   test. Two of the plants were about a least width for column headings,
