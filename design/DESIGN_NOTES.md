@@ -3336,6 +3336,14 @@ WHAT WAS FOUND WHILE BUILDING.
 - The page of keys said "Ctrl with f, b, d, u, n, p, e, y, v does what
   the letter does". n and p are other keys without Ctrl. Found while
   writing the manual's table from the code.
+- After the pull request was open, on the picture taken for it: the
+  match the status line named was not at the top of the view. The pane
+  had widened itself (it does, the first time it is asked for) after the
+  place was set, the lines broke anew, and the same number of pixels down
+  was another paragraph. A reader keeps its place by the text and not by
+  the pixel: on a change of width the line at the top is put back. No
+  check had looked at the top line after a find in a rendered book, or
+  changed a width at all.
 PLANTED DEFECTS: 57, each through `bash tests/run_gui.sh`. First run: 41
 caught, 7 did not compile as written, 9 passed. Of the nine: five were
 tests that could not fail (PLAYBOOK, "the tally kept beside the thing",
@@ -3343,8 +3351,9 @@ and law 2 of the trap before it) and were rewritten; one was a second
 copy of a tested line, and the two were made one; three were places the
 script never went (a search begun in the middle of a page, output
 arriving while the Output page is on show, a heading of the fourth
-level). Run again in full after the changes,
-against the final code: 57 of 57 caught.
+level). Run again in full after the changes: 57 of 57 caught. A 58th
+came with the fix for the width and was run with three of the others
+after it: 4 of 4.
 NOT BUILT, and on what trigger.
 - Find by regular expression. TRIGGER: the owner typing one.
 - A way back after following a link. TRIGGER: the owner following one

@@ -198,6 +198,15 @@ for i = 1:200 do print(i * 13) end
 #! console 2587
 #! docnot 2587
 let x = 0
+#! docopen 1
+#! docgo 9. Linear algebra
+#! doctop 9. Linear algebra
+#! docwidth 760
+let w1 = 1
+#! doctop 9. Linear algebra
+#! docwidth 430
+let w2 = 1
+#! doctop 9. Linear algebra
 #! resize 1280 420
 load("symb")
 #! dochelp symb

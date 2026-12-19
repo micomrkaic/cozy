@@ -1033,6 +1033,16 @@ signals:
 
 protected:
     void keyPressEvent(QKeyEvent *e) override { if (!pagerKey(e)) QTextBrowser::keyPressEvent(e); }
+    /* A pane made wider or narrower breaks its lines anew, and the same
+     * number of pixels down is then another place in the text. A reader
+     * keeps its place: the line that was at the top is put there again. */
+    void resizeEvent(QResizeEvent *e) override
+    {
+        const bool reflow = e->size().width() != e->oldSize().width() && e->oldSize().width() > 0 && verticalScrollBar()->value() > 0;
+        const int top = reflow ? cursorForPosition(QPoint(6, 6)).position() : 0;
+        QTextBrowser::resizeEvent(e);
+        if (reflow) toPosition(top);
+    }
     /* the books' pictures, wherever this build keeps them, at a width a pane can hold */
     QVariant loadResource(int type, const QUrl &name) override
     {
@@ -2350,6 +2360,8 @@ private:
         } else if (verb == QStringLiteral("resize")) {           /* #! resize W H: the window's size */
             resize(rest.section(QChar(' '), 0, 0).toInt(), rest.section(QChar(' '), 1, 1).toInt());
             QCoreApplication::processEvents();
+        } else if (verb == QStringLiteral("docwidth")) {         /* #! docwidth N: the Docs pane, this many pixels wide */
+            resizeDocks({ m_docsDock }, { rest.toInt() }, Qt::Horizontal);
         } else if (verb == QStringLiteral("doctab")) {           /* the pane's tab is clicked: nothing is asked of it */
             m_docsDock->show();
             m_docsDock->raise();
