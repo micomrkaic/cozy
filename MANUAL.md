@@ -2242,7 +2242,7 @@ supplies it. So the prompt's commands (`help norm`, `who`, `format long`,
 `pause`, `tutor` and the demo are what they are at a terminal. A session
 typed into both is compared character for character in `make test`.
 
-Around the console there are six panes. Each can be dragged, stacked as a
+Around the console there are seven panes. Each can be dragged, stacked as a
 tab, floated or closed (View menu), and the window comes back as it was
 left.
 
@@ -2253,6 +2253,7 @@ left.
 | Plots | Every plot of the session, newest first shown, with arrows to the earlier ones. The window sets `COZY_PLOT_TERM=svg` unless you have set it, so `plot` and `hist` write `plot_N.svg` in the working directory as section 16 describes, and the pane keeps a copy. |
 | History | The entries of this session and of earlier ones (the terminal's `~/.cozy_history`). Double-click runs one again. |
 | Docs | The documents `manual` reads, help on any name, and output paged under `more on`: a reader with the keys of `less`, described below. |
+| Editor | Scripts in tabs, with the language's colours, two key maps and keys you can change; it runs a file or its lines through the prompt. Described below. |
 | Packages | The packages on offer, a box for each that says whether it is loaded: what `packeur` draws on a terminal. Tick a box and `load("name")` is typed at the prompt; clear it and `clear("packages/name.cz")` is. "In the book" (or a double-click) opens the package's section of the Packages book, and "Its names" asks `help` about a loaded one. Typing `packeur` brings the pane forward. |
 
 The keys at the prompt are the terminal's. On macOS they are on the
@@ -2343,9 +2344,134 @@ least, so that it can be seen), or at a click. View, "Show the cover at
 start" turns it off for good, `cozy --cute --no-splash` for once, and
 Help, About Cozy shows it again.
 
+**The editor** is the seventh pane: scripts in tabs, beside the session
+that runs them. `edit model.cz` at the prompt opens a file there (a file
+that does not exist yet is a new buffer of that name, written when it is
+first saved), and `edit` alone brings the editor forward as it stands.
+The files that were open are opened again the next time.
+
+It runs nothing itself. **Run the file** (F5) saves the buffer and types
+`run("model.cz")` at the prompt; **Run the lines** (Ctrl+Return) types the
+selected lines there, or the line the cursor is on and then moves down
+one, so a script can be walked through a line at a time. Both are lines
+in the console and in the history like any you typed, and both need the
+prompt: while something runs the editor says so and does nothing. A
+buffer that has no file yet is run from a scratch copy and stays unsaved.
+F1 asks for help on the name at the cursor, in the Docs pane.
+
+What it does as you type: Enter keeps the line's indent and adds a step
+after `do`, `then`, `else`, `->` or an open bracket; a line that becomes
+`end`, `else` or `elseif` steps back out. Tab indents the selected lines
+(or moves to the next stop), Shift+Tab takes a step off; a step is four
+spaces. The bracket at the cursor and its partner are marked. The
+language is coloured by the lexer's own rules: reserved words, builtins,
+numbers, strings (a `'` after a value is the transpose and not a quote),
+and comments, `%{ ... %}` over several lines included.
+
+**Find** (Ctrl+F) opens a line under the text and searches as you type;
+the status line says which match of how many. The find key again, or F3,
+goes to the next match, Shift+F3 to the one before, and the search wraps
+and says so. Enter keeps the place and Esc goes back to where the search
+began. A pattern with a capital letter in it matches case. **Replace**
+(Ctrl+H) adds a second box: Enter there replaces the match the cursor is
+on and goes to the next, and All (Alt+Enter) replaces every match, as one
+step to undo. **Go to a line** (Ctrl+G) takes a number.
+
+**The keys are yours.** Editor, Keys opens the list of every command with
+its keys. Choose a map to start from, then give any command other keys:
+one key (`F6`, `Ctrl+J`) or a prefix and a key (`Ctrl+C D`), and several
+for one command if you like. A key taken from another command is named.
+A key that types a character (`K`, `Shift+K`) cannot be a command's
+unless a prefix comes first. The Editor menu shows the keys as they are
+now. There are two maps:
+
+- **Notepad++**: Ctrl+S, Ctrl+F, Ctrl+D to duplicate a line, Ctrl+Q to
+  comment, and the rest as that editor has them. What the map does not
+  name does what any Qt text box does (the arrows, Ctrl+Left, Shift to
+  select).
+- **MicroEMACS**: movement on Ctrl+F, B, N, P, A and E, Ctrl+K and Ctrl+Y
+  to kill and yank, a mark (Ctrl+Space) and Ctrl+W, incremental search on
+  Ctrl+S and Ctrl+R, and Ctrl+X as a prefix (Ctrl+X Ctrl+S saves). It is
+  that editor's keys on this editor's commands, not an emulation: there
+  are no numeric arguments, no macros and one kill to yank. On a Mac
+  this map is on the Control key.
+
+The keys are kept in a text file, which the dialog names
+(`~/.config/cozy/cozy-qt/keys` on Linux; `DIR/cozy/keys` where
+`COZY_QT_CONFIG=DIR` is set), and it can be written by hand.
+It holds the map and one line for each command whose keys differ from
+the map's:
+
+```
+map = microemacs
+save = Ctrl+X Ctrl+S, F2
+duplicate-line = Ctrl+C D
+recenter =
+```
+
+A line the window cannot use is named in the editor's status line and
+in the dialog, and the other lines still apply. Every command, with its
+keys in the two maps:
+
+| Command | Notepad++ | MicroEMACS | Does |
+|---|---|---|---|
+| `new` | `Ctrl+N` | `Ctrl+X Ctrl+N` | a new, empty buffer |
+| `open` | `Ctrl+O` | `Ctrl+X Ctrl+F` | open a file |
+| `save` | `Ctrl+S` | `Ctrl+X Ctrl+S` | save the buffer |
+| `save-as` | `Ctrl+Alt+S` | `Ctrl+X Ctrl+W` | save it under another name |
+| `close` | `Ctrl+W` | `Ctrl+X K` | close the buffer |
+| `next-buffer` | `Ctrl+PgDown`, `Ctrl+Tab` | `Ctrl+X B`, `Ctrl+X X` | the next buffer |
+| `prev-buffer` | `Ctrl+PgUp`, `Ctrl+Shift+Tab` | `Ctrl+X P` | the buffer before |
+| `run` | `F5` | `Ctrl+C Ctrl+C`, `F5` | save the buffer and run it |
+| `run-lines` | `Ctrl+Return`, `F9` | `Ctrl+C Ctrl+R`, `Ctrl+Return` | run the selected lines, or this line and move to the next |
+| `undo` | `Ctrl+Z` | `Ctrl+/`, `Ctrl+X U`, `Ctrl+_` | undo |
+| `redo` | `Ctrl+Shift+Z`, `Ctrl+Y` | `Alt+_` | redo |
+| `cut` | `Ctrl+X` | `Ctrl+W` | cut the selection (kill the region) |
+| `copy` | `Ctrl+C` | `Alt+W` | copy the selection |
+| `paste` | `Ctrl+V` | `Ctrl+Y` | paste (yank) |
+| `select-all` | `Ctrl+A` | `Ctrl+X H` | select everything |
+| `duplicate-line` | `Ctrl+D` |  | duplicate the line, or the selected lines |
+| `delete-line` | `Ctrl+L` |  | delete the line, or the selected lines |
+| `move-line-up` | `Ctrl+Shift+Up` | `Alt+Up` | move the line, or the selected lines, up one |
+| `move-line-down` | `Ctrl+Shift+Down` | `Alt+Down` | move them down one |
+| `comment` | `Ctrl+/`, `Ctrl+Q` | `Alt+;` | comment the lines, or uncomment them if all are comments |
+| `indent` | `Tab` | `Tab` | indent the selected lines; with none, to the next stop |
+| `unindent` | `Shift+Tab` | `Shift+Tab` | take one indent off the line, or the selected lines |
+| `left` |  | `Ctrl+B`, `Left` | back a character |
+| `right` |  | `Ctrl+F`, `Right` | forward a character |
+| `up` |  | `Ctrl+P`, `Up` | up a line |
+| `down` |  | `Ctrl+N`, `Down` | down a line |
+| `word-left` |  | `Alt+B`, `Ctrl+Left` | back a word |
+| `word-right` |  | `Alt+F`, `Ctrl+Right` | forward a word |
+| `line-start` | `Home` | `Ctrl+A`, `Home` | the start of the line (its first non-blank, then column 1) |
+| `line-end` |  | `Ctrl+E`, `End` | the end of the line |
+| `page-up` |  | `Alt+V`, `Ctrl+Z`, `PgUp` | up a page |
+| `page-down` |  | `Ctrl+V`, `PgDown` | down a page |
+| `top` |  | `Alt+<`, `Ctrl+Home` | the top of the buffer |
+| `bottom` |  | `Alt+>`, `Ctrl+End` | the bottom of the buffer |
+| `goto-line` | `Ctrl+G` | `Alt+G` | go to a line by its number |
+| `set-mark` |  | `Alt+.`, `Ctrl+Space` | set the mark here: movement selects from it |
+| `swap-mark` |  | `Ctrl+X Ctrl+X` | exchange the cursor and the mark |
+| `kill-line` |  | `Ctrl+K` | kill to the end of the line (at the end: the line break) |
+| `kill-word` |  | `Alt+D` | kill the word after the cursor |
+| `kill-word-back` |  | `Alt+Backspace` | kill the word before the cursor |
+| `delete-char` |  | `Ctrl+D` | delete the character under the cursor |
+| `open-line` |  | `Ctrl+O` | open a line: break here and stay |
+| `transpose` |  | `Ctrl+T` | exchange the two characters around the cursor |
+| `recenter` |  | `Ctrl+L` | bring the cursor's line to the middle of the view |
+| `quit` | `Esc` | `Ctrl+G` | abandon: a prefix typed, a search, the mark, the selection |
+| `find` | `Ctrl+F` | `Ctrl+S` | find, forward, as you type |
+| `find-back` |  | `Ctrl+R` | find, backward |
+| `find-next` | `F3` |  | the next match |
+| `find-prev` | `Shift+F3` |  | the match before |
+| `replace` | `Ctrl+H` | `Alt+%`, `Alt+R` | find and replace |
+| `help` | `F1` | `Alt+?`, `F1` | help on the name at the cursor |
+| `console` | `F12` | `Ctrl+X O` | to the console |
+
 What the window does not do is listed in KNOWN_LIMITATIONS.md under "The
-window". The short of it: no editor pane yet, no colour in the console
-beyond the prompt and the red of an error,
+window". The short of it: the editor is for scripts and runs them through
+the prompt, there is no colour in the console beyond the prompt and the
+red of an error,
 the Docs pane's Find is plain text and not a regular expression, the Data
 pane cannot be read while a computation runs (cells it had not drawn show
 a dot until the prompt returns), and nothing in it can be edited.

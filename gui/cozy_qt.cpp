@@ -20,6 +20,10 @@
  *   - Packages (0.2.13): packeur's list. A box ticked types load(...) at
  *     the prompt; the session says at the next prompt what is loaded.
  *
+ *   - Editor (0.2.15): buffers in tabs. Every key is looked up in a key map
+ *     (Notepad++'s or MicroEMACS's, and a file of changes); Run types
+ *     run("file") at the prompt.
+ *
  * THE LOOK (0.2.14). Five themes: the system's, a light and a dark one, and
  * two in the logo's colours and faces (Cozy, Cozy dusk); a window nobody has
  * set up starts as Cozy. The Manual's cover is the splash screen and About.
@@ -541,6 +545,19 @@ public:
         if (m_search) searchEnd(false);
         setTail(line);
         submitTail();
+    }
+    /* lines to run, from the editor: typed one after another at the prompts the REPL gives, as a paste is */
+    bool runLines(const QString &text)
+    {
+        if (!m_hasPrompt) return false;
+        if (m_search) searchEnd(false);
+        QStringList parts = text.split(QChar('\n'));
+        while (!parts.isEmpty() && parts.last().trimmed().isEmpty()) parts.removeLast();
+        if (parts.isEmpty()) return false;
+        setTail(parts.takeFirst());
+        m_pending = parts + m_pending;
+        submitTail();
+        return true;
     }
     void insertAtPrompt(const QString &t)
     {
@@ -1988,12 +2005,1724 @@ private:
     bool          m_building = false;
 };
 
+/* ================= the editor ================================================
+ * A place to write a script and run it: buffers in tabs, each a plain text
+ * editor with line numbers, the language's colours and an indent that
+ * follows the line above. Two things set it apart from a text box.
+ *
+ * EVERY KEY IS A BINDING. What a key does is looked up in a key map: a
+ * table from a key, or a prefix and a key (Ctrl+X Ctrl+S), to one of the
+ * commands below. Two maps are built in, Notepad++'s and MicroEMACS's, and
+ * a file of the user's changes one line at a time (KeyMap::fromFile). Keys
+ * the map does not name do what Qt's editor does with them.
+ *
+ * IT RUNS NOTHING. Run types run("file") at the prompt; running lines
+ * hands them to the console as a paste would. The REPL does the rest. */
+
+/* The MicroEMACS map lives on the Control key, which Qt on a Mac calls
+ * Meta: there the map's "Ctrl+" is written "Meta+" when the map is made.
+ * A test's script presses the keys as the map is written here, on every
+ * platform, so under --test the map is left as written. (That leaves the
+ * three lines that make the exchange untested anywhere: KNOWN_LIMITATIONS.) */
+static bool g_keysAsWritten = false;
+
+struct EdCommand { const char *id; const char *what; };
+static const EdCommand ED_COMMANDS[] = {
+    { "new",            "a new, empty buffer" },
+    { "open",           "open a file" },
+    { "save",           "save the buffer" },
+    { "save-as",        "save it under another name" },
+    { "close",          "close the buffer" },
+    { "next-buffer",    "the next buffer" },
+    { "prev-buffer",    "the buffer before" },
+    { "run",            "save the buffer and run it" },
+    { "run-lines",      "run the selected lines, or this line and move to the next" },
+    { "undo",           "undo" },
+    { "redo",           "redo" },
+    { "cut",            "cut the selection (kill the region)" },
+    { "copy",           "copy the selection" },
+    { "paste",          "paste (yank)" },
+    { "select-all",     "select everything" },
+    { "duplicate-line", "duplicate the line, or the selected lines" },
+    { "delete-line",    "delete the line, or the selected lines" },
+    { "move-line-up",   "move the line, or the selected lines, up one" },
+    { "move-line-down", "move them down one" },
+    { "comment",        "comment the lines, or uncomment them if all are comments" },
+    { "indent",         "indent the selected lines; with none, to the next stop" },
+    { "unindent",       "take one indent off the line, or the selected lines" },
+    { "left",           "back a character" },
+    { "right",          "forward a character" },
+    { "up",             "up a line" },
+    { "down",           "down a line" },
+    { "word-left",      "back a word" },
+    { "word-right",     "forward a word" },
+    { "line-start",     "the start of the line (its first non-blank, then column 1)" },
+    { "line-end",       "the end of the line" },
+    { "page-up",        "up a page" },
+    { "page-down",      "down a page" },
+    { "top",            "the top of the buffer" },
+    { "bottom",         "the bottom of the buffer" },
+    { "goto-line",      "go to a line by its number" },
+    { "set-mark",       "set the mark here: movement selects from it" },
+    { "swap-mark",      "exchange the cursor and the mark" },
+    { "kill-line",      "kill to the end of the line (at the end: the line break)" },
+    { "kill-word",      "kill the word after the cursor" },
+    { "kill-word-back", "kill the word before the cursor" },
+    { "delete-char",    "delete the character under the cursor" },
+    { "open-line",      "open a line: break here and stay" },
+    { "transpose",      "exchange the two characters around the cursor" },
+    { "recenter",       "bring the cursor's line to the middle of the view" },
+    { "quit",           "abandon: a prefix typed, a search, the mark, the selection" },
+    { "find",           "find, forward, as you type" },
+    { "find-back",      "find, backward" },
+    { "find-next",      "the next match" },
+    { "find-prev",      "the match before" },
+    { "replace",        "find and replace" },
+    { "help",           "help on the name at the cursor" },
+    { "console",        "to the console" },
+};
+static const int ED_NCOMMANDS = int(sizeof ED_COMMANDS / sizeof *ED_COMMANDS);
+
+/* A key map: sequence -> command. A sequence is one key or two ("Ctrl+X
+ * Ctrl+S"), each written as Qt writes keys, portably. */
+class KeyMap {
+public:
+    static QStringList presets() { return { QStringLiteral("notepad++"), QStringLiteral("microemacs") }; }
+    KeyMap() { setPreset(QStringLiteral("notepad++")); }
+
+    QString preset() const { return m_preset; }
+    void setPreset(const QString &name)
+    {
+        m_preset = presets().contains(name) ? name : QStringLiteral("notepad++");
+        m_cmd = presetTable(m_preset);
+    }
+    static bool isCommand(const QString &id)
+    {
+        for (int i = 0; i < ED_NCOMMANDS; i++) if (id == QLatin1String(ED_COMMANDS[i].id)) return true;
+        return false;
+    }
+    QStringList keysOf(const QString &cmd) const { return m_cmd.keys(cmd); }
+    bool changed() const { return m_cmd != presetTable(m_preset); }
+    QString commandFor(const QString &seq) const { return m_cmd.value(seq); }
+    bool isPrefix(const QString &chord) const
+    {
+        const QString p = chord + QChar(' ');
+        for (auto it = m_cmd.constBegin(); it != m_cmd.constEnd(); ++it) if (it.key().startsWith(p)) return true;
+        return false;
+    }
+    /* These keys, and no others, for this command. A key is taken from
+     * whatever had it; a key that is another binding's prefix (or has one
+     * for its own) takes that binding with it. Returns what was displaced. */
+    QStringList bind(const QString &cmd, const QStringList &keys)
+    {
+        QStringList gone;
+        for (const QString &k : m_cmd.keys(cmd)) m_cmd.remove(k);
+        for (const QString &k : keys) {
+            const QString first = k.section(QChar(' '), 0, 0);
+            for (const QString &other : m_cmd.keys()) {
+                const bool clash = other == k || other.startsWith(k + QChar(' ')) || (k.contains(QChar(' ')) && other == first);
+                if (clash) { gone.append(QStringLiteral("%1 (was %2)").arg(other, m_cmd.value(other))); m_cmd.remove(other); }
+            }
+            m_cmd.insert(k, cmd);
+        }
+        return gone;
+    }
+
+    /* The two maps side by side, a line a command, as a table for the
+     * manual (cozy-qt --keys; MANUAL.md's copy is compared with it in make
+     * test). The keys as written here: on a Mac the MicroEMACS map's Ctrl
+     * is the Control key, which Qt writes Meta. */
+    static QString table()
+    {
+        const QMap<QString, QString> a = presetTable(QStringLiteral("notepad++"), true), b = presetTable(QStringLiteral("microemacs"), true);
+        auto cell = [](QStringList k) { k.sort(); for (QString &x : k) x = QChar('`') + x + QChar('`'); return k.join(QStringLiteral(", ")); };
+        QString out = QStringLiteral("| Command | Notepad++ | MicroEMACS | Does |\n|---|---|---|---|\n");
+        for (int i = 0; i < ED_NCOMMANDS; i++) {
+            const QString id = QString::fromLatin1(ED_COMMANDS[i].id);
+            out += QStringLiteral("| `%1` | %2 | %3 | %4 |\n").arg(id, cell(a.keys(id)), cell(b.keys(id)), QString::fromLatin1(ED_COMMANDS[i].what));
+        }
+        return out;
+    }
+    /* "ctrl+x ctrl+s" -> "Ctrl+X Ctrl+S"; empty if it is not one or two keys */
+    static QString normalize(const QString &typed)
+    {
+        const QStringList chords = typed.simplified().split(QChar(' '), Qt::SkipEmptyParts);
+        if (chords.isEmpty() || chords.size() > 2) return QString();
+        QStringList out;
+        for (const QString &c : chords) {
+            const QKeySequence ks = QKeySequence::fromString(c, QKeySequence::PortableText);
+            if (ks.count() != 1 || ks[0].key() == Qt::Key_unknown || ks[0].key() == 0) return QString();
+            out.append(ks.toString(QKeySequence::PortableText));
+        }
+        return out.join(QChar(' '));
+    }
+    /* Why a sequence cannot be bound, or nothing. A printable key with no
+     * Ctrl, Alt or Meta is typing wherever it comes first: the editor never
+     * looks it up, so a command given it would have a key that does nothing. */
+    static QString unusable(const QString &seq)
+    {
+        const QKeySequence ks = QKeySequence::fromString(seq.section(QChar(' '), 0, 0), QKeySequence::PortableText);
+        if (ks.count() != 1) return QStringLiteral("not a key");
+        const int key = ks[0].key();
+        if (key >= 0x20 && key <= 0x7e && !(ks[0].keyboardModifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+            return QStringLiteral("types a character: give it Ctrl or Alt, or put a prefix before it");
+        return QString();
+    }
+    /* the key an event is, as the map writes it; empty for a modifier alone */
+    static QString chordOf(const QKeyEvent *e)
+    {
+        int key = e->key();
+        if (key == 0 || key == Qt::Key_unknown || key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Meta ||
+            key == Qt::Key_Alt || key == Qt::Key_AltGr || key == Qt::Key_CapsLock || key == Qt::Key_NumLock)
+            return QString();
+        Qt::KeyboardModifiers m = e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier | Qt::ShiftModifier);
+        if (key == Qt::Key_Backtab) { key = Qt::Key_Tab; m |= Qt::ShiftModifier; }
+        /* a symbol reached with Shift is that symbol: Alt+< , not Alt+Shift+< */
+        if (key >= 0x21 && key <= 0x7e && !(key >= Qt::Key_A && key <= Qt::Key_Z) && !(key >= Qt::Key_0 && key <= Qt::Key_9))
+            m &= ~Qt::KeyboardModifiers(Qt::ShiftModifier);
+        return QKeySequence(QKeyCombination(m, Qt::Key(key))).toString(QKeySequence::PortableText);
+    }
+    /* typing, and not a key to look up: a printable character with no Ctrl, Alt or Meta */
+    static bool isTyping(const QKeyEvent *e)
+    {
+        if (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+        return !e->text().isEmpty() && e->text().at(0).isPrint();
+    }
+
+    /* The file: the preset it starts from, then one line for each command
+     * whose keys are not the preset's.
+     *     map = microemacs
+     *     save = Ctrl+X Ctrl+S, F2
+     *     duplicate-line =            (no key at all) */
+    QString toFile() const
+    {
+        QString out = QStringLiteral(
+            "# The editor's keys (cozy --cute). One line a command:  command = key, key ...\n"
+            "# A key is written as Qt writes it (Ctrl+S, Alt+F, F5, Shift+Tab); two in a row\n"
+            "# (Ctrl+X Ctrl+S) are a prefix and a key. A command with nothing after the =\n"
+            "# has no key. Lines here change the map named first; every other command\n"
+            "# keeps that map's keys. The maps: notepad++, microemacs.\n\n");
+        out += QStringLiteral("map = %1\n").arg(m_preset);
+        const QMap<QString, QString> base = presetTable(m_preset);
+        for (int i = 0; i < ED_NCOMMANDS; i++) {
+            const QString id = QString::fromLatin1(ED_COMMANDS[i].id);
+            QStringList mine = m_cmd.keys(id), theirs = base.keys(id);
+            mine.sort(); theirs.sort();
+            if (mine != theirs) out += QStringLiteral("%1 = %2\n").arg(id, mine.join(QStringLiteral(", ")));
+        }
+        return out;
+    }
+    /* Reads such a file. Returns the lines it could not use, each with why;
+     * the rest are applied. */
+    QStringList fromFile(const QString &text)
+    {
+        QStringList bad;
+        setPreset(QStringLiteral("notepad++"));
+        int n = 0;
+        for (QString line : text.split(QChar('\n'))) {
+            n++;
+            const int hash = int(line.indexOf(QChar('#')));
+            if (hash >= 0) line.truncate(hash);
+            line = line.trimmed();
+            if (line.isEmpty()) continue;
+            const int eq = int(line.indexOf(QChar('=')));
+            if (eq < 0) { bad.append(QStringLiteral("line %1: no = in \"%2\"").arg(n).arg(line)); continue; }
+            const QString name = line.left(eq).trimmed(), rest = line.mid(eq + 1).trimmed();
+            if (name == QStringLiteral("map")) {
+                if (presets().contains(rest)) setPreset(rest);
+                else bad.append(QStringLiteral("line %1: no map called \"%2\" (notepad++, microemacs)").arg(n).arg(rest));
+                continue;
+            }
+            if (!isCommand(name)) { bad.append(QStringLiteral("line %1: no command called \"%2\"").arg(n).arg(name)); continue; }
+            QStringList keys; bool ok = true;
+            for (const QString &k : rest.split(QChar(','), Qt::SkipEmptyParts)) {
+                const QString norm = normalize(k);
+                if (norm.isEmpty()) { bad.append(QStringLiteral("line %1: \"%2\" is not a key, or a prefix and a key").arg(n).arg(k.trimmed())); ok = false; }
+                else if (!unusable(norm).isEmpty()) { bad.append(QStringLiteral("line %1: %2 %3").arg(n).arg(norm, unusable(norm))); ok = false; }
+                else keys.append(norm);
+            }
+            if (ok) bind(name, keys);
+        }
+        return bad;
+    }
+
+private:
+    static QMap<QString, QString> presetTable(const QString &name, bool asWritten = false)
+    {
+        struct B { const char *cmd, *keys; };
+        static const B npp[] = {
+            { "new", "Ctrl+N" }, { "open", "Ctrl+O" }, { "save", "Ctrl+S" }, { "save-as", "Ctrl+Alt+S" }, { "close", "Ctrl+W" },
+            { "next-buffer", "Ctrl+Tab, Ctrl+PgDown" }, { "prev-buffer", "Ctrl+Shift+Tab, Ctrl+PgUp" },
+            { "run", "F5" }, { "run-lines", "Ctrl+Return, F9" },
+            { "undo", "Ctrl+Z" }, { "redo", "Ctrl+Y, Ctrl+Shift+Z" }, { "cut", "Ctrl+X" }, { "copy", "Ctrl+C" }, { "paste", "Ctrl+V" },
+            { "select-all", "Ctrl+A" }, { "duplicate-line", "Ctrl+D" }, { "delete-line", "Ctrl+L" },
+            { "move-line-up", "Ctrl+Shift+Up" }, { "move-line-down", "Ctrl+Shift+Down" }, { "comment", "Ctrl+Q, Ctrl+/" },
+            { "indent", "Tab" }, { "unindent", "Shift+Tab" }, { "line-start", "Home" },
+            { "goto-line", "Ctrl+G" }, { "find", "Ctrl+F" }, { "find-next", "F3" }, { "find-prev", "Shift+F3" }, { "replace", "Ctrl+H" },
+            { "quit", "Esc" }, { "help", "F1" }, { "console", "F12" },
+        };
+        static const B uemacs[] = {
+            { "new", "Ctrl+X Ctrl+N" }, { "open", "Ctrl+X Ctrl+F" }, { "save", "Ctrl+X Ctrl+S" }, { "save-as", "Ctrl+X Ctrl+W" },
+            { "close", "Ctrl+X K" }, { "next-buffer", "Ctrl+X X, Ctrl+X B" }, { "prev-buffer", "Ctrl+X P" },
+            { "run", "F5, Ctrl+C Ctrl+C" }, { "run-lines", "Ctrl+Return, Ctrl+C Ctrl+R" },
+            { "undo", "Ctrl+_, Ctrl+X U, Ctrl+/" }, { "redo", "Alt+_" },
+            { "cut", "Ctrl+W" }, { "copy", "Alt+W" }, { "paste", "Ctrl+Y" }, { "select-all", "Ctrl+X H" },
+            { "move-line-up", "Alt+Up" }, { "move-line-down", "Alt+Down" }, { "comment", "Alt+;" },
+            { "indent", "Tab" }, { "unindent", "Shift+Tab" },
+            { "left", "Ctrl+B, Left" }, { "right", "Ctrl+F, Right" }, { "up", "Ctrl+P, Up" }, { "down", "Ctrl+N, Down" },
+            { "word-left", "Alt+B, Ctrl+Left" }, { "word-right", "Alt+F, Ctrl+Right" },
+            { "line-start", "Ctrl+A, Home" }, { "line-end", "Ctrl+E, End" },
+            { "page-up", "Alt+V, Ctrl+Z, PgUp" }, { "page-down", "Ctrl+V, PgDown" },
+            { "top", "Alt+<, Ctrl+Home" }, { "bottom", "Alt+>, Ctrl+End" }, { "goto-line", "Alt+G" },
+            { "set-mark", "Ctrl+Space, Alt+." }, { "swap-mark", "Ctrl+X Ctrl+X" },
+            { "kill-line", "Ctrl+K" }, { "kill-word", "Alt+D" }, { "kill-word-back", "Alt+Backspace" }, { "delete-char", "Ctrl+D" },
+            { "open-line", "Ctrl+O" }, { "transpose", "Ctrl+T" }, { "recenter", "Ctrl+L" }, { "quit", "Ctrl+G" },
+            { "find", "Ctrl+S" }, { "find-back", "Ctrl+R" }, { "replace", "Alt+R, Alt+%" },
+            { "help", "F1, Alt+?" }, { "console", "Ctrl+X O" },
+        };
+        const bool emacs = name == QStringLiteral("microemacs");
+        const B *t = emacs ? uemacs : npp;
+        const int n = int(emacs ? sizeof uemacs / sizeof *uemacs : sizeof npp / sizeof *npp);
+        QMap<QString, QString> out;
+        for (int i = 0; i < n; i++)
+            for (const QString &k : QString::fromLatin1(t[i].keys).split(QStringLiteral(", "))) {
+                QString key = normalize(k);
+#ifdef Q_OS_MACOS
+                /* MicroEMACS lives on the Control key, which Qt calls Meta on a Mac (Ctrl is Command there) */
+                if (emacs && !asWritten && !g_keysAsWritten) key.replace(QStringLiteral("Ctrl+"), QStringLiteral("Meta+"));
+#endif
+                (void)asWritten;
+                if (!key.isEmpty()) out.insert(key, QString::fromLatin1(t[i].cmd));
+            }
+        return out;
+    }
+
+    QString m_preset;
+    QMap<QString, QString> m_cmd;        /* sequence -> command */
+};
+
+/* ---- colours: the language, on whatever ground the window has ---- */
+struct EdColors { QColor keyword, builtin, string, number, comment, gutter, gutterText, line, paren; };
+static EdColors edColorsFor(const QPalette &p)
+{
+    const bool dark = p.color(QPalette::Base).lightness() < 128;
+    EdColors c;
+    c.keyword = dark ? QColor(244, 166, 58)  : QColor(155, 79, 54);
+    c.builtin = dark ? QColor(130, 190, 235) : QColor(30, 90, 160);
+    c.string  = dark ? QColor(160, 200, 130) : QColor(60, 120, 50);
+    c.number  = dark ? QColor(220, 150, 200) : QColor(140, 60, 130);
+    c.comment = p.color(QPalette::PlaceholderText);
+    c.gutter  = p.color(QPalette::AlternateBase);
+    c.gutterText = p.color(QPalette::PlaceholderText);
+    c.line    = dark ? p.color(QPalette::Base).lighter(125) : p.color(QPalette::Base).darker(104);
+    c.paren   = QColor(244, 166, 58, 120);
+    return c;
+}
+
+class CozyHighlighter : public QSyntaxHighlighter {
+public:
+    explicit CozyHighlighter(QTextDocument *d) : QSyntaxHighlighter(d) {}
+    void setWords(const QSet<QString> &builtins) { m_bi = builtins; rehighlight(); }      /* (the reserved words are the lexer's: keywords()) */
+    void setColors(const EdColors &c)
+    {
+        m_fKw.setForeground(c.keyword);   m_fKw.setFontWeight(QFont::Bold);
+        m_fBi.setForeground(c.builtin);
+        m_fStr.setForeground(c.string);
+        m_fNum.setForeground(c.number);
+        m_fCom.setForeground(c.comment);  m_fCom.setFontItalic(true);
+        rehighlight();
+    }
+    /* The language's reserved words, from the lexer's own table. */
+    static const QSet<QString> &keywords()
+    {
+        static QSet<QString> kw;
+        if (kw.isEmpty()) for (int i = 0; cozy_gui_keyword(i); i++) kw.insert(QString::fromUtf8(cozy_gui_keyword(i)));
+        return kw;
+    }
+    /* What each place in a line is: 'c' comment, 's' string, 0 code. By
+     * the lexer's rules (lexer.c): # or % to the end of the line; %{ ... %}
+     * and #{ ... #} over as many lines as it takes (in: 1 or 2 if the line
+     * starts inside one; out: the same for the line after); "..." with
+     * backslash escapes; '...' with '' for a quote, where the quote does
+     * not follow a value (there it is the transpose); and whatever follows
+     * a ... that continues the line. */
+    static QByteArray kinds(const QString &t, int in = 0, int *out = nullptr)
+    {
+        QByteArray k(t.size(), 0);
+        const int n = int(t.size());
+        int i = 0, state = in > 0 ? in : 0;
+        bool value = false;                      /* the last token closed a value: a ' here is the transpose */
+        while (i < n) {
+            if (state) {                         /* inside a block comment: to its close, or the line's end */
+                const QChar open = state == 1 ? QChar('%') : QChar('#');
+                while (i < n && !(t.at(i) == open && i + 1 < n && t.at(i + 1) == QChar('}'))) k[i++] = 'c';
+                if (i < n) { k[i] = k[i + 1] = 'c'; i += 2; state = 0; }
+                continue;
+            }
+            const QChar ch = t.at(i);
+            if (ch == QChar(' ') || ch == QChar('\t')) { i++; continue; }
+            if (ch == QChar('%') || ch == QChar('#')) {
+                if (i + 1 < n && t.at(i + 1) == QChar('{')) { state = ch == QChar('%') ? 1 : 2; k[i] = k[i + 1] = 'c'; i += 2; continue; }
+                while (i < n) k[i++] = 'c';
+                break;
+            }
+            if (ch == QChar('.') && i + 2 < n && t.at(i + 1) == QChar('.') && t.at(i + 2) == QChar('.')) {
+                i += 3;                          /* the continuation's dots are code; the rest of the line is not read */
+                while (i < n) k[i++] = 'c';
+                break;
+            }
+            if (ch == QChar('"')) {
+                int j = i + 1;
+                while (j < n && t.at(j) != QChar('"')) j += t.at(j) == QChar('\\') ? 2 : 1;
+                for (int x = i; x <= j && x < n; x++) k[x] = 's';
+                i = j + 1; value = true; continue;
+            }
+            if (ch == QChar('\'')) {
+                if (value) { i++; continue; }    /* the transpose; what it leaves is a value still */
+                int j = i + 1;
+                while (j < n) {
+                    if (t.at(j) != QChar('\'')) { j++; continue; }
+                    if (j + 1 < n && t.at(j + 1) == QChar('\'')) { j += 2; continue; }
+                    break;
+                }
+                for (int x = i; x <= j && x < n; x++) k[x] = 's';
+                i = j + 1; value = true; continue;
+            }
+            if (ch.isLetter() || ch == QChar('_')) {
+                int j = i;
+                while (j < n && (t.at(j).isLetterOrNumber() || t.at(j) == QChar('_'))) j++;
+                const QString w = t.mid(i, j - i);
+                value = w == QStringLiteral("end") || !keywords().contains(w);
+                i = j; continue;
+            }
+            if (ch.isDigit()) {
+                while (i < n && (t.at(i).isLetterOrNumber() || t.at(i) == QChar('_') || (t.at(i) == QChar('.') && i + 1 < n && t.at(i + 1).isDigit()))) i++;
+                value = true; continue;
+            }
+            if (ch == QChar('.') && i + 1 < n && t.at(i + 1) == QChar('\'')) { i += 2; value = true; continue; }   /* .' */
+            value = ch == QChar(')') || ch == QChar(']') || ch == QChar('}');
+            i++;
+        }
+        if (out) *out = state;
+        return k;
+    }
+    /* the state a block starts in: what the block before it left (the highlighter keeps it there) */
+    static int stateBefore(const QTextBlock &b)
+    {
+        const QTextBlock p = b.previous();
+        return p.isValid() && p.userState() > 0 ? p.userState() : 0;
+    }
+protected:
+    void highlightBlock(const QString &t) override
+    {
+        int state = 0;
+        const QByteArray k = kinds(t, previousBlockState(), &state);
+        setCurrentBlockState(state);
+        for (int i = 0; i < t.size(); ) {
+            if (k.at(i) == 'c') { int j = i; while (j < t.size() && k.at(j) == 'c') j++; setFormat(i, j - i, m_fCom); i = j; continue; }
+            if (k.at(i) == 's') { int j = i; while (j < t.size() && k.at(j) == 's') j++; setFormat(i, j - i, m_fStr); i = j; continue; }
+            const QChar ch = t.at(i);
+            if (ch.isLetter() || ch == QChar('_')) {
+                int j = i;
+                while (j < t.size() && (t.at(j).isLetterOrNumber() || t.at(j) == QChar('_'))) j++;
+                const QString w = t.mid(i, j - i);
+                if (keywords().contains(w)) setFormat(i, j - i, m_fKw);
+                else if (m_bi.contains(w) && !(i > 0 && t.at(i - 1) == QChar('.'))) setFormat(i, j - i, m_fBi);
+                i = j;
+            } else if (ch.isDigit()) {
+                int j = i;
+                while (j < t.size() && k.at(j) == 0 &&
+                       (t.at(j).isLetterOrNumber() || t.at(j) == QChar('_') || (t.at(j) == QChar('.') && j + 1 < t.size() && t.at(j + 1).isDigit()) ||
+                        ((t.at(j) == QChar('+') || t.at(j) == QChar('-')) && j > i && (t.at(j - 1) == QChar('e') || t.at(j - 1) == QChar('E')))))
+                    j++;
+                setFormat(i, j - i, m_fNum);
+                i = j;
+            } else i++;
+        }
+    }
+private:
+    QSet<QString> m_bi;
+    QTextCharFormat m_fKw, m_fBi, m_fStr, m_fNum, m_fCom;
+};
+
+/* a strip that paints what it is told to (the editor's line numbers) */
+class PaintedStrip : public QWidget {
+public:
+    explicit PaintedStrip(QWidget *p) : QWidget(p) {}
+    std::function<void(QPaintEvent *)> paint;
+protected:
+    void paintEvent(QPaintEvent *e) override { if (paint) paint(e); }
+};
+
+/* ---- one buffer ---- */
+class CodeEdit : public QPlainTextEdit {
+    Q_OBJECT
+public:
+    enum { INDENT = 4 };
+    explicit CodeEdit(const KeyMap *map) : m_map(map)
+    {
+        setLineWrapMode(QPlainTextEdit::NoWrap);
+        m_hl = new CozyHighlighter(document());
+        m_gutter = new PaintedStrip(this);
+        m_gutter->paint = [this](QPaintEvent *e) { paintGutter(e); };
+        connect(this, &QPlainTextEdit::blockCountChanged, this, [this] { layoutGutter(); });
+        connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect &r, int dy) {
+            if (dy) m_gutter->scroll(0, dy); else m_gutter->update(0, r.y(), m_gutter->width(), r.height());
+        });
+        connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] { if (textCursor().blockNumber() != m_closedLine) m_closedLine = -1; decorate(); emit moved(); });
+        m_colors = edColorsFor(palette());
+        m_hl->setColors(m_colors);
+        layoutGutter();
+        decorate();
+    }
+
+    QString path;                /* empty: never saved */
+    QString title;               /* what its tab says while it has no path */
+
+    void setColors(const EdColors &c) { m_colors = c; m_hl->setColors(c); decorate(); m_gutter->update(); }
+    void setWords(const QSet<QString> &bi) { m_hl->setWords(bi); }
+    void setSearchMarks(const QList<QTextEdit::ExtraSelection> &m) { m_search = m; decorate(); }
+    QString prefix() const { return m_prefix; }
+    bool markSet() const { return m_mark; }
+    void dropMark() { m_mark = false; }
+
+    QString wordAtCursor() const
+    {
+        QTextCursor c = textCursor();
+        if (c.hasSelection()) return c.selectedText().trimmed();
+        const QString line = c.block().text();
+        auto inName = [](QChar ch) { return ch.isLetterOrNumber() || ch == QChar('_') || ch == QChar('.'); };
+        int a = c.positionInBlock(), b = a;
+        while (a > 0 && inName(line.at(a - 1))) --a;
+        while (b < line.size() && inName(line.at(b))) ++b;
+        QString w = line.mid(a, b - a);
+        while (w.endsWith(QChar('.'))) w.chop(1);
+        while (w.startsWith(QChar('.'))) w.remove(0, 1);
+        return w;
+    }
+    /* what run-lines sends: the selected lines whole, or this line */
+    QString linesToRun() const
+    {
+        int first, last;
+        lineRange(&first, &last);
+        QStringList out;
+        for (int n = first; n <= last; n++) out.append(document()->findBlockByNumber(n).text());
+        return out.join(QChar('\n'));
+    }
+    /* a line was run with nothing selected: on to the next one */
+    void lineRan()
+    {
+        QTextCursor c = textCursor();
+        if (c.hasSelection()) return;
+        c.movePosition(QTextCursor::NextBlock);
+        setTextCursor(c);
+    }
+
+    /* A key, as the map writes it ("Ctrl+X", "K", "Return"), put through
+     * the same door a pressed key comes in by. For the menu and the test. */
+    void press(const QString &chord)
+    {
+        const QKeySequence ks = QKeySequence::fromString(chord, QKeySequence::PortableText);
+        if (ks.count() != 1) return;
+        const QKeyCombination kc = ks[0];
+        QString text;
+        const int key = kc.key();
+        if (!(kc.keyboardModifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+            if (key >= Qt::Key_A && key <= Qt::Key_Z)
+                text = QString(QChar(kc.keyboardModifiers() & Qt::ShiftModifier ? key : key + 32));
+            else if (key >= 0x20 && key <= 0x7e) text = QString(QChar(key));
+        }
+        QKeyEvent ev(QEvent::KeyPress, key, kc.keyboardModifiers(), text);
+        keyPressEvent(&ev);
+    }
+    void type(const QString &t)                  /* as typed, a character at a time; \n is Enter */
+    {
+        for (QChar ch : t) {
+            if (ch == QChar('\n')) { QKeyEvent ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r")); keyPressEvent(&ev); }
+            else {
+                const ushort u = ch.toUpper().unicode();
+                QKeyEvent ev(QEvent::KeyPress, u >= 0x20 && u <= 0x7e ? int(u) : 0, ch.isUpper() ? Qt::ShiftModifier : Qt::NoModifier, QString(ch));
+                keyPressEvent(&ev);
+            }
+        }
+    }
+
+    /* ---- for the test ---- */
+    /* how a place is coloured: keyword, builtin, string, number, comment, or plain (line and column from 1) */
+    QString kindAt(int line, int col) const
+    {
+        const QTextBlock b = document()->findBlockByNumber(line - 1);
+        if (!b.isValid()) return QStringLiteral("no such line");
+        for (const QTextLayout::FormatRange &r : b.layout()->formats()) {
+            if (col - 1 < r.start || col - 1 >= r.start + r.length) continue;
+            const QColor c = r.format.foreground().color();
+            return c == m_colors.keyword ? QStringLiteral("keyword") : c == m_colors.builtin ? QStringLiteral("builtin")
+                 : c == m_colors.string ? QStringLiteral("string") : c == m_colors.number ? QStringLiteral("number")
+                 : c == m_colors.comment ? QStringLiteral("comment") : QStringLiteral("other");
+        }
+        return QStringLiteral("plain");
+    }
+    /* the colour a place is drawn in, as #rrggbb; "text" where it has none of its own */
+    QString inkAt(int line, int col) const
+    {
+        const QTextBlock b = document()->findBlockByNumber(line - 1);
+        if (!b.isValid()) return QStringLiteral("no such line");
+        for (const QTextLayout::FormatRange &r : b.layout()->formats())
+            if (col - 1 >= r.start && col - 1 < r.start + r.length) return r.format.foreground().color().name();
+        return QStringLiteral("text");
+    }
+    /* the bracket that answers the one at the cursor, as "line col" (from 1); empty if there is none */
+    QString partnerAt() const
+    {
+        int a, b;
+        if (!partner(&a, &b)) return QString();
+        const QTextBlock blk = document()->findBlock(b);
+        return QStringLiteral("%1 %2").arg(blk.blockNumber() + 1).arg(b - blk.position() + 1);
+    }
+    void place(int line, int col)
+    {
+        const QTextBlock b = document()->findBlockByNumber(line - 1);
+        QTextCursor c(document());
+        c.setPosition(b.position() + qMin(col - 1, b.length() - 1), m_mark ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor);
+        setTextCursor(c);
+    }
+
+    static bool inWord(QChar ch) { return ch.isLetterOrNumber() || ch == QChar('_'); }
+
+    /* A command by its name. False: it is the pane's to do (files, the
+     * mini-bar, running), and the pane is told. */
+    bool command(const QString &cmd)
+    {
+        const bool wasKill = m_last == QStringLiteral("kill-line");
+        m_last = cmd;
+        QTextCursor c = textCursor();
+        const QTextCursor::MoveMode mm = m_mark ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor;
+        auto go = [&](QTextCursor::MoveOperation op, int n = 1) { c.movePosition(op, mm, n); setTextCursor(c); };
+        const int page = qMax(1, viewport()->height() / qMax(1, fontMetrics().lineSpacing()) - 1);
+
+        if (cmd == QStringLiteral("left"))            go(QTextCursor::Left);
+        else if (cmd == QStringLiteral("right"))      go(QTextCursor::Right);
+        else if (cmd == QStringLiteral("up"))         go(QTextCursor::Up);
+        else if (cmd == QStringLiteral("down"))       go(QTextCursor::Down);
+        else if (cmd == QStringLiteral("word-left"))  go(QTextCursor::PreviousWord);
+        else if (cmd == QStringLiteral("word-right")) go(QTextCursor::NextWord);
+        else if (cmd == QStringLiteral("line-end"))   go(QTextCursor::EndOfBlock);
+        else if (cmd == QStringLiteral("page-up"))    go(QTextCursor::Up, page);
+        else if (cmd == QStringLiteral("page-down"))  go(QTextCursor::Down, page);
+        else if (cmd == QStringLiteral("top"))        go(QTextCursor::Start);
+        else if (cmd == QStringLiteral("bottom"))     go(QTextCursor::End);
+        else if (cmd == QStringLiteral("line-start")) {
+            const QString t = c.block().text();
+            int ind = 0;
+            while (ind < t.size() && t.at(ind).isSpace()) ind++;
+            c.setPosition(c.block().position() + (c.positionInBlock() == ind ? 0 : ind), mm);
+            setTextCursor(c);
+        }
+        else if (cmd == QStringLiteral("undo")) undo();
+        else if (cmd == QStringLiteral("redo")) redo();
+        else if (cmd == QStringLiteral("cut"))   { cut();  m_mark = false; }
+        else if (cmd == QStringLiteral("copy"))  { copy(); m_mark = false; c = textCursor(); c.clearSelection(); setTextCursor(c); }
+        else if (cmd == QStringLiteral("paste")) { paste(); m_mark = false; }
+        else if (cmd == QStringLiteral("select-all")) selectAll();
+        else if (cmd == QStringLiteral("set-mark")) { c.clearSelection(); setTextCursor(c); m_mark = true; }
+        else if (cmd == QStringLiteral("swap-mark")) {
+            const int a = c.anchor(), p = c.position();
+            c.setPosition(p); c.setPosition(a, QTextCursor::KeepAnchor);
+            setTextCursor(c);
+        }
+        else if (cmd == QStringLiteral("delete-char")) { c.clearSelection(); c.deleteChar(); setTextCursor(c); }
+        else if (cmd == QStringLiteral("open-line")) { const int p = c.position(); c.insertText(QStringLiteral("\n")); c.setPosition(p); setTextCursor(c); }
+        else if (cmd == QStringLiteral("transpose")) {
+            int p = c.positionInBlock();
+            const QString t = c.block().text();
+            if (p == t.size()) p--;              /* at the end of the line: the two before it */
+            if (p >= 1 && p < t.size()) {
+                const int at = c.block().position() + p;
+                c.beginEditBlock();
+                c.setPosition(at - 1); c.setPosition(at + 1, QTextCursor::KeepAnchor);
+                c.insertText(QString(t.at(p)) + t.at(p - 1));
+                c.endEditBlock();
+                setTextCursor(c);
+            }
+        }
+        else if (cmd == QStringLiteral("recenter")) centerCursor();
+        else if (cmd == QStringLiteral("kill-line") || cmd == QStringLiteral("kill-word") || cmd == QStringLiteral("kill-word-back")) {
+            c.clearSelection();
+            /* a word killed is the word: what stands between the cursor and it goes too, what follows it stays */
+            if (cmd == QStringLiteral("kill-word")) {
+                int p = c.position();
+                const int end = document()->characterCount() - 1;
+                while (p < end && !inWord(document()->characterAt(p))) p++;
+                while (p < end && inWord(document()->characterAt(p))) p++;
+                c.setPosition(p, QTextCursor::KeepAnchor);
+            } else if (cmd == QStringLiteral("kill-word-back")) {
+                int p = c.position();
+                while (p > 0 && !inWord(document()->characterAt(p - 1))) p--;
+                while (p > 0 && inWord(document()->characterAt(p - 1))) p--;
+                c.setPosition(p, QTextCursor::KeepAnchor);
+            }
+            else if (c.atBlockEnd()) c.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);    /* the line break */
+            else c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            QString killed = c.selectedText();
+            killed.replace(QChar(0x2029), QChar('\n'));
+            c.removeSelectedText();
+            setTextCursor(c);
+            /* kills in a row are one kill, as in Emacs: Ctrl+K Ctrl+K takes a line and its break */
+            m_kill = cmd == QStringLiteral("kill-line") && wasKill ? m_kill + killed : killed;
+            if (!m_kill.isEmpty()) QApplication::clipboard()->setText(m_kill);
+            m_mark = false;
+        }
+        else if (cmd == QStringLiteral("duplicate-line") || cmd == QStringLiteral("delete-line") ||
+                 cmd == QStringLiteral("move-line-up") || cmd == QStringLiteral("move-line-down") ||
+                 cmd == QStringLiteral("comment") || cmd == QStringLiteral("unindent")) lines(cmd);
+        else if (cmd == QStringLiteral("indent")) {
+            int first, last;
+            lineRange(&first, &last);
+            if (c.hasSelection() && (last > first || c.selectedText().size() == document()->findBlockByNumber(first).length() - 1)) lines(cmd);
+            else {
+                const int col = c.selectionStart() - document()->findBlock(c.selectionStart()).position();
+                c.insertText(QString(INDENT - col % INDENT, QChar(' ')));
+                setTextCursor(c);
+            }
+        }
+        else if (cmd == QStringLiteral("quit")) {
+            m_mark = false;
+            c.clearSelection();
+            setTextCursor(c);
+            emit paneCommand(cmd);               /* the mini-bar, if it is open */
+        }
+        else { emit paneCommand(cmd); return false; }
+        emit stateChanged();
+        return true;
+    }
+
+signals:
+    void moved();
+    void stateChanged();                 /* the mark, or a prefix typed: what the status line says besides the place */
+    void paneCommand(const QString &cmd);
+    void said(const QString &what);
+
+protected:
+    /* a key the map binds is the editor's, before any shortcut of the window's */
+    bool event(QEvent *e) override
+    {
+        if (e->type() == QEvent::ShortcutOverride) {
+            auto *k = static_cast<QKeyEvent *>(e);
+            const QString chord = KeyMap::chordOf(k);
+            if (!chord.isEmpty() && (!m_prefix.isEmpty() || (!KeyMap::isTyping(k) && (!m_map->commandFor(chord).isEmpty() || m_map->isPrefix(chord))))) {
+                e->accept();
+                return true;
+            }
+        }
+        return QPlainTextEdit::event(e);
+    }
+
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        const QString chord = KeyMap::chordOf(e);
+        if (chord.isEmpty()) {                   /* a modifier alone, or a character with no key to its name (an input method's) */
+            const bool typed = KeyMap::isTyping(e);
+            if (typed) m_mark = false;
+            QPlainTextEdit::keyPressEvent(e);
+            if (typed) closer();
+            return;
+        }
+        if (!m_prefix.isEmpty()) {               /* the second key of two */
+            const QString seq = m_prefix + QChar(' ') + chord;
+            m_prefix.clear();
+            emit stateChanged();
+            const QString cmd = m_map->commandFor(seq);
+            if (!cmd.isEmpty()) command(cmd);
+            else if (m_map->commandFor(chord) == QStringLiteral("quit") || e->key() == Qt::Key_Escape) emit said(QStringLiteral("quit"));
+            else emit said(QStringLiteral("%1 is not bound").arg(seq));
+            return;
+        }
+        if (!KeyMap::isTyping(e)) {
+            const QString cmd = m_map->commandFor(chord);
+            if (!cmd.isEmpty()) { command(cmd); return; }
+            if (m_map->isPrefix(chord)) { m_prefix = chord; emit stateChanged(); return; }
+        }
+        /* not the map's: the editor's own manners, then Qt's */
+        m_last.clear();
+        const bool plain = !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+        if (plain && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) { newline(); return; }
+        const bool typing = KeyMap::isTyping(e);
+        if (typing) m_mark = false;
+        QPlainTextEdit::keyPressEvent(e);
+        if (typing) closer();
+    }
+
+    void resizeEvent(QResizeEvent *e) override { QPlainTextEdit::resizeEvent(e); layoutGutter(); }
+
+private:
+    /* the lines the selection touches (a selection that ends at the start of a line does not touch it) */
+    void lineRange(int *first, int *last) const
+    {
+        const QTextCursor c = textCursor();
+        QTextBlock a = document()->findBlock(c.selectionStart()), b = document()->findBlock(c.selectionEnd());
+        if (c.hasSelection() && b.blockNumber() > a.blockNumber() && c.selectionEnd() == b.position()) b = b.previous();
+        *first = a.blockNumber(); *last = b.blockNumber();
+    }
+    void selectLines(int first, int last)
+    {
+        QTextCursor c(document());
+        c.setPosition(document()->findBlockByNumber(first).position());
+        const QTextBlock b = document()->findBlockByNumber(last);
+        c.setPosition(b.position() + b.length() - 1, QTextCursor::KeepAnchor);
+        setTextCursor(c);
+    }
+
+    /* the commands that work on whole lines, each one undo */
+    void lines(const QString &cmd)
+    {
+        int first, last;
+        lineRange(&first, &last);
+        const bool had = textCursor().hasSelection();
+        const int col = textCursor().positionInBlock();
+        QStringList L;
+        for (int n = first; n <= last; n++) L.append(document()->findBlockByNumber(n).text());
+        QTextCursor c(document());
+        c.beginEditBlock();
+        auto replace = [&](int a, int b, const QStringList &with) {      /* lines a..b become these */
+            c.setPosition(document()->findBlockByNumber(a).position());
+            const QTextBlock eb = document()->findBlockByNumber(b);
+            c.setPosition(eb.position() + eb.length() - 1, QTextCursor::KeepAnchor);
+            c.insertText(with.join(QChar('\n')));
+        };
+        int nf = first, nl = last;
+        if (cmd == QStringLiteral("duplicate-line")) {
+            replace(first, last, L + L);
+            nf = last + 1; nl = last + int(L.size());
+        } else if (cmd == QStringLiteral("delete-line")) {
+            c.setPosition(document()->findBlockByNumber(first).position());
+            const QTextBlock eb = document()->findBlockByNumber(last);
+            if (eb.next().isValid()) c.setPosition(eb.next().position(), QTextCursor::KeepAnchor);
+            else {                               /* the last lines: take the break before them */
+                c.setPosition(eb.position() + eb.length() - 1, QTextCursor::KeepAnchor);
+                if (first > 0) { const int end = c.position(); c.setPosition(document()->findBlockByNumber(first).position() - 1); c.setPosition(end, QTextCursor::KeepAnchor); }
+            }
+            c.removeSelectedText();
+            c.endEditBlock();
+            setTextCursor(c);
+            return;
+        } else if (cmd == QStringLiteral("move-line-up")) {
+            if (first == 0) { c.endEditBlock(); return; }
+            const QString above = document()->findBlockByNumber(first - 1).text();
+            replace(first - 1, last, L + QStringList{ above });
+            nf = first - 1; nl = last - 1;
+        } else if (cmd == QStringLiteral("move-line-down")) {
+            if (last + 1 >= document()->blockCount()) { c.endEditBlock(); return; }
+            const QString below = document()->findBlockByNumber(last + 1).text();
+            replace(first, last + 1, QStringList{ below } + L);
+            nf = first + 1; nl = last + 1;
+        } else if (cmd == QStringLiteral("indent")) {
+            for (QString &s : L) if (!s.trimmed().isEmpty()) s.prepend(QString(INDENT, QChar(' ')));
+            replace(first, last, L);
+        } else if (cmd == QStringLiteral("unindent")) {
+            for (QString &s : L) {
+                int k = 0;
+                while (k < INDENT && k < s.size() && s.at(k) == QChar(' ')) k++;
+                if (k == 0 && s.startsWith(QChar('\t'))) k = 1;
+                s.remove(0, k);
+            }
+            replace(first, last, L);
+        } else if (cmd == QStringLiteral("comment")) {
+            bool all = true; int least = INT_MAX;
+            for (const QString &s : L) {
+                if (s.trimmed().isEmpty()) continue;
+                int ind = 0;
+                while (ind < s.size() && s.at(ind).isSpace()) ind++;
+                least = qMin(least, ind);
+                all = all && s.at(ind) == QChar('#');
+            }
+            if (least == INT_MAX) { c.endEditBlock(); return; }          /* nothing but blank lines */
+            for (QString &s : L) {
+                if (s.trimmed().isEmpty()) continue;
+                if (all) {
+                    const int at = int(s.indexOf(QChar('#')));
+                    s.remove(at, s.mid(at, 2) == QStringLiteral("# ") ? 2 : 1);
+                } else s.insert(least, QStringLiteral("# "));
+            }
+            replace(first, last, L);
+        }
+        c.endEditBlock();
+        if (had) selectLines(nf, nl);
+        else {
+            const QTextBlock b = document()->findBlockByNumber(nf);
+            c.setPosition(b.position() + qMin(col, b.length() - 1));
+            setTextCursor(c);
+        }
+    }
+
+    /* Enter: the new line starts where this one did, and a step further in
+     * after a line that opens something (do, then, else, a bracket, ->) */
+    void newline()
+    {
+        QTextCursor c = textCursor();
+        c.insertText(QStringLiteral("\n") + QString(depthAfter(c.block().text().left(c.positionInBlock()), CozyHighlighter::stateBefore(c.block())), QChar(' ')));
+        setTextCursor(c);
+        m_mark = false;
+    }
+    /* how far in the line after this one starts */
+    static int depthAfter(const QString &before, int state)
+    {
+        int ind = 0;
+        while (ind < before.size() && before.at(ind) == QChar(' ')) ind++;
+        const QByteArray k = CozyHighlighter::kinds(before, state);
+        int end = int(before.size());
+        while (end > 0 && (k.at(end - 1) == 'c' || before.at(end - 1).isSpace())) end--;
+        static const QRegularExpression opens(QStringLiteral("(\\b(do|then|else)|[\\(\\[\\{]|->)$"));
+        return end > 0 && k.at(end - 1) != 's' && opens.match(before.left(end)).hasMatch() ? ind + INDENT : ind;
+    }
+    /* A line that has just become `end`, `else` or `elseif`, at the depth
+     * Enter gave it, closes what the lines above opened: it moves one step
+     * out. If the word then grows into a name (`endpoint`, or `else` on its
+     * way to `elseif`) it was no closer after all, and the step is given
+     * back. */
+    void closer()
+    {
+        QTextCursor c = textCursor();
+        const QString t = c.block().text(), w = t.trimmed();
+        if (c.positionInBlock() != t.size()) { m_closedLine = -1; return; }
+        const bool closes = w == QStringLiteral("end") || w == QStringLiteral("else") || w == QStringLiteral("elseif");
+        if (!closes) {
+            static const QRegularExpression grown(QStringLiteral("^(end|else|elseif)\\w+$"));
+            if (m_closedLine == c.blockNumber() && grown.match(w).hasMatch()) {
+                QTextCursor d(c.block());
+                d.insertText(QString(INDENT, QChar(' ')));
+            }
+            m_closedLine = -1;
+            return;
+        }
+        int ind = 0;
+        while (ind < t.size() && t.at(ind) == QChar(' ')) ind++;
+        QTextBlock above = c.block().previous();
+        while (above.isValid() && above.text().trimmed().isEmpty()) above = above.previous();
+        if (!above.isValid() || ind < INDENT || ind != depthAfter(above.text(), CozyHighlighter::stateBefore(above))) return;
+        QTextCursor d(c.block());
+        d.setPosition(c.block().position() + INDENT, QTextCursor::KeepAnchor);
+        d.removeSelectedText();
+        m_closedLine = c.blockNumber();
+    }
+
+    /* ---- what is drawn over the text: this line, the bracket's partner, the search's matches ---- */
+    void decorate()
+    {
+        QList<QTextEdit::ExtraSelection> sel;
+        QTextEdit::ExtraSelection line;
+        line.format.setBackground(m_colors.line);
+        line.format.setProperty(QTextFormat::FullWidthSelection, true);
+        line.cursor = textCursor();
+        line.cursor.clearSelection();
+        sel.append(line);
+        sel += m_search;
+        int a, b;
+        if (partner(&a, &b)) {
+            for (int pos : { a, b }) {
+                QTextEdit::ExtraSelection x;
+                x.format.setBackground(m_colors.paren);
+                x.cursor = QTextCursor(document());
+                x.cursor.setPosition(pos);
+                x.cursor.setPosition(pos + 1, QTextCursor::KeepAnchor);
+                sel.append(x);
+            }
+        }
+        setExtraSelections(sel);
+    }
+    /* the bracket at the cursor (after it, else before it) and the one that closes or opens it */
+    bool partner(int *at, int *other) const
+    {
+        static const QString open = QStringLiteral("([{"), close = QStringLiteral(")]}");
+        const QTextCursor c = textCursor();
+        const QTextBlock blk = c.block();
+        const QString t = blk.text();
+        const QByteArray k = CozyHighlighter::kinds(t, CozyHighlighter::stateBefore(blk));
+        for (int p : { c.positionInBlock(), c.positionInBlock() - 1 }) {
+            if (p < 0 || p >= t.size() || k.at(p) != 0) continue;
+            const int io = int(open.indexOf(t.at(p))), ic = int(close.indexOf(t.at(p)));
+            if (io < 0 && ic < 0) continue;
+            const QChar me = t.at(p), you = io >= 0 ? close.at(io) : open.at(ic);
+            const int dir = io >= 0 ? 1 : -1;
+            int depth = 0, scanned = 0;
+            for (QTextBlock b = blk; b.isValid() && scanned < 200000; b = dir > 0 ? b.next() : b.previous()) {
+                const QString bt = b.text();
+                const QByteArray bk = CozyHighlighter::kinds(bt, CozyHighlighter::stateBefore(b));
+                int i = b == blk ? p : (dir > 0 ? 0 : int(bt.size()) - 1);
+                for (; i >= 0 && i < bt.size(); i += dir) {
+                    if (bk.at(i) != 0) continue;
+                    if (bt.at(i) == me) depth++;
+                    else if (bt.at(i) == you && --depth == 0) { *at = blk.position() + p; *other = b.position() + i; return true; }
+                }
+                scanned += int(bt.size()) + 1;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    int gutterWidth() const
+    {
+        int digits = 1;
+        for (int n = qMax(1, blockCount()); n >= 10; n /= 10) digits++;
+        return 12 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * qMax(3, digits);
+    }
+    void layoutGutter()
+    {
+        setViewportMargins(gutterWidth(), 0, 0, 0);
+        const QRect cr = contentsRect();
+        m_gutter->setGeometry(QRect(cr.left(), cr.top(), gutterWidth(), cr.height()));
+    }
+    void paintGutter(QPaintEvent *e)
+    {
+        QPainter p(m_gutter);
+        p.fillRect(e->rect(), m_colors.gutter);
+        p.setFont(font());
+        QTextBlock b = firstVisibleBlock();
+        int n = b.blockNumber();
+        int top = qRound(blockBoundingGeometry(b).translated(contentOffset()).top());
+        int bottom = top + qRound(blockBoundingRect(b).height());
+        const int here = textCursor().blockNumber();
+        while (b.isValid() && top <= e->rect().bottom()) {
+            if (b.isVisible() && bottom >= e->rect().top()) {
+                p.setPen(n == here ? palette().color(QPalette::Text) : m_colors.gutterText);
+                p.drawText(0, top, m_gutter->width() - 6, fontMetrics().height(), Qt::AlignRight, QString::number(n + 1));
+            }
+            b = b.next();
+            top = bottom;
+            bottom = top + qRound(blockBoundingRect(b).height());
+            ++n;
+        }
+    }
+
+    const KeyMap    *m_map;
+    CozyHighlighter *m_hl{};
+    PaintedStrip    *m_gutter{};
+    EdColors         m_colors;
+    QList<QTextEdit::ExtraSelection> m_search;
+    QString          m_prefix;   /* the first key of two, typed and waiting */
+    QString          m_last;     /* the command before this one */
+    int              m_closedLine = -1;   /* the line a closing word has just moved out (closer) */
+    QString          m_kill;
+    bool             m_mark = false;
+};
+
+/* ---- the keys, in a dialog ---- */
+class KeysDialog : public QDialog {
+    Q_OBJECT
+public:
+    /* file: where the keys are kept (empty: nowhere, a test); problems: the lines of that file that could not be used */
+    KeysDialog(const KeyMap &map, QWidget *parent, const QString &file = QString(), const QStringList &problems = QStringList())
+        : QDialog(parent), m_map(map)
+    {
+        setWindowTitle(QStringLiteral("Editor keys"));
+        resize(760, 560);
+        m_preset = new QComboBox;
+        m_preset->addItems(KeyMap::presets());
+        m_preset->setCurrentText(m_map.preset());
+        connect(m_preset, &QComboBox::activated, this, [this] { choosePreset(m_preset->currentText()); });
+        m_list = new QTreeWidget;
+        m_list->setRootIsDecorated(false);
+        m_list->setUniformRowHeights(true);
+        m_list->setHeaderLabels({ QStringLiteral("Command"), QStringLiteral("Keys"), QStringLiteral("What it does") });
+        connect(m_list, &QTreeWidget::currentItemChanged, this, [this] { m_edit->setText(m_list->currentItem() ? m_list->currentItem()->text(1) : QString()); });
+        m_edit = new QLineEdit;
+        m_edit->setPlaceholderText(QStringLiteral("keys for the command chosen: Ctrl+S, or Ctrl+X Ctrl+S, F2 for two"));
+        connect(m_edit, &QLineEdit::returnPressed, this, [this] { if (m_list->currentItem()) setKeys(m_list->currentItem()->text(0), m_edit->text()); });
+        m_grab = new QKeySequenceEdit;
+        m_grab->setToolTip(QStringLiteral("click, then press a key, or a prefix and a key: it is added to the box on the left"));
+        connect(m_grab, &QKeySequenceEdit::editingFinished, this, [this] {
+            const QKeySequence ks = m_grab->keySequence();
+            QStringList chords;
+            for (int i = 0; i < ks.count() && i < 2; i++) chords.append(QKeySequence(ks[i]).toString(QKeySequence::PortableText));
+            m_grab->clear();
+            if (chords.isEmpty()) return;
+            m_edit->setText(m_edit->text().trimmed().isEmpty() ? chords.join(QChar(' ')) : m_edit->text() + QStringLiteral(", ") + chords.join(QChar(' ')));
+        });
+        auto *set = new QPushButton(QStringLiteral("Set"));
+        connect(set, &QPushButton::clicked, this, [this] { if (m_list->currentItem()) setKeys(m_list->currentItem()->text(0), m_edit->text()); });
+        auto *one = new QPushButton(QStringLiteral("As in the map"));
+        one->setToolTip(QStringLiteral("give the command chosen the keys the map above has for it"));
+        connect(one, &QPushButton::clicked, this, [this] { if (m_list->currentItem()) resetCommand(m_list->currentItem()->text(0)); });
+        m_note = new QLabel;
+        m_note->setWordWrap(true);
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+        auto *top = new QHBoxLayout;
+        top->addWidget(new QLabel(QStringLiteral("Start from the map")));
+        top->addWidget(m_preset);
+        top->addStretch(1);
+        auto *row = new QHBoxLayout;
+        row->addWidget(m_edit, 3);
+        row->addWidget(new QLabel(QStringLiteral("or press:")));
+        row->addWidget(m_grab, 1);
+        row->addWidget(set);
+        row->addWidget(one);
+        auto *lay = new QVBoxLayout(this);
+        lay->addLayout(top);
+        lay->addWidget(m_list, 1);
+        lay->addLayout(row);
+        lay->addWidget(m_note);
+        if (!file.isEmpty()) {
+            auto *where = new QLabel(QStringLiteral("Kept in %1, a text file that can be written by hand: one line a command.").arg(QDir::toNativeSeparators(file)));
+            where->setWordWrap(true);
+            where->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            lay->addWidget(where);
+        }
+        lay->addWidget(box);
+        fill();
+        if (!problems.isEmpty()) m_note->setText(QStringLiteral("Not used from the file: ") + problems.join(QStringLiteral("; ")));
+    }
+    const KeyMap &map() const { return m_map; }
+    QString note() const { return m_note->text(); }
+    QString shown(const QString &cmd) const
+    {
+        for (int i = 0; i < m_list->topLevelItemCount(); i++)
+            if (m_list->topLevelItem(i)->text(0) == cmd) return m_list->topLevelItem(i)->text(1);
+        return QString();
+    }
+
+    /* the map named, as it comes: what was changed before is gone */
+    void choosePreset(const QString &name)
+    {
+        m_map.setPreset(name);
+        m_preset->setCurrentText(m_map.preset());
+        m_note->setText(QStringLiteral("the keys are %1's").arg(m_map.preset()));
+        fill();
+    }
+    /* "Ctrl+S, Ctrl+X Ctrl+S" for a command; false, and nothing changed, if a key is not one */
+    bool setKeys(const QString &cmd, const QString &text)
+    {
+        QStringList keys;
+        for (const QString &k : text.split(QChar(','), Qt::SkipEmptyParts)) {
+            const QString norm = KeyMap::normalize(k);
+            if (norm.isEmpty()) { m_note->setText(QStringLiteral("\u201c%1\u201d is not a key, or a prefix and a key").arg(k.trimmed())); return false; }
+            if (!KeyMap::unusable(norm).isEmpty()) { m_note->setText(QStringLiteral("%1 %2").arg(norm, KeyMap::unusable(norm))); return false; }
+            keys.append(norm);
+        }
+        const QStringList gone = m_map.bind(cmd, keys);
+        m_note->setText(gone.isEmpty() ? QStringLiteral("%1: %2").arg(cmd, keys.isEmpty() ? QStringLiteral("no key") : keys.join(QStringLiteral(", ")))
+                                       : QStringLiteral("%1: %2. Taken from: %3").arg(cmd, keys.join(QStringLiteral(", ")), gone.join(QStringLiteral("; "))));
+        fill(cmd);
+        return true;
+    }
+    void resetCommand(const QString &cmd)
+    {
+        KeyMap base;
+        base.setPreset(m_map.preset());
+        setKeys(cmd, base.keysOf(cmd).join(QStringLiteral(", ")));
+    }
+
+private:
+    void fill(const QString &keep = QString())
+    {
+        const QString cur = !keep.isEmpty() ? keep : m_list->currentItem() ? m_list->currentItem()->text(0) : QString();
+        m_list->clear();
+        for (int i = 0; i < ED_NCOMMANDS; i++) {
+            const QString id = QString::fromLatin1(ED_COMMANDS[i].id);
+            QStringList keys = m_map.keysOf(id);
+            keys.sort();
+            auto *it = new QTreeWidgetItem(m_list, { id, keys.join(QStringLiteral(", ")), QString::fromLatin1(ED_COMMANDS[i].what) });
+            if (id == cur) m_list->setCurrentItem(it);
+        }
+        for (int c = 0; c < 2; c++) m_list->resizeColumnToContents(c);
+    }
+
+    KeyMap           m_map;
+    QComboBox       *m_preset{};
+    QTreeWidget     *m_list{};
+    QLineEdit       *m_edit{};
+    QKeySequenceEdit *m_grab{};
+    QLabel          *m_note{};
+};
+
+/* ---- the pane: buffers in tabs, a line to type into under them (find,
+ * replace, go to a line), and a line that says where you are ---- */
+class EditorPane : public QWidget {
+    Q_OBJECT
+public:
+    enum Bar { BAR_NONE, BAR_FIND, BAR_REPLACE, BAR_GOTO };
+
+    explicit EditorPane(bool persist, bool dialogs) : m_persist(persist), m_dialogs(dialogs)
+    {
+        m_tabs = new QTabWidget;
+        m_tabs->setDocumentMode(true);
+        m_tabs->setTabsClosable(true);
+        m_tabs->setMovable(true);
+        connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int i) { closeAt(i, false); });
+        connect(m_tabs, &QTabWidget::currentChanged, this, [this] { barClose(false); remember(); say(); });
+
+        m_barLabel = new QLabel;
+        m_barEdit = new BarEdit;
+        m_barWith = new BarEdit;
+        m_barWith->setPlaceholderText(QStringLiteral("replace with"));
+        m_barAll = new QToolButton;
+        m_barAll->setText(QStringLiteral("All"));
+        m_barAll->setToolTip(QStringLiteral("replace every match from here to the end of the buffer, and from its start to here"));
+        connect(m_barAll, &QToolButton::clicked, this, [this] { replaceAll(); });
+        connect(m_barEdit, &QLineEdit::textEdited, this, [this] { barTyped(); });
+        m_barEdit->onKey = [this](QKeyEvent *e) { return barKey(e, false); };
+        m_barWith->onKey = [this](QKeyEvent *e) { return barKey(e, true); };
+        m_bar = new QWidget;
+        auto *bl = new QHBoxLayout(m_bar);
+        bl->setContentsMargins(4, 2, 4, 2);
+        bl->addWidget(m_barLabel);
+        bl->addWidget(m_barEdit, 2);
+        bl->addWidget(m_barWith, 2);
+        bl->addWidget(m_barAll);
+        m_bar->hide();
+
+        m_status = new QLabel;
+        m_status->setContentsMargins(6, 2, 6, 2);
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+        lay->addWidget(m_tabs, 1);
+        lay->addWidget(m_bar);
+        lay->addWidget(m_status);
+
+        if (m_dialogs)
+            askChanges = [this](const QString &name, bool canStay) {
+                const auto b = QMessageBox::question(this, QStringLiteral("Changes not saved"), QStringLiteral("%1 has changes that are not saved.").arg(name),
+                                                     canStay ? QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel : QMessageBox::Save | QMessageBox::Discard,
+                                                     QMessageBox::Save);
+                return b == QMessageBox::Save ? 's' : b == QMessageBox::Discard ? 'd' : 'c';
+            };
+        m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        m_colors = edColorsFor(palette());
+        loadKeys();
+        if (m_persist) {                         /* the files that were open, and the one that was in front */
+            QSettings st;
+            const QStringList files = st.value(QStringLiteral("editor/files")).toStringList();
+            const QString front = st.value(QStringLiteral("editor/front")).toString();
+            for (const QString &p : files)
+                if (QFileInfo::exists(p)) openPath(p);
+            for (int i = 0; i < m_tabs->count(); i++) if (at(i)->path == front) m_tabs->setCurrentIndex(i);
+        }
+        if (m_tabs->count() == 0) newBuffer();
+    }
+
+    /* The program is leaving: the files written to run buffers that have no
+     * file go with it. (Called by the window on every way out; the program
+     * ends by _Exit, which runs no destructor.) */
+    void dropScratch() { for (const QString &p : std::as_const(m_scratch)) QFile::remove(p); m_scratch.clear(); }
+
+    /* ---- the look, from the window ---- */
+    void setLook(const QFont &mono, const EdColors &c)
+    {
+        m_font = mono; m_colors = c;
+        for (int i = 0; i < m_tabs->count(); i++) { at(i)->setFont(mono); at(i)->setColors(c); }
+    }
+    void setWords(const QSet<QString> &bi)
+    {
+        m_bi = bi;
+        for (int i = 0; i < m_tabs->count(); i++) at(i)->setWords(bi);
+    }
+
+    /* ---- buffers ---- */
+    CodeEdit *current() const { return qobject_cast<CodeEdit *>(m_tabs->currentWidget()); }
+    CodeEdit *at(int i) const { return qobject_cast<CodeEdit *>(m_tabs->widget(i)); }
+    int count() const { return m_tabs->count(); }
+    QString nameOf(const CodeEdit *e) const { return e->path.isEmpty() ? e->title : QFileInfo(e->path).fileName(); }
+
+    CodeEdit *newBuffer()
+    {
+        auto *e = make();
+        e->title = QStringLiteral("untitled-%1").arg(++m_untitled);
+        m_tabs->setCurrentIndex(m_tabs->addTab(e, e->title));
+        e->setFocus();
+        say();
+        return e;
+    }
+    /* a buffer for a file that does not exist yet: it has its name, and nothing is written until it is saved */
+    CodeEdit *newNamed(const QString &p)
+    {
+        const QString full = QFileInfo(p).absoluteFilePath();
+        for (int i = 0; i < m_tabs->count(); i++)
+            if (at(i)->path == full) { m_tabs->setCurrentIndex(i); return at(i); }
+        CodeEdit *e = spare();
+        if (!e) {
+            e = make();
+            m_tabs->setCurrentIndex(m_tabs->addTab(e, QString()));
+        }
+        e->path = full;
+        retitle(e);
+        e->setFocus();
+        note(QStringLiteral("%1 is new: nothing is written until it is saved").arg(nameOf(e)));
+        return e;
+    }
+    void busy() { m_busy = true; }                /* (said when the command is over: it clears the note first) */
+    /* a file, in a buffer of its own (the one it is already in, if it is open) */
+    bool openPath(const QString &p)
+    {
+        const QString full = QFileInfo(p).absoluteFilePath();
+        for (int i = 0; i < m_tabs->count(); i++)
+            if (at(i)->path == full) { m_tabs->setCurrentIndex(i); return true; }
+        QFile f(full);
+        if (!f.open(QIODevice::ReadOnly)) { note(QStringLiteral("cannot read %1: %2").arg(p, f.errorString())); return false; }
+        const QString text = QString::fromUtf8(f.readAll());
+        CodeEdit *e = spare();
+        if (!e) {
+            e = make();
+            m_tabs->setCurrentIndex(m_tabs->addTab(e, QString()));
+        }
+        e->path = full;
+        e->setPlainText(text);
+        e->document()->setModified(false);
+        retitle(e);
+        e->setFocus();
+        remember();
+        say();
+        return true;
+    }
+    bool saveTo(CodeEdit *e, const QString &p)
+    {
+        const QString full = QFileInfo(p).absoluteFilePath();
+        QSaveFile f(full);
+        QByteArray bytes = e->toPlainText().toUtf8();
+        if (!bytes.isEmpty() && !bytes.endsWith('\n')) bytes.append('\n');   /* a text file ends its last line */
+        if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+            note(QStringLiteral("cannot write %1: %2").arg(p, f.errorString()));
+            return false;
+        }
+        e->path = full;
+        e->document()->setModified(false);
+        retitle(e);
+        remember();
+        note(QStringLiteral("wrote %1").arg(full));
+        return true;
+    }
+    /* What is to become of a buffer with changes: 's' save it, 'd' let them
+     * go, 'c' stay. The window asks with a box; a test answers from its
+     * script (edanswer); with neither there is nobody to ask. */
+    std::function<char(const QString &name, bool canStay)> askChanges;
+
+    /* force: without asking. Otherwise a buffer with changes asks first (or, where there is nobody to ask, stays). */
+    bool closeAt(int i, bool force)
+    {
+        CodeEdit *e = at(i);
+        if (!e) return false;
+        if (!force && e->document()->isModified()) {
+            if (!askChanges) { note(QStringLiteral("%1 has changes: save it first").arg(nameOf(e))); return false; }
+            m_tabs->setCurrentIndex(i);
+            const char a = askChanges(nameOf(e), true);
+            if (a == 'c') return false;
+            if (a == 's' && !save(e)) return false;
+        }
+        m_tabs->removeTab(i);
+        e->deleteLater();
+        if (m_tabs->count() == 0) newBuffer();
+        remember();
+        say();
+        return true;
+    }
+    /* The program is leaving: every buffer with changes is asked about.
+     * False: stay. canStay is false when the session has already ended
+     * (quit() at the prompt): then there is no staying, only save or not. */
+    bool mayClose(bool canStay = true)
+    {
+        if (!askChanges) return true;
+        for (int i = 0; i < m_tabs->count(); i++) {
+            CodeEdit *e = at(i);
+            if (!e->document()->isModified()) continue;
+            m_tabs->setCurrentIndex(i);
+            const char a = askChanges(nameOf(e), canStay);
+            if (a == 'c' && canStay) return false;
+            if (a == 's' && !save(e) && canStay) return false;
+        }
+        return true;
+    }
+
+    /* ---- commands: the pane's own, and the buffer's passed on ---- */
+    void command(const QString &cmd)
+    {
+        CodeEdit *e = current();
+        if (!e) return;
+        m_asked.clear();
+        m_note.clear();
+        if (cmd == QStringLiteral("new")) newBuffer();
+        else if (cmd == QStringLiteral("open")) {
+            if (!m_dialogs) { m_asked = cmd; return; }
+            const QString p = QFileDialog::getOpenFileName(this, QStringLiteral("Open"), e->path.isEmpty() ? QDir::currentPath() : QFileInfo(e->path).path(),
+                                                           QStringLiteral("Cozy scripts (*.cz);;all files (*)"));
+            if (!p.isEmpty()) openPath(p);
+        }
+        else if (cmd == QStringLiteral("save")) save(e);
+        else if (cmd == QStringLiteral("save-as")) saveAs(e);
+        else if (cmd == QStringLiteral("close")) closeAt(m_tabs->currentIndex(), false);
+        else if (cmd == QStringLiteral("next-buffer")) m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
+        else if (cmd == QStringLiteral("prev-buffer")) m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count());
+        else if (cmd == QStringLiteral("run")) {
+            /* a buffer with a file is saved and run from it; one without is run from a scratch file, and stays unsaved */
+            QString p = e->path;
+            if (!p.isEmpty()) { if (e->document()->isModified() && !saveTo(e, p)) return; }
+            else {
+                p = QDir::temp().filePath(QStringLiteral("cozy-%1-%2.cz").arg(QCoreApplication::applicationPid()).arg(e->title));
+                QFile f(p);
+                QByteArray bytes = e->toPlainText().toUtf8();
+                if (!bytes.endsWith('\n')) bytes.append('\n');
+                if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size()) { note(QStringLiteral("cannot write %1").arg(p)); return; }
+                if (!m_scratch.contains(p)) m_scratch.append(p);
+            }
+            emit runFile(p);
+        }
+        else if (cmd == QStringLiteral("run-lines")) {
+            const QString t = e->linesToRun();
+            if (t.trimmed().isEmpty()) e->lineRan();                 /* an empty line: nothing to run, and on */
+            else if (runner && runner(t)) e->lineRan();
+            else { note(QStringLiteral("the session is busy: run them at the prompt")); return; }
+        }
+        else if (cmd == QStringLiteral("find"))      barOpen(BAR_FIND, false);
+        else if (cmd == QStringLiteral("find-back")) barOpen(BAR_FIND, true);
+        else if (cmd == QStringLiteral("replace"))   barOpen(BAR_REPLACE, false);
+        else if (cmd == QStringLiteral("goto-line")) barOpen(BAR_GOTO, false);
+        else if (cmd == QStringLiteral("find-next")) findStep(false);
+        else if (cmd == QStringLiteral("find-prev")) findStep(true);
+        else if (cmd == QStringLiteral("quit")) barClose(false);
+        else if (cmd == QStringLiteral("help")) { const QString w = e->wordAtCursor(); if (!w.isEmpty()) emit helpOn(w); }
+        else if (cmd == QStringLiteral("console")) emit toConsole();
+        else if (!m_inBuffer) {                  /* the buffer's own: and if it is nobody's, it comes back here once */
+            m_inBuffer = true;
+            e->command(cmd);
+            m_inBuffer = false;
+        }
+        if (m_busy) { m_busy = false; m_note = QStringLiteral("the session is busy: run it at the prompt"); }
+        say();
+    }
+
+    /* lines for the prompt; false if the session cannot take them now */
+    std::function<bool(const QString &)> runner;
+
+    /* ---- keys ---- */
+    const KeyMap &keys() const { return m_map; }
+    void setKeys(const KeyMap &m) { m_map = m; m_keyProblems.clear(); saveKeys(); say(); emit keysChanged(); }
+    /* beside the window's settings: in the platform's place for them, or where COZY_QT_CONFIG says */
+    static QString keysPath()
+    {
+        if (!qEnvironmentVariableIsEmpty("COZY_QT_CONFIG")) return QString::fromLocal8Bit(qgetenv("COZY_QT_CONFIG")) + QStringLiteral("/cozy/keys");
+        return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + QStringLiteral("/keys");
+    }
+    void editKeys()
+    {
+        KeysDialog d(m_map, this, m_persist ? keysPath() : QString(), m_keyProblems);
+        if (d.exec() == QDialog::Accepted) setKeys(d.map());
+    }
+    QStringList keyProblems() const { return m_keyProblems; }
+
+    /* ---- for the test ---- */
+    QString status() const { return m_status->text(); }
+    QString asked() const { return m_asked; }
+    Bar bar() const { return m_barMode; }
+    void barType(const QString &t, bool with = false)       /* (typed, key by key, over what stood there) */
+    {
+        QLineEdit *box = with ? m_barWith : m_barEdit;
+        box->selectAll();
+        if (t.isEmpty()) { QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier); QCoreApplication::sendEvent(box, &del); }
+        for (QChar ch : t) {
+            QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
+            QCoreApplication::sendEvent(box, &ev);
+        }
+    }
+    void barPress(const QString &chord, bool with = false)
+    {
+        const QKeySequence ks = QKeySequence::fromString(chord, QKeySequence::PortableText);
+        if (ks.count() != 1) return;
+        QKeyEvent ev(QEvent::KeyPress, ks[0].key(), ks[0].keyboardModifiers());
+        QCoreApplication::sendEvent(with ? m_barWith : m_barEdit, &ev);
+    }
+    void pressAll() { m_barAll->click(); }
+    QString tabText(int i) const { return m_tabs->tabText(i); }
+    int currentIndex() const { return m_tabs->currentIndex(); }
+
+signals:
+    void runFile(const QString &path);
+    void helpOn(const QString &word);
+    void toConsole();
+    void keysChanged();
+
+private:
+    /* the line edit of the mini-bar: its keys are the pane's to read first */
+    class BarEdit : public QLineEdit {
+    public:
+        std::function<bool(QKeyEvent *)> onKey;
+    protected:
+        bool event(QEvent *e) override
+        {
+            if (e->type() == QEvent::ShortcutOverride) { e->accept(); return true; }   /* Esc, Ctrl+S, F3: ours here */
+            return QLineEdit::event(e);
+        }
+        void keyPressEvent(QKeyEvent *e) override { if (!onKey || !onKey(e)) QLineEdit::keyPressEvent(e); }
+    };
+
+    /* the one buffer there is, if it is nameless, empty and untouched: it makes way for a file */
+    CodeEdit *spare() const
+    {
+        CodeEdit *e = current();
+        return e && m_tabs->count() == 1 && e->path.isEmpty() && !e->document()->isModified() && e->document()->isEmpty() ? e : nullptr;
+    }
+    CodeEdit *make()
+    {
+        auto *e = new CodeEdit(&m_map);
+        e->setFont(m_font);
+        e->setColors(m_colors);
+        e->setWords(m_bi);
+        connect(e, &CodeEdit::paneCommand, this, &EditorPane::command);
+        connect(e, &CodeEdit::moved, this, [this] { if (m_barMode == BAR_NONE) m_note.clear(); say(); });   /* a note lasts until the cursor moves */
+        connect(e, &CodeEdit::stateChanged, this, [this] { say(); });
+        connect(e, &CodeEdit::said, this, [this](const QString &w) { note(w); });
+        connect(e->document(), &QTextDocument::modificationChanged, this, [this, e] { retitle(e); say(); });
+        return e;
+    }
+    void retitle(CodeEdit *e)
+    {
+        const int i = m_tabs->indexOf(e);
+        if (i < 0) return;
+        m_tabs->setTabText(i, nameOf(e) + (e->document()->isModified() ? QStringLiteral(" *") : QString()));
+        m_tabs->setTabToolTip(i, e->path.isEmpty() ? QStringLiteral("not saved yet") : e->path);
+    }
+    bool save(CodeEdit *e) { return e->path.isEmpty() ? saveAs(e) : saveTo(e, e->path); }
+    bool saveAs(CodeEdit *e)
+    {
+        if (!m_dialogs) { m_asked = QStringLiteral("save-as"); return false; }
+        const QString p = QFileDialog::getSaveFileName(this, QStringLiteral("Save"), e->path.isEmpty() ? QDir::current().filePath(e->title + QStringLiteral(".cz")) : e->path,
+                                                       QStringLiteral("Cozy scripts (*.cz);;all files (*)"));
+        return !p.isEmpty() && saveTo(e, p);
+    }
+    void remember()
+    {
+        if (!m_persist) return;
+        QStringList files;
+        for (int i = 0; i < m_tabs->count(); i++) if (!at(i)->path.isEmpty()) files.append(at(i)->path);
+        QSettings st;
+        st.setValue(QStringLiteral("editor/files"), files);
+        st.setValue(QStringLiteral("editor/front"), current() ? current()->path : QString());
+    }
+    void loadKeys()
+    {
+        m_keyProblems.clear();
+        if (!m_persist) return;
+        QFile f(keysPath());
+        if (!f.open(QIODevice::ReadOnly)) return;
+        m_keyProblems = m_map.fromFile(QString::fromUtf8(f.readAll()));
+    }
+    void saveKeys()
+    {
+        if (!m_persist) return;
+        QDir().mkpath(QFileInfo(keysPath()).path());
+        QSaveFile f(keysPath());
+        if (f.open(QIODevice::WriteOnly)) { f.write(m_map.toFile().toUtf8()); f.commit(); }
+    }
+
+    /* ---- the mini-bar ---- */
+    void barOpen(Bar mode, bool backward)
+    {
+        CodeEdit *e = current();
+        if (!e) return;
+        if (m_barMode == BAR_FIND && mode == BAR_FIND) {     /* the find key again: the next match, that way */
+            if (m_barEdit->text().isEmpty() && !m_lastPat.isEmpty()) { m_barEdit->setText(m_lastPat); barTyped(); }
+            else findStep(backward);
+            return;
+        }
+        m_barMode = mode;
+        m_backward = backward;
+        m_origin = e->textCursor();
+        m_barLabel->setText(mode == BAR_GOTO ? QStringLiteral("Line") : mode == BAR_REPLACE ? QStringLiteral("Replace") : backward ? QStringLiteral("Find back") : QStringLiteral("Find"));
+        m_barWith->setVisible(mode == BAR_REPLACE);
+        m_barAll->setVisible(mode == BAR_REPLACE);
+        const QString sel = e->textCursor().selectedText();
+        m_barEdit->setText(mode != BAR_GOTO && !sel.isEmpty() && !sel.contains(QChar(0x2029)) ? sel : QString());
+        m_bar->show();
+        m_barEdit->setFocus();
+        m_barEdit->selectAll();
+        if (mode != BAR_GOTO) barTyped();
+        say();
+    }
+    /* keep: the place the search came to stays; else the cursor goes back where the search began */
+    void barClose(bool keep)
+    {
+        if (m_barMode == BAR_NONE) return;
+        CodeEdit *e = current();
+        if (m_barMode != BAR_GOTO && !m_barEdit->text().isEmpty()) m_lastPat = m_barEdit->text();
+        if (e) {
+            if (!keep && m_barMode != BAR_GOTO) e->setTextCursor(m_origin);
+            e->setSearchMarks({});
+            e->setFocus();
+        }
+        m_barMode = BAR_NONE;
+        m_bar->hide();
+        m_matches.clear();
+        m_note.clear();                          /* "match 2 of 4" is the bar's to say, while it is open */
+        say();
+    }
+    QTextDocument::FindFlags flags(const QString &pat, bool backward) const
+    {
+        QTextDocument::FindFlags fl;
+        if (pat != pat.toLower()) fl |= QTextDocument::FindCaseSensitively;
+        if (backward) fl |= QTextDocument::FindBackward;
+        return fl;
+    }
+    /* the pattern changed: mark every match, and stand on the first from where the search began */
+    void barTyped()
+    {
+        CodeEdit *e = current();
+        if (!e || m_barMode == BAR_GOTO || m_barMode == BAR_NONE) return;
+        const QString pat = m_barEdit->text();
+        m_matches.clear();
+        QList<QTextEdit::ExtraSelection> marks;
+        if (!pat.isEmpty()) {
+            QTextEdit::ExtraSelection x;
+            x.format.setBackground(QColor(244, 166, 58, 90));
+            for (QTextCursor c = e->document()->find(pat, 0, flags(pat, false)); !c.isNull(); c = e->document()->find(pat, c, flags(pat, false))) {
+                m_matches.append(c.selectionStart());
+                if (marks.size() < 2000) { x.cursor = c; marks.append(x); }
+            }
+        }
+        e->setSearchMarks(marks);
+        m_note.clear();
+        if (pat.isEmpty()) { e->setTextCursor(m_origin); say(); return; }
+        QTextCursor from = m_origin;
+        from.setPosition(m_backward ? m_origin.selectionEnd() : m_origin.selectionStart());
+        land(e->document()->find(pat, from, flags(pat, m_backward)), pat, m_backward);
+    }
+    void findStep(bool backward)
+    {
+        CodeEdit *e = current();
+        if (!e) return;
+        const QString pat = m_barMode == BAR_FIND || m_barMode == BAR_REPLACE ? m_barEdit->text() : m_lastPat;
+        if (pat.isEmpty()) { note(QStringLiteral("nothing to find yet")); return; }
+        m_note.clear();
+        land(e->document()->find(pat, e->textCursor(), flags(pat, backward)), pat, backward);
+    }
+    /* stand on a match; with none that way, start again from the other end and say so */
+    void land(QTextCursor c, const QString &pat, bool backward)
+    {
+        CodeEdit *e = current();
+        if (c.isNull()) {
+            QTextCursor edge(e->document());
+            if (backward) edge.movePosition(QTextCursor::End);
+            c = e->document()->find(pat, edge, flags(pat, backward));
+            if (c.isNull()) { m_note = QStringLiteral("not found"); say(); return; }
+            m_note = backward ? QStringLiteral("from the bottom") : QStringLiteral("from the top");
+        }
+        e->setTextCursor(c);
+        e->centerCursor();
+        if (m_matches.isEmpty())                 /* (the bar is closed: find-next on the last pattern) */
+            for (QTextCursor m = e->document()->find(pat, 0, flags(pat, false)); !m.isNull(); m = e->document()->find(pat, m, flags(pat, false)))
+                m_matches.append(m.selectionStart());
+        const int k = int(m_matches.indexOf(c.selectionStart()));
+        m_note = QStringLiteral("match %1 of %2%3").arg(k + 1).arg(m_matches.size()).arg(m_note.isEmpty() ? QString() : QStringLiteral(" \u00b7 ") + m_note);
+        if (m_barMode == BAR_NONE) m_matches.clear();
+        say();
+    }
+    void replaceOne()
+    {
+        CodeEdit *e = current();
+        const QString pat = m_barEdit->text();
+        if (!e || pat.isEmpty()) return;
+        QTextCursor c = e->textCursor();
+        const Qt::CaseSensitivity cs = pat != pat.toLower() ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        if (c.hasSelection() && c.selectedText().compare(pat, cs) == 0) {
+            c.insertText(m_barWith->text());
+            e->setTextCursor(c);
+            m_origin = c;
+            barTyped();                          /* the matches have moved: count them again, stand on the next */
+        } else findStep(false);
+    }
+    void replaceAll()
+    {
+        CodeEdit *e = current();
+        const QString pat = m_barEdit->text();
+        if (!e || pat.isEmpty()) return;
+        int n = 0;
+        QTextCursor c(e->document());
+        c.beginEditBlock();
+        for (QTextCursor m = e->document()->find(pat, 0, flags(pat, false)); !m.isNull(); m = e->document()->find(pat, m, flags(pat, false))) {
+            m.insertText(m_barWith->text());
+            n++;
+        }
+        c.endEditBlock();
+        barClose(true);
+        note(QStringLiteral("%1 replaced").arg(n));
+    }
+    /* a key in the mini-bar. True: it was the bar's. */
+    bool barKey(QKeyEvent *e, bool inWith)
+    {
+        const QString chord = KeyMap::chordOf(e);
+        const QString cmd = chord.isEmpty() || KeyMap::isTyping(e) ? QString() : m_map.commandFor(chord);
+        const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (e->key() == Qt::Key_Escape || cmd == QStringLiteral("quit")) { barClose(false); return true; }
+        if (m_barMode == BAR_GOTO) {
+            if (!enter) return false;
+            CodeEdit *ed = current();
+            bool ok = false;
+            const int n = m_barEdit->text().trimmed().toInt(&ok);
+            if (!ok || n < 1) { note(QStringLiteral("a line number, from 1")); return true; }
+            QTextBlock b = ed->document()->findBlockByNumber(qMin(n, ed->document()->blockCount()) - 1);
+            QTextCursor c(b);
+            ed->setTextCursor(c);
+            ed->centerCursor();
+            barClose(true);
+            return true;
+        }
+        if (cmd == QStringLiteral("find") || cmd == QStringLiteral("find-next") || e->key() == Qt::Key_Down) { findStep(false); return true; }
+        if (cmd == QStringLiteral("find-back") || cmd == QStringLiteral("find-prev") || e->key() == Qt::Key_Up) { findStep(true); return true; }
+        if (enter) {
+            if (m_barMode == BAR_FIND) barClose(true);
+            else if (!inWith) { m_barWith->setFocus(); m_barWith->selectAll(); }
+            else if (e->modifiers() & Qt::AltModifier) replaceAll();
+            else replaceOne();
+            return true;
+        }
+        return false;
+    }
+
+    void note(const QString &w) { m_note = w; say(); }
+    void say()
+    {
+        CodeEdit *e = current();
+        if (!e) { m_status->clear(); return; }
+        const QTextCursor c = e->textCursor();
+        QStringList parts{ nameOf(e) + (e->document()->isModified() ? QStringLiteral(" (changed)") : QString()),
+                           QStringLiteral("line %1 of %2, column %3").arg(c.blockNumber() + 1).arg(e->document()->blockCount()).arg(c.positionInBlock() + 1),
+                           QStringLiteral("keys: %1%2").arg(m_map.preset(), m_map.changed() ? QStringLiteral(", changed") : QString()) };
+        if (e->markSet()) parts.append(QStringLiteral("mark set"));
+        if (!e->prefix().isEmpty()) parts.append(e->prefix() + QStringLiteral(" \u2026"));
+        /* lines of the keys file that could not be used: said until the keys are set again (Editor, Keys) */
+        if (!m_keyProblems.isEmpty())
+            parts.append(QStringLiteral("keys file, %1%2").arg(m_keyProblems.first(), m_keyProblems.size() > 1 ? QStringLiteral(" (and %1 more: Editor, Keys)").arg(m_keyProblems.size() - 1) : QString()));
+        if (!m_note.isEmpty()) parts.append(m_note);
+        m_status->setText(parts.join(QStringLiteral(" \u00b7 ")));
+    }
+
+    const bool    m_persist, m_dialogs;
+    bool          m_busy = false;
+    QStringList   m_scratch;             /* files written to run buffers that have no file */
+    QTabWidget   *m_tabs{};
+    QWidget      *m_bar{};
+    QLabel       *m_barLabel{}, *m_status{};
+    BarEdit      *m_barEdit{}, *m_barWith{};
+    QToolButton  *m_barAll{};
+    Bar           m_barMode = BAR_NONE;
+    bool          m_backward = false;
+    QTextCursor   m_origin;
+    QVector<int>  m_matches;
+    QString       m_lastPat, m_note, m_asked;
+    bool          m_inBuffer = false;
+    KeyMap        m_map;
+    QStringList   m_keyProblems;
+    QFont         m_font;
+    EdColors      m_colors;
+    QSet<QString> m_bi;
+    int           m_untitled = 0;
+};
+
 /* ================= main window ============================================== */
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
-    MainWindow(Bridge *b, OutputPump *pump, bool persist) : m_b(b), m_pump(pump), m_persist(persist)
+    MainWindow(Bridge *b, OutputPump *pump, bool persist, bool dialogs) : m_b(b), m_pump(pump), m_persist(persist)
     {
         setWindowTitle(QStringLiteral("Cozy %1").arg(QString::fromUtf8(cozy_gui_version())));
         resize(1280, 840);
@@ -2109,6 +3838,21 @@ public:
             m_docsSized = true;                  /* once: after that the width is the user's */
         });
         connect(m_docs, &DocsPane::leave, this, [this] { m_docsLeft++; m_console->setFocus(); });
+        m_editor = new EditorPane(m_persist, dialogs);
+        m_editorDock = makeDock(QStringLiteral("Editor"), m_editor, "editor");
+        addDockWidget(Qt::RightDockWidgetArea, m_editorDock);
+        tabifyDockWidget(m_docsDock, m_editorDock);
+        m_dataDock->raise();
+        connect(m_editor, &EditorPane::runFile, this, [this](const QString &path) {
+            /* (as one would type it: a file under the working directory by its name there) */
+            const QString rel = QDir::current().relativeFilePath(path);
+            if (atPrompt()) m_console->injectAndSubmit(QStringLiteral("run(%1)").arg(quoted(rel.startsWith(QStringLiteral("..")) ? path : rel)));
+            else m_editor->busy();
+        });
+        m_editor->runner = [this](const QString &text) { return atPrompt() && m_console->runLines(text); };
+        connect(m_editor, &EditorPane::helpOn, this, [this](const QString &w) { m_docs->help(w); });
+        connect(m_editor, &EditorPane::toConsole, this, [this] { m_console->setFocus(); });
+        connect(m_editor, &EditorPane::keysChanged, this, [this] { editorMenu(); });
         /* (after the Docs pane exists: two of the Packages pane's buttons open it) */
         connect(m_pkgs, &PackagesPane::read, this, [this](const QString &name) {
             m_docs->openDocAt(QStringLiteral("packages"), QStringLiteral(" %1.cz ").arg(name));
@@ -2152,6 +3896,32 @@ public:
         session->addAction(m_breakAct);
         QAction *aClear = session->addAction(QStringLiteral("&Clear the console"));
         connect(aClear, &QAction::triggered, this, [this] { m_console->clearScreen(); });
+
+        /* The editor's commands, with the keys the map gives them now. The
+         * keys are shown, not registered: they are the editor's when the
+         * editor has the keyboard, and nobody's otherwise. */
+        m_edMenu = menuBar()->addMenu(QStringLiteral("&Editor"));
+        static const struct { const char *cmd, *label; } items[] = {
+            { "new", "&New" }, { "open", "&Open\u2026" }, { "save", "&Save" }, { "save-as", "Save &as\u2026" }, { "close", "&Close" },
+            { nullptr, nullptr },
+            { "run", "&Run the file" }, { "run-lines", "Run the &lines" },
+            { nullptr, nullptr },
+            { "undo", "&Undo" }, { "redo", "Re&do" }, { "comment", "Co&mment" }, { "duplicate-line", "Du&plicate the line" },
+            { nullptr, nullptr },
+            { "find", "&Find\u2026" }, { "replace", "R&eplace\u2026" }, { "goto-line", "&Go to a line\u2026" },
+        };
+        for (const auto &it : items) {
+            if (!it.cmd) { m_edMenu->addSeparator(); continue; }
+            QAction *a = m_edMenu->addAction(QString::fromUtf8(it.label));
+            a->setData(QString::fromLatin1(it.cmd));
+            a->setProperty("label", QString::fromUtf8(it.label));
+            const QString cmd = QString::fromLatin1(it.cmd);
+            connect(a, &QAction::triggered, this, [this, cmd] { showEditor(); m_editor->command(cmd); });
+        }
+        m_edMenu->addSeparator();
+        QAction *aEdKeys = m_edMenu->addAction(QStringLiteral("&Keys\u2026"));
+        connect(aEdKeys, &QAction::triggered, this, [this] { m_editor->editKeys(); });
+        editorMenu();
 
         auto *view = menuBar()->addMenu(QStringLiteral("&View"));
         const auto docks = findChildren<QDockWidget *>();
@@ -2246,6 +4016,35 @@ public:
         setBusy(true);
     }
 
+    /* ---- the editor ---- */
+    void showEditor()
+    {
+        m_editorDock->show();
+        m_editorDock->raise();
+        if (!m_editorSized && !m_editorDock->isFloating() && m_editorDock->width() < 560) resizeDocks({ m_editorDock }, { 620 }, Qt::Horizontal);
+        m_editorSized = true;                    /* once: after that the width is the user's */
+    }
+    void editorMenu()
+    {
+        const auto acts = m_edMenu->actions();
+        for (QAction *a : acts) {
+            const QString cmd = a->data().toString();
+            if (cmd.isEmpty()) continue;
+            QStringList keys = m_editor->keys().keysOf(cmd);
+            keys.sort();
+            a->setText(keys.isEmpty() ? a->property("label").toString() : a->property("label").toString() + QChar('\t') + keys.join(QStringLiteral(", ")));
+        }
+    }
+    /* the language's words for the editor's colours: the reserved ones, and the builtins' names */
+    void editorWords()
+    {
+        QSet<QString> bi;
+        QStringList all;
+        if (m_b->tryIdle()) { cozy_gui_complete("", addName, &all); m_b->idle.unlock(); }
+        for (const QString &n : std::as_const(all)) bi.insert(n);       /* (a reserved word among them is coloured as one: the colourer asks that first) */
+        m_editor->setWords(bi);
+    }
+
     /* ---- the cover ---- */
     bool splashWanted() const { return m_splashWanted; }
     /* Over the window while the session starts: until the first prompt, and a
@@ -2287,6 +4086,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *e) override
     {
+        if (!m_closing && !m_editor->mayClose()) { e->ignore(); return; }     /* a buffer with changes, and Cancel */
         if (m_done) { saveWindow(); QMainWindow::closeEvent(e); return; }
         /* the REPL is still there: tell it the input has ended, stop what
          * it is running, and leave when it has left (or in three seconds) */
@@ -2325,6 +4125,12 @@ private slots:
         if (what.startsWith(QStringLiteral("doc"))) {
             m_docs->openDoc(what.mid(4));
             m_docs->focusText();
+        } else if (what.startsWith(QStringLiteral("edit"))) {    /* `edit [file]`: with no file, the editor as it stands; a file that is not there yet is a new buffer of that name */
+            showEditor();
+            const QString path = what.mid(5);
+            if (path.isEmpty()) { }
+            else if (QFileInfo::exists(path)) m_editor->openPath(path);
+            else m_editor->newNamed(path);
         } else if (what == QStringLiteral("page")) {
             if (body.count(QChar('\n')) < m_console->visibleLines()) {
                 if (m_test) m_stream += body;
@@ -2351,6 +4157,7 @@ private slots:
         if (!m_shown) {
             m_shown = true;
             m_console->setFocus();
+            editorWords();
             if (m_splash)
                 QTimer::singleShot(int(qMax<qint64>(0, SPLASH_MS - m_splashSince.elapsed())), this, [this] {
                     if (m_splash) { m_splash->finish(this); m_splash->deleteLater(); m_splash = nullptr; }
@@ -2393,6 +4200,19 @@ private slots:
                 check(!m_parked && m_pkgs->ticked(name) == before && m_pkgs->note().contains(QStringLiteral("the session is busy")),
                       QStringLiteral("a box clicked while running: it reads %1 (was %2) and the pane says \"%3\"")
                           .arg(m_pkgs->ticked(name)).arg(before).arg(m_pkgs->note()));
+            });
+        }
+        if (!m_testEdBusy.isEmpty()) {           /* an editor command (run, run-lines) while this line runs */
+            const QString cmd = m_testEdBusy;
+            m_testEdBusy.clear();
+            QTimer::singleShot(150, this, [this, cmd] {
+                const QTextCursor was = m_editor->current()->textCursor();
+                const int lines = m_console->document()->blockCount();
+                m_editor->command(cmd);
+                check(!m_parked && m_editor->status().contains(QStringLiteral("the session is busy")) && m_editor->current()->textCursor() == was &&
+                      m_console->document()->blockCount() == lines,
+                      QStringLiteral("%1 while running: the editor says \"%2\", its cursor %3, the console has %4 lines (had %5)")
+                          .arg(cmd, m_editor->status(), m_editor->current()->textCursor() == was ? "stayed" : "moved").arg(m_console->document()->blockCount()).arg(lines));
             });
         }
         if (!m_testHelpBusy.isEmpty()) {         /* ask for help while this line runs */
@@ -2466,6 +4286,7 @@ private slots:
 
     void onQuitRequested(int code)
     {
+        m_editor->mayClose(false);               /* the session is over: buffers with changes can still be saved */
         saveWindow();
         if (m_test) { m_quitCode = code; verdict(); return; }
         std::_Exit(code);
@@ -2474,13 +4295,14 @@ private slots:
     void onFinished(int rc)
     {
         m_done = true;
+        m_editor->mayClose(false);
         if (m_test) { verdict(); return; }
         saveWindow();
         std::_Exit(rc);          /* not exit(): the pump's thread is still reading, and has nothing to tidy */
     }
 
 private:
-    static constexpr int    LAYOUT_VERSION = 3;      /* 2: the Docs pane (0.2.12); 3: Packages (0.2.13) */
+    static constexpr int    LAYOUT_VERSION = 4;      /* 2: the Docs pane (0.2.12); 3: Packages (0.2.13); 4: the editor (0.2.15) */
     static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;
     static constexpr int    SPLASH_MS = 1500;
 
@@ -2715,6 +4537,7 @@ private:
         const double pt = m_mono.pointSizeF() > 0 ? m_mono.pointSizeF() : QFontInfo(m_mono).pointSizeF();
         if (pt > 0) body.setPointSizeF(pt);
         m_docs->setFonts(body, m_mono);
+        m_editor->setLook(m_mono, edColorsFor(qApp->palette()));
     }
     void zoom(int d)
     {
@@ -2744,6 +4567,7 @@ private:
     }
     void saveWindow()
     {
+        m_editor->dropScratch();                 /* (every way out of the program passes here) */
         if (!m_persist) return;
         QSettings st;
         st.setValue(QStringLiteral("window/geometry"), saveGeometry());
@@ -2962,6 +4786,8 @@ private:
         } else if (verb == QStringLiteral("pkgfront")) {         /* #! pkgfront yes|no: is the pane the one on show? */
             const bool front = m_pkgDock->isVisible() && !m_pkgs->visibleRegion().isEmpty();
             check(front == (rest == QStringLiteral("yes")), QStringLiteral("the Packages pane is %1").arg(front ? "in front" : "not in front"));
+        } else if (verb.startsWith(QStringLiteral("ed"))) {
+            editorDirective(verb, rest);
         } else if (verb == QStringLiteral("look")) {             /* choose a theme, by the word the settings keep */
             applyTheme(themeOf(rest));
         } else if (verb == QStringLiteral("lookis")) {           /* #! lookis KEY: the theme, and what it should have brought */
@@ -3160,6 +4986,128 @@ private:
         } else fail(QStringLiteral("unknown check '%1'").arg(verb));
     }
 
+    /* ---- the editor's checks. Text is written with \n for a line break. ---- */
+    void editorDirective(const QString &verb, const QString &rest)
+    {
+        CodeEdit *e = m_editor->current();
+        if (!m_testFontSaid) {                   /* (once: where the face is not of fixed pitch, Up and Down keep the place across the line and not the column) */
+            m_testFontSaid = true;
+            if (!QFontInfo(e->font()).fixedPitch())
+                dprintf(g_real_err, "cozy-qt test: note: the editor's face here, %s, is not of fixed pitch\n", qPrintable(QFontInfo(e->font()).family()));
+        }
+        auto plain = [](QString t) { t.replace(QStringLiteral("\\n"), QStringLiteral("\n")); return t; };
+        auto shown = [](QString t) { t.replace(QChar(0x2029), QChar('\n')); t.replace(QChar('\n'), QStringLiteral("\\n")); return t; };
+        if (verb == QStringLiteral("ednew")) m_editor->command(QStringLiteral("new"));
+        else if (verb == QStringLiteral("edopen")) m_editor->openPath(rest);
+        else if (verb == QStringLiteral("edsaveto")) m_editor->saveTo(e, rest);
+        else if (verb == QStringLiteral("edclose")) m_editor->closeAt(m_editor->currentIndex(), rest == QStringLiteral("force"));
+        else if (verb == QStringLiteral("edtype")) e->type(plain(rest));
+        else if (verb == QStringLiteral("edime")) {              /* characters that arrive with no key to their name, as an input method commits them */
+            for (QChar ch : plain(rest)) { QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch)); QCoreApplication::sendEvent(e, &ev); }
+        }
+        else if (verb == QStringLiteral("edset")) { e->setPlainText(plain(rest)); e->document()->setModified(false); }
+        else if (verb == QStringLiteral("edkeys")) {             /* keys as the map writes them, one after another */
+            for (const QString &k : rest.split(QChar(' '), Qt::SkipEmptyParts)) m_editor->current()->press(k);
+        }
+        else if (verb == QStringLiteral("edcmd")) m_editor->command(rest);
+        else if (verb == QStringLiteral("edgo")) e->place(rest.section(QChar(' '), 0, 0).toInt(), rest.section(QChar(' '), 1, 1).toInt());
+        else if (verb == QStringLiteral("edanswer")) {           /* #! edanswer save|discard|stay|nobody: what a buffer with changes is told from here on */
+            const char a = rest == QStringLiteral("save") ? 's' : rest == QStringLiteral("discard") ? 'd' : 'c';
+            if (rest == QStringLiteral("nobody")) m_editor->askChanges = nullptr;
+            else m_editor->askChanges = [this, a](const QString &name, bool canStay) {
+                m_testAsked.append(QStringLiteral("%1%2").arg(name, canStay ? QString() : QStringLiteral(" (leaving)")));
+                return a;
+            };
+        }
+        else if (verb == QStringLiteral("edbusy")) m_testEdBusy = rest;   /* #! edbusy COMMAND: tried 150 ms into the next line */
+        else if (verb == QStringLiteral("edselect")) {           /* #! edselect LINE COL LINE COL: from the first place to the second */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            if (a.size() == 4) {
+                const QTextBlock b1 = e->document()->findBlockByNumber(a.at(0).toInt() - 1), b2 = e->document()->findBlockByNumber(a.at(2).toInt() - 1);
+                QTextCursor c(e->document());
+                c.setPosition(b1.position() + a.at(1).toInt() - 1);
+                c.setPosition(b2.position() + a.at(3).toInt() - 1, QTextCursor::KeepAnchor);
+                e->setTextCursor(c);
+            }
+        }
+        else if (verb == QStringLiteral("edmap")) { KeyMap m = m_editor->keys(); m.setPreset(rest); m_editor->setKeys(m); }
+        else if (verb == QStringLiteral("edbind")) {             /* #! edbind COMMAND = KEYS: as the dialog's Set does, then OK */
+            KeysDialog d(m_editor->keys(), this, QString(), m_editor->keyProblems());
+            if (rest.trimmed().isEmpty()) { m_testKeysNote = d.note(); return; }     /* (the dialog as it opens) */
+            const bool ok = d.setKeys(rest.section(QChar('='), 0, 0).trimmed(), rest.section(QChar('='), 1).trimmed());
+            m_testKeysNote = d.note();
+            if (ok) m_editor->setKeys(d.map());
+        }
+        else if (verb == QStringLiteral("edbartype")) m_editor->barType(plain(rest));
+        else if (verb == QStringLiteral("edbarwith")) m_editor->barType(plain(rest), true);
+        else if (verb == QStringLiteral("edbarkeys")) { for (const QString &k : rest.split(QChar(' '), Qt::SkipEmptyParts)) m_editor->barPress(k); }
+        else if (verb == QStringLiteral("edbarwithkeys")) { for (const QString &k : rest.split(QChar(' '), Qt::SkipEmptyParts)) m_editor->barPress(k, true); }
+        else if (verb == QStringLiteral("edbarall")) m_editor->pressAll();
+        else if (verb == QStringLiteral("edtext")) {
+            check(e->toPlainText() == plain(rest), QStringLiteral("the buffer holds \"%1\", wanted \"%2\"").arg(shown(e->toPlainText()), rest));
+        } else if (verb == QStringLiteral("edline")) {           /* #! edline N TEXT */
+            const int n = rest.section(QChar(' '), 0, 0).toInt();
+            const QString got = e->document()->findBlockByNumber(n - 1).text(), want = rest.section(QChar(' '), 1);
+            check(got == want, QStringLiteral("line %1 reads \"%2\", wanted \"%3\"").arg(n).arg(got, want));
+        } else if (verb == QStringLiteral("edat")) {             /* #! edat LINE COL */
+            const QTextCursor c = e->textCursor();
+            const QString got = QStringLiteral("%1 %2").arg(c.blockNumber() + 1).arg(c.positionInBlock() + 1);
+            check(got == rest, QStringLiteral("the cursor is at %1, wanted %2").arg(got, rest));
+        } else if (verb == QStringLiteral("edsel")) {
+            check(shown(e->textCursor().selectedText()) == rest, QStringLiteral("selected: \"%1\", wanted \"%2\"").arg(shown(e->textCursor().selectedText()), rest));
+        } else if (verb == QStringLiteral("edstatus") || verb == QStringLiteral("ednostatus")) {
+            const bool has = m_editor->status().contains(rest);
+            check(has == (verb == QStringLiteral("edstatus")), QStringLiteral("the editor's line reads \"%1\", %2 \"%3\"").arg(m_editor->status(), has ? "which holds" : "without", rest));
+        } else if (verb == QStringLiteral("edtab")) {            /* #! edtab N TITLE (from 1) */
+            const int n = rest.section(QChar(' '), 0, 0).toInt();
+            check(m_editor->tabText(n - 1) == rest.section(QChar(' '), 1), QStringLiteral("tab %1 is \"%2\", wanted \"%3\"").arg(n).arg(m_editor->tabText(n - 1), rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("edcount")) {          /* #! edcount BUFFERS CURRENT */
+            const QString got = QStringLiteral("%1 %2").arg(m_editor->count()).arg(m_editor->currentIndex() + 1);
+            check(got == rest, QStringLiteral("%1 buffers, the current one is number %2; wanted %3").arg(m_editor->count()).arg(m_editor->currentIndex() + 1).arg(rest));
+        } else if (verb == QStringLiteral("edmapis")) {
+            check(m_editor->keys().preset() == rest, QStringLiteral("the map is %1, wanted %2").arg(m_editor->keys().preset(), rest));
+        } else if (verb == QStringLiteral("edkeysof")) {         /* #! edkeysof COMMAND KEY, KEY (sorted; nothing: no key) */
+            QStringList k = m_editor->keys().keysOf(rest.section(QChar(' '), 0, 0));
+            k.sort();
+            check(k.join(QStringLiteral(", ")) == rest.section(QChar(' '), 1), QStringLiteral("%1 is on \"%2\", wanted \"%3\"").arg(rest.section(QChar(' '), 0, 0), k.join(QStringLiteral(", ")), rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("edkeysnote")) {       /* what the keys dialog said of the last edbind */
+            check(m_testKeysNote.contains(rest), QStringLiteral("the keys dialog said \"%1\", wanted \"%2\" in it").arg(m_testKeysNote, rest));
+        } else if (verb == QStringLiteral("edbar")) {            /* #! edbar none|find|replace|goto */
+            static const char *const names[] = { "none", "find", "replace", "goto" };
+            check(QLatin1String(names[m_editor->bar()]) == rest, QStringLiteral("the mini-bar is %1, wanted %2").arg(QLatin1String(names[m_editor->bar()]), rest));
+        } else if (verb == QStringLiteral("edhl")) {             /* #! edhl LINE COL KIND */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            const QString got = a.size() == 3 ? e->kindAt(a.at(0).toInt(), a.at(1).toInt()) : QStringLiteral("?");
+            check(a.size() == 3 && got == a.at(2), QStringLiteral("line %1 column %2 is coloured as %3, wanted %4").arg(a.value(0), a.value(1), got, a.value(2)));
+        } else if (verb == QStringLiteral("edink")) {            /* #! edink LINE COL #rrggbb: the colour a place is drawn in */
+            const QStringList a = rest.split(QChar(' '), Qt::SkipEmptyParts);
+            const QString got = a.size() == 3 ? e->inkAt(a.at(0).toInt(), a.at(1).toInt()) : QStringLiteral("?");
+            check(a.size() == 3 && got == a.at(2), QStringLiteral("line %1 column %2 is drawn in %3, wanted %4").arg(a.value(0), a.value(1), got, a.value(2)));
+        } else if (verb == QStringLiteral("edpartner")) {        /* the bracket answering the one at the cursor: LINE COL, or none */
+            const QString got = e->partnerAt();
+            check((got.isEmpty() ? QStringLiteral("none") : got) == rest, QStringLiteral("the bracket's partner is at \"%1\", wanted %2").arg(got, rest));
+        } else if (verb == QStringLiteral("edasked")) {          /* a dialog the test has nobody to answer: which was asked for */
+            check(m_editor->asked() == rest, QStringLiteral("the editor asked for \"%1\", wanted \"%2\"").arg(m_editor->asked(), rest));
+        } else if (verb == QStringLiteral("edwasasked")) {       /* #! edwasasked NAME, NAME: the buffers asked about since the last such check */
+            check(m_testAsked.join(QStringLiteral(", ")) == rest, QStringLiteral("asked about \"%1\", wanted \"%2\"").arg(m_testAsked.join(QStringLiteral(", ")), rest));
+            m_testAsked.clear();
+        } else if (verb == QStringLiteral("edmod")) {
+            check(e->document()->isModified() == (rest == QStringLiteral("yes")), QStringLiteral("the buffer is %1").arg(e->document()->isModified() ? "changed" : "not changed"));
+        } else if (verb == QStringLiteral("edfile")) {           /* #! edfile PATH TEXT: what the file holds */
+            QFile f(rest.section(QChar(' '), 0, 0));
+            const QString got = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QStringLiteral("(cannot read)");
+            check(got == plain(rest.section(QChar(' '), 1)), QStringLiteral("%1 holds \"%2\", wanted \"%3\"").arg(rest.section(QChar(' '), 0, 0), shown(got), rest.section(QChar(' '), 1)));
+        } else if (verb == QStringLiteral("edfront")) {
+            const bool front = m_editorDock->isVisible() && !m_editor->visibleRegion().isEmpty();
+            check(front == (rest == QStringLiteral("yes")), QStringLiteral("the editor is %1").arg(front ? "in front" : "not in front"));
+        } else if (verb == QStringLiteral("edmenu")) {           /* #! edmenu COMMAND KEYS: what the Editor menu shows beside a command */
+            QString got = QStringLiteral("(no such item)");
+            const auto acts = m_edMenu->actions();
+            for (QAction *a : acts) if (a->data().toString() == rest.section(QChar(' '), 0, 0)) got = a->text().section(QChar('\t'), 1);
+            check(got == rest.section(QChar(' '), 1), QStringLiteral("the menu shows \"%1\" for %2, wanted \"%3\"").arg(got, rest.section(QChar(' '), 0, 0), rest.section(QChar(' '), 1)));
+        } else fail(QStringLiteral("unknown check '%1'").arg(verb));
+    }
+
     void verdict()
     {
         if (m_verdictGiven) return;
@@ -3172,6 +5120,7 @@ private:
             QFile c(m_testDir + QStringLiteral("/console.txt"));
             if (c.open(QIODevice::WriteOnly)) c.write(m_console->toPlainText().toUtf8());
         }
+        m_editor->dropScratch();
         dprintf(g_real_err, "cozy-qt test: %s, %d checks, %d failed%s\n", m_failures ? "FAIL" : "PASS", m_checks, m_failures,
                 m_quitCode >= 0 ? QStringLiteral(", quit(%1)").arg(m_quitCode).toUtf8().constData() : "");
         std::_Exit(m_failures ? 1 : 0);
@@ -3190,6 +5139,10 @@ private:
     QDockWidget    *m_dataDock{}, *m_plotDock{}, *m_docsDock{};
     DocsPane       *m_docs{};
     PackagesPane   *m_pkgs{};
+    EditorPane     *m_editor{};
+    QDockWidget    *m_editorDock{};
+    QMenu          *m_edMenu{};
+    bool            m_editorSized = false;
     QDockWidget    *m_pkgDock{};
     int             m_docsLeft = 0;
     bool            m_docsSized = false;
@@ -3215,7 +5168,9 @@ private:
     int             m_scriptAt = 0, m_checks = 0, m_failures = 0, m_testBreakMs = 0, m_testCloseMs = 0, m_quitCode = -1;
     bool            m_testBreakArmed = false;
     QStringList     m_testBusy;
-    QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy;
+    QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy, m_testKeysNote, m_testEdBusy;
+    QStringList     m_testAsked;
+    bool            m_testFontSaid = false;
     QString         m_stream, m_testDir;
 };
 
@@ -3226,6 +5181,9 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++)               /* before there is a display to need */
         if (!strcmp(argv[i], "--version")) {
             printf("cozy-qt %s (Qt %s)\n", cozy_gui_version(), qVersion());
+            return 0;
+        } else if (!strcmp(argv[i], "--keys")) {  /* the editor's commands and the two maps' keys for them */
+            fputs(KeyMap::table().toUtf8().constData(), stdout);
             return 0;
         }
     cozy_gui_prepare();
@@ -3249,6 +5207,7 @@ int main(int argc, char **argv)
     const int ti = int(args.indexOf(QStringLiteral("--test")));
     const bool test = ti >= 0 && ti + 1 < args.size();
     const int oi = int(args.indexOf(QStringLiteral("--out")));
+    g_keysAsWritten = test;
 
     auto *bridge = new Bridge;
     auto *pump = new OutputPump;
@@ -3261,7 +5220,7 @@ int main(int argc, char **argv)
 
     /* a test session reads and writes nobody's settings or history, unless
      * that is what it tests (--persist, with HOME pointed somewhere empty) */
-    MainWindow w(bridge, pump, !test || args.contains(QStringLiteral("--persist")));
+    MainWindow w(bridge, pump, !test || args.contains(QStringLiteral("--persist")), !test);   /* (a test has nobody to answer a dialog) */
     if (test) w.testRun(args.at(ti + 1), oi >= 0 && oi + 1 < args.size() ? args.at(oi + 1) : QString());
     w.show();
     /* the cover: as the View menu says; never in a test unless that is the test; never with --no-splash */

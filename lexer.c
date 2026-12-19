@@ -35,16 +35,21 @@ static bool ends_value(enum TokenKind k)
 /* ------------------------------------------------------------------ */
 /* keyword table — THE place to edit Cozy's reserved words         */
 /* ------------------------------------------------------------------ */
+static const struct { const char *kw; enum TokenKind kind; } KEYWORDS[] = {
+    {"let",    TOK_KW_LET},   {"fn",    TOK_KW_FN},    {"if",     TOK_KW_IF},
+    {"then",   TOK_KW_THEN},  {"else",  TOK_KW_ELSE},  {"elseif", TOK_KW_ELSEIF},  {"for",    TOK_KW_FOR},
+    {"while",  TOK_KW_WHILE}, {"where", TOK_KW_WHERE}, {"do",    TOK_KW_DO},    {"end",    TOK_KW_END},
+    {"return", TOK_KW_RETURN},{"true",  TOK_KW_TRUE},  {"false",  TOK_KW_FALSE},
+    {"null",   TOK_KW_NULL},  {"in",    TOK_KW_IN},
+    {"break",  TOK_KW_BREAK}, {"continue", TOK_KW_CONTINUE},
+};
+/* the reserved words, one at a time, for whoever colours them (cozy-qt's editor); null past the last */
+const char *lexer_keyword_at(int i)
+{
+    return i >= 0 && (size_t)i < sizeof KEYWORDS / sizeof KEYWORDS[0] ? KEYWORDS[i].kw : nullptr;
+}
 static enum TokenKind keyword_lookup(const char *s, size_t n)
 {
-    static const struct { const char *kw; enum TokenKind kind; } KEYWORDS[] = {
-        {"let",    TOK_KW_LET},   {"fn",    TOK_KW_FN},    {"if",     TOK_KW_IF},
-        {"then",   TOK_KW_THEN},  {"else",  TOK_KW_ELSE},  {"elseif", TOK_KW_ELSEIF},  {"for",    TOK_KW_FOR},
-        {"while",  TOK_KW_WHILE}, {"where", TOK_KW_WHERE}, {"do",    TOK_KW_DO},    {"end",    TOK_KW_END},
-        {"return", TOK_KW_RETURN},{"true",  TOK_KW_TRUE},  {"false",  TOK_KW_FALSE},
-        {"null",   TOK_KW_NULL},  {"in",    TOK_KW_IN},
-        {"break",  TOK_KW_BREAK}, {"continue", TOK_KW_CONTINUE},
-    };
     for (size_t i = 0; i < sizeof KEYWORDS / sizeof KEYWORDS[0]; i++)
         if (strlen(KEYWORDS[i].kw) == n && memcmp(KEYWORDS[i].kw, s, n) == 0)
             return KEYWORDS[i].kind;

@@ -392,13 +392,12 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
-## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 58)
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 59)
 
 - **A prototype.** A console, the workspace, a data grid, the plots, the
-  history, the books and help (0.2.12), the packages (0.2.13), and a
-  look and a cover of its own (0.2.14). No editor pane yet (asked for on
-  2026-12-18 with the others, and the last of them to come), no
-  debugger. It is built only where Qt 6 and pkg-config are installed;
+  history, the books and help (0.2.12), the packages (0.2.13), a look
+  and a cover of its own (0.2.14), and an editor (0.2.15): the six
+  things asked for on 2026-12-18. No debugger. It is built only where Qt 6 and pkg-config are installed;
   `cozy --cute` elsewhere says what to install.
 - **Break is not Ctrl-C.** At a terminal Ctrl-C is a signal and interrupts
   anywhere. In the window the REPL is one thread of several and a signal
@@ -425,6 +424,41 @@ compiled.
   program started with `!cmd` that asks the keyboard a question gets no
   answer. Keys pressed while something runs are not kept for the next
   prompt.
+- **The editor is for scripts.** One view of one buffer at a time, in
+  tabs. No completion, no folding, no second cursor, no split, no search
+  across files, and Find is plain text and not a regular expression.
+  UTF-8 only, and a file with Windows line ends is written back with
+  Unix ones. A step of indent is four spaces and Tab never types a tab
+  character. A file changed on disk by another program while it is open
+  is not noticed: saving writes over it. Buffers that never had a file
+  are not kept for the next session (closing the window asks about them
+  first).
+- **It runs nothing.** Run saves the file and types `run("file")` at the
+  prompt; Run the lines types them there as a paste would. Both need the
+  prompt: while something runs, or at a question, the editor says the
+  session is busy. A buffer with no file is run from a scratch file in
+  the temporary directory, removed when the window closes.
+- **`edit` is the window's word.** Under `cozy --cute`, `edit` and
+  `edit file` at the prompt are commands, so a variable called `edit`
+  is not shown by typing its name alone there (`print(edit)` shows it).
+  At a terminal nothing changes.
+- **The colours know words, not meaning.** A builtin's name used as a
+  variable is coloured as the builtin. The builtins are the names the
+  session had when the window opened: the functions of a package loaded
+  later are not coloured.
+- **The MicroEMACS map is that editor's keys, not that editor.** No
+  numeric arguments, no keyboard macros, no windows, one kill and not a
+  ring. Alt+F and Alt+B move by words as Qt does (to the start of the
+  next word). Neither map has been tried on a Mac: there the Notepad++
+  map's Ctrl is the Command key, as Qt has it, the MicroEMACS map is on
+  the Control key, and the keys dialog writes those two as "Ctrl" and
+  "Meta". The tests press the MicroEMACS map's keys as they are written
+  for Linux on every platform, so the exchange of the two on a Mac is
+  code that no test runs.
+- **A key that types cannot be bound alone.** `K` or `Shift+K` is a
+  command's key only after a prefix (`Ctrl+X K`). While the editor has
+  the keyboard its keys come before the window's: Ctrl+L deletes a line
+  there under the Notepad++ map and clears the console in the console.
 - **The Cozy themes have been looked at on Linux only.** Cozy and Cozy
   dusk are a palette, a style sheet and two typefaces over Qt's Fusion
   style, so every theme but System gives up the platform's own widgets
@@ -440,7 +474,8 @@ compiled.
 - **Where the window keeps its settings** (theme, fonts, the layout, the
   cover's tick) is the platform's place for them: `~/.config/cozy` on
   Linux, the user's preferences on a Mac. `COZY_QT_CONFIG=DIR` keeps
-  them in `DIR/cozy/cozy-qt.ini` instead. The history is the terminal's
+  them in `DIR/cozy/cozy-qt.ini` instead, and the editor's keys beside
+  them in `DIR/cozy/keys`. The history is the terminal's
   `~/.cozy_history` either way.
 - **The cover is one picture of one size** (640 by 420, sharper on a
   dense screen, not larger on a large one). It shows the version and

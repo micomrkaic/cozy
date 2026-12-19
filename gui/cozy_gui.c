@@ -15,6 +15,7 @@
 #include "../eval.h"
 #include "../repl.h"
 #include "../lineedit.h"
+#include "../lexer.h"
 #include "../version.h"
 #include "cozy_gui.h"
 
@@ -351,3 +352,8 @@ void cozy_gui_packages(CozyGuiPkg row, void *ud)
     if (!g_I || !g_I->globals) return;
     cozy_packages_each(g_I, row, ud);
 }
+
+/* ---- the language's words, for an editor's colours -------------------- */
+
+const char *cozy_gui_keyword(int i) { return lexer_keyword_at(i); }
+

@@ -12,8 +12,8 @@ the same REPL as the terminal (line editor, completion, history, Ctrl-C and
 all), compiled to WebAssembly and run on xterm.js, with the books built in.
 `cozy --workbench` opens the same page on the native engine, and
 `cozy --cute` opens the REPL in a window of its own, in the logo's colours,
-with the workspace, a data grid, the plots and the books beside it (built
-where Qt 6 is installed).
+with the workspace, a data grid, the plots, the books and an editor beside
+it (built where Qt 6 is installed).
 **[DSGE demos](https://micomrkaic.github.io/cozy/dsge.html)** — three macro
 models solved live in the page by the `dsge` package.
 **New to Cozy?** Start it and type `tutor`: sixteen short lessons at the
