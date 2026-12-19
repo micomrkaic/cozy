@@ -1,5 +1,57 @@
 # Cozy changelog
 
+## 0.2.16 — a warning nobody read
+
+The owner's deploy of 0.2.15 printed a compiler warning ("null
+destination pointer", eval.c, in `pk_scan`) on its way to "all tests
+green", and he asked for it to be fixed.
+
+### Fixed
+- **The warning.** It was raised by the sanitizer build only, since
+  0.2.13, which wrote the function. In that build the check the
+  sanitizer weaves in before `opendir(dir)` ("is the argument null?")
+  leaves the compiler a path on which it is, and on that path the next
+  `snprintf` writes to nothing. Both callers pass an array, and the
+  function now says so before it does anything. Nothing misbehaved: the
+  program was right and its build was noisy.
+- **It had been on my screen three times.** The checks of 0.2.13, 0.2.14
+  and 0.2.15 each ran `make test-asan`, each log carried the warning,
+  and each was reported "clean" from its last lines. It is not peculiar
+  to GCC 15: GCC 13 raises it here.
+- Two older warnings of the same kind, found by searching those logs for
+  the word: the WebAssembly build with Ubuntu's emscripten (clang 15)
+  objected to `&&` inside two `static_assert`s (eval.c and repl.c, from
+  early December). Each is two assertions now.
+
+### Changed
+- **Warnings are errors in the two sanitizer builds** (`make test-asan`,
+  which the deploy runs, and the window's thread-sanitizer build), as
+  they are in the release build, so the next one stops the deploy
+  instead of scrolling past it. One warning is let through in the
+  thread-sanitizer build, by name and on purpose: `-Wclobbered` on
+  vm.c's `st`, the one the release build's flags already allow.
+- CI compiles the sanitizer objects with every compiler it has: GCC 13
+  (as before, in the suite), GCC 15 and the newest GCC, and the Mac's
+  clang, which `deploy.sh` uses there and nothing in CI had tried.
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103. The window's test and `make test-gui-tsan` pass as in
+  0.2.15.
+- Before the mend, the sanitizer objects were compiled here with
+  warnings as errors: the build stopped on the owner's warning, word for
+  word. After it: built.
+- Every log this run left (21 of them) was searched for "warning": none.
+  The thread-sanitizer build was then compiled from nothing, since an
+  incremental build reprints nothing: one, the `-Wclobbered` named
+  above.
+- GCC 15, the newest GCC and the Mac's clang compile the sanitizer
+  objects in CI for the first time with this pull request: theirs to
+  say.
+
 ## 0.2.15 — the window's editor
 
 Item (6) of the owner's list of 2026-12-18, the last of the six: "a built

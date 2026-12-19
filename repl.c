@@ -450,9 +450,8 @@ static void print_banner(bool color)
     /* Cozy in figlet's nancyj — the Cooper Black of ASCII fonts: fat,
      * round, warm, unmistakably 1970s. One word, simply (owner's call,
      * 0.0.21). In colour, and with room, the logo mark sits to its left. */
-    static_assert(sizeof BANNER_MARK / sizeof *BANNER_MARK == BANNER_ROWS &&
-                  sizeof BANNER_WORD / sizeof *BANNER_WORD == BANNER_ROWS,
-                  "the mark and the wordmark are the same height");
+    static_assert(sizeof BANNER_MARK / sizeof *BANNER_MARK == BANNER_ROWS, "the mark is as tall as the banner");
+    static_assert(sizeof BANNER_WORD / sizeof *BANNER_WORD == BANNER_ROWS, "the wordmark is as tall as the banner");
     if (color) {
         bool mark = banner_cols() >= BANNER_WITH_MARK_MIN_COLS;
         int img = mark ? banner_image_kind() : IMG_NONE;

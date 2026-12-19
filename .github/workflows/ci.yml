@@ -123,6 +123,12 @@ jobs:
           gcc --version | head -1
           make clean && make CC=gcc -j4 cozy vmtest
           make clean && make CC=gcc BACKEND=openblas OPTIM=nlopt -j4 cozy
+      # The sanitizer build is another compilation of the same source (-O1, the
+      # checks woven in) and raises warnings the two above do not: 0.2.13 put
+      # one in that only that build raised. Compile only; the suite under the
+      # sanitizers runs in the linux job.
+      - name: this GCC builds the sanitizer objects (warnings are errors)
+        run: make CC=gcc -j4 vmtest-asan
 
   macos:
     runs-on: macos-latest
@@ -134,6 +140,9 @@ jobs:
         run: brew install nlopt coreutils qtbase qtsvg pkgconf
       - name: accelerate+nlopt suite
         run: make clean && make BACKEND=accelerate OPTIM=nlopt -j4 && make BACKEND=accelerate OPTIM=nlopt test
+      # (deploy.sh runs the sanitizer suite on a Mac too; nothing else here compiles it with this clang)
+      - name: this clang builds the sanitizer objects (warnings are errors)
+        run: make -j4 vmtest-asan
       # (the second run of the suite in this account: it also finds what the
       # first one left behind. PLAYBOOK, "the scratch home that was not the home")
       - name: tier0 suite

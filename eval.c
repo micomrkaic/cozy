@@ -863,8 +863,8 @@ FAST_PATH logical_fast(enum TokenKind op, Value a, Value b, uint32_t rows, uint3
  * an infinity does. Whatever a loop does not take (a Bool or String across
  * from a dual, dual with hyper-dual, a power that would be complex) it hands
  * back by returning false, and the general path gives its answer or its error. */
-static_assert(sizeof(Dual) == 2 * sizeof(double) && sizeof(HDual) == 4 * sizeof(double),
-              "dual cells are plain runs of doubles");
+static_assert(sizeof(Dual) == 2 * sizeof(double), "a dual cell is a plain run of doubles");
+static_assert(sizeof(HDual) == 4 * sizeof(double), "a hyper-dual cell is a plain run of doubles");
 
 /* One operand seen as nc streams of doubles (value, then derivative parts):
  * an array of duals steps through its cells; a real array steps through its
@@ -8278,6 +8278,11 @@ static int pk_cmp(const void *a, const void *b)
  * and toggling it loaded the package again. tests/run_packeur.sh, 5.) */
 static int pk_scan(Interp *I, PkRow *rows, int max, char *dir, size_t dcap)
 {
+    /* Both callers pass an array. Said aloud because the sanitizer build's
+     * check on opendir's argument ("is it null?") leaves the compiler a path
+     * on which it is, and on that path the snprintf below it writes to
+     * nothing: a warning in that build only (0.2.13 to 0.2.15). */
+    if (!dir || dcap == 0) return -1;
     snprintf(dir, dcap, "packages");
     DIR *d = opendir(dir);
     if (!d && exe_dir()[0]) {

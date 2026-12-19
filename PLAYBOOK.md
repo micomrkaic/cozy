@@ -1733,3 +1733,26 @@ does that already; say so beside it, so that nobody "simplifies" it.
 (3) When a test that writes settings is added, ask where they go on
 each platform CI runs before asking whether the test passes.
 
+### Trap: the warning only one build raises (0.2.16)
+
+0.2.13 wrote a function that the release build compiles in silence and
+the sanitizer build warns about: at -O1, with the sanitizer's own checks
+woven in, the compiler sees paths through the same source that -O2 does
+not show it. The release build has warnings as errors; the sanitizer
+build did not. So the warning was printed, in the middle of a log three
+thousand lines long, by every `make test-asan` of three releases, and
+each of those runs was read by its last three lines and written up as
+clean. The owner's deploy printed it on his screen, where there was no
+tail to hide in.
+
+Laws. (1) Every build that is part of the rite has warnings as errors,
+or a line beside it saying which warning is let through and why. A
+build that only warns will be read as passing. (2) A log is read by
+searching it, not by looking at its end: before a run is called clean,
+`grep -n "warning"` over every log it left, and each hit is either
+mended or named in the report. An exit status says the last command
+succeeded. It does not say what was printed. (3) Each compiler that
+builds a configuration on the owner's machines builds it in CI: the
+newest GCC and the Mac's clang compile the sanitizer objects now, not
+only the release ones.
+
