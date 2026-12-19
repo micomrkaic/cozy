@@ -30,7 +30,17 @@ endif
 # read as the wrong kind abort instead of answering (as_double, arr_set, and
 # since 0.1.76 as_cplx, which reads through as_double);
 # tests/run_kinds.py, in test-asan, calls every builtin with every kind.
-ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DCOZY_KIND_TRAP
+# Warnings are errors here too (since 0.2.16). This build is compiled at -O1
+# with the sanitizers' checks woven in, so the compiler sees other paths
+# through the same source than the release build's -O2 shows it, and warns
+# about other things: 0.2.13 to 0.2.15 shipped a warning that only this
+# build raised, and that scrolled past above a clean result (PLAYBOOK,
+# "the warning only one build raises"). CI compiles these objects with
+# every compiler it has.
+ASANFLAGS_BASE = -std=$(STD) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DCOZY_KIND_TRAP
+ifeq ($(shell $(CC) -Werror -Wno-error=clobbered -E -xc /dev/null >/dev/null 2>&1 && echo yes),yes)
+  ASANFLAGS_BASE += -Wno-error=clobbered
+endif
 LDFLAGS ?=
 SRCS     = lexer.c arena.c ast.c parser.c value.c eval.c chunk.c compile.c vm.c repl.c lineedit.c main.c sparse.c kalman.c fft.c interp.c splu.c tensor.c linalg_tier0.c serve.c
 HDRS     = lexer.h arena.h ast.h parser.h value.h eval.h repl.h chunk.h compile.h vm.h nrt.h linalg.h sparse.h kalman.h fft.h interp.h splu.h tensor.h lineedit.h
@@ -201,7 +211,12 @@ cozy-qt: $(CORE_O) $(OBJDIR)/repl.o $(OBJDIR)/lineedit.o $(OBJDIR)/isocline.o $(
 # waits" is checked and not just said. Not part of `make test`: it builds
 # everything a second time. CI runs it.
 TSANDIR   = build/tsan
-TSANFLAGS = $(filter-out -O2 $(WERROR),$(CFLAGS)) -O1 -g -fsanitize=thread
+# Warnings are errors here as in the release build (since 0.2.16; until then
+# this build took -Werror out). One is let through, by the release build's
+# own -Wno-error=clobbered: vm.c's `st` "might be clobbered by longjmp",
+# which this build's -O1 raises and -O2 does not (PLAYBOOK, "the warning
+# that follows the register allocator").
+TSANFLAGS = $(filter-out -O2,$(CFLAGS)) -O1 -g -fsanitize=thread
 TSAN_O    = $(CORE:%=$(TSANDIR)/%.o) $(TSANDIR)/repl.o $(TSANDIR)/lineedit.o $(TSANDIR)/isocline.o $(TSANDIR)/cozy_gui.o $(TSANDIR)/cozy_qt.o
 $(TSANDIR):
 	mkdir -p $@
@@ -212,7 +227,7 @@ $(TSANDIR)/isocline.o: third_party/isocline/src/isocline.c | $(TSANDIR)
 $(TSANDIR)/cozy_gui.o: gui/cozy_gui.c | $(TSANDIR)
 	$(CC) $(TSANFLAGS) -c $< -o $@
 $(TSANDIR)/cozy_qt.o: gui/cozy_qt.cpp gui/cozy_gui.h $(OBJDIR)/cozy_qt.moc | $(TSANDIR)
-	$(CXX) $(filter-out -O2 $(WERROR),$(QT_CXXFLAGS)) -O1 -g -fsanitize=thread -I$(OBJDIR) -c $< -o $@
+	$(CXX) $(filter-out -O2,$(QT_CXXFLAGS)) -O1 -g -fsanitize=thread -I$(OBJDIR) -c $< -o $@
 cozy-qt-tsan: $(TSAN_O)
 	$(CXX) -fsanitize=thread $(LDFLAGS) $(TSAN_O) $(LIBS) $(QT_LIBS) -o $@
 test-gui-tsan: cozy-qt-tsan $(BIN)
