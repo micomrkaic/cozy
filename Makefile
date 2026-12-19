@@ -403,11 +403,12 @@ install-files: $(BIN) $(QT_BIN)
 	install -m 755 tools/cozy-workbench $(PREFIX)/bin/cozy-workbench
 	@if [ "$(QT_OK)" = yes ]; then echo "install -m 755 cozy-qt $(PREFIX)/bin/cozy-qt"; install -m 755 cozy-qt $(PREFIX)/bin/cozy-qt; \
 	 else rm -f $(PREFIX)/bin/cozy-qt; fi
-	rm -rf $(PREFIX)/share/cozy/packages $(PREFIX)/share/cozy/data $(PREFIX)/share/cozy/docs
+	rm -rf $(PREFIX)/share/cozy/packages $(PREFIX)/share/cozy/data $(PREFIX)/share/cozy/docs $(PREFIX)/share/cozy/fonts
 	cp -r packages data docs $(PREFIX)/share/cozy/
+	cp -r brand/fonts $(PREFIX)/share/cozy/fonts
 	install -m 644 $(BOOKS) $(PREFIX)/share/cozy/
 	install -m 644 doc/cozy.1 $(PREFIX)/share/man/man1/cozy.1
-	@echo "installed: $(PREFIX)/bin/cozy, cozy-workbench, share/cozy/{packages,data,docs,*.md}, man1/cozy.1"
+	@echo "installed: $(PREFIX)/bin/cozy, cozy-workbench, share/cozy/{packages,data,docs,fonts,*.md}, man1/cozy.1"
 	@echo "note: ensure $(PREFIX)/bin is on PATH and $(PREFIX)/share/man on MANPATH (usually automatic)"
 
 uninstall:

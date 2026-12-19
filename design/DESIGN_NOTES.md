@@ -3440,3 +3440,89 @@ package it expected), and the Load button loaded a loaded package (no
 test pressed it on one). Each got a check; the four were rewritten; all
 35 were then run on the final code: 35 caught.
 
+## 58. The window's look: two themes from the logo, and the cover — SHIPPED 0.2.14
+
+ASKED (2026-12-18, items 3 and 4 of six): "a cozy theme, with cozy
+colors, fonts etc in the stule of the logo" and "a full cozy graphical
+splash screen like on the cover of the manual". RULED the same day: the
+splash is the Manual's cover (the wordmark on cream, the tagline, the
+version), drawn from brand/ and not a new painting.
+DECISIONS.
+- THE LOGO HAS FIVE COLOURS AND TWO FACES, and a theme is those and
+  nothing invented beside them: indigo #2b2a4a, cream #f3e6d3, ember
+  #f4a63a, burnt orange #d9552a, terracotta #9b4f36; Caprasimo for the
+  word, Poppins for the line under it. The grounds the text stands on
+  are the cream lightened (so that the cream itself can be the panes'
+  frame) and the indigo.
+- TWO THEMES, not one: the logo has a cream version and an indigo
+  version (brand/cozy-logo.svg, cozy-logo-dark.svg), and people who work
+  on a dark screen should not have to give up the palette.
+- WHERE THE FACES GO. Caprasimo is a display face: at 12 points it reads
+  in a pane's title and in a heading, and nowhere smaller, so that is
+  where it is and the window's words are Poppins. Numbers stay in the
+  fixed-width face the user chose: a theme that changed it would move
+  every column on the screen.
+- A PALETTE, A STYLE SHEET AND AN APPLICATION FONT over Fusion, and no
+  widget painted by hand. CONSIDERED: a QStyle subclass (every control
+  ours to draw, and ours to keep working on three platforms); a sheet
+  for everything (a sheet on a QTextEdit fights the colours the console
+  sets for errors and the prompt). The sheet is for what a palette
+  cannot say: the titles' face, the rule under them, rounded corners.
+- THE DEFAULT IS COZY ONLY FOR A WINDOW NOBODY HAS SET UP. A theme
+  already saved, System included, is the user's and stays.
+- THE COVER IS PAINTED BY THE PROGRAM from the logo's picture and the
+  version it was built with, so that it cannot show last release's
+  number. One function paints it, for the splash screen and for About:
+  two pictures would drift. Where the logo's file is not found the word
+  is set in type.
+- IT STAYS A SECOND AND A HALF AT LEAST. The session is at its prompt
+  sooner than that, and a picture shown for a blink is a flash. It never
+  holds the session back: the REPL starts under it, and a click sends
+  the cover away.
+- A TEST SHOWS THE COVER ONLY WHEN IT ASKS TO (--splash), and
+  --no-splash wins over everything, for scripts and for whoever dislikes
+  it more than the menu lets them say.
+WHAT WAS FOUND. Errors printed before a theme change kept the old red
+(since 0.2.11, between Light and Dark).
+The lists' column headings were cut after a change of theme (seen on
+the first picture taken, by eye; no check had measured a heading). The
+first mend was a least width of 64 pixels, which a planted defect showed
+to be the wrong one: the columns are fitted when the list changes, and
+were not when the theme does. That is what is mended now, and the least
+width is gone. The check written for it (no list wider than its room
+while its columns would fit) then failed on something older: a stretched
+last column keeps the 100 pixels it had before it was stretched, and
+with a long name in the first column the list grew a scroll bar to show
+a few pixels. Since 0.2.11; mended in the same function.
+FOUND BY CI, on the pull request's first run. The macOS job runs the
+suite twice (two backends) and failed the second time: a window "nobody
+had set up" came up in the System theme with the cover unticked, which
+is what the first run's last session had saved. The tests' scratch HOME
+does not move a Mac's preferences (PLAYBOOK, "the scratch home that was
+not the home"), so since 0.2.11 `make test` on a Mac had been reading
+and writing the real settings of whoever ran it. The place is now named:
+COZY_QT_CONFIG, which the window obeys and the tests set, and the test
+looks for the file there. The explanation was checked against what the
+job printed before it was written down (first run passes, second fails,
+on exactly the two values the first leaves); the mend is CI's to
+confirm.
+NOT BUILT.
+- A file of colours to edit, or a theme editor. TRIGGER: the owner
+  wanting a colour changed that is not the logo's.
+- Themed plots (gnuplot's own colours on white). TRIGGER: the owner
+  finding a white plot in the dusk window too bright; it is a gnuplot
+  preamble, not a window matter.
+- A cover that scales with the screen, an animation, a progress line.
+- Syntax colour in the console. TRIGGER: the editor (entry 59) brings a
+  highlighter; the console could borrow it.
+PLANTED DEFECTS: 45, each through `bash tests/run_gui.sh`. First run of 44:
+41 caught, 2 did not compile as written, 1 passed: with one of the three
+font files gone the themes still claimed the logo's faces, and no test
+had removed a file. Two plants took out the least width that was the
+first mend of the cut headings, and what they printed ("Name has 39 px
+and needs 51", on the line after the theme changed) showed where the
+defect was; they became two plants about fitting the columns when the
+theme changes, with a third for the last column's width. Those three,
+the two rewritten and the one that had passed were run on the final
+code: 6 of 6 caught. The other 39 were not run again. A 46th (COZY_QT_CONFIG
+not heard) came with the mend above: caught.

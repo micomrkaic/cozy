@@ -43,7 +43,14 @@ Open the REPL in a window: a console with the terminal's keys, and beside
 it the workspace, any value as a grid, the session's plots, the history,
 the packages to load, and the manual and help in a pager of its own. Starts
 .BR cozy-qt ,
-which is built and installed where Qt 6 is found.
+which is built and installed where Qt 6 is found. Options after it go to
+the window:
+.B \-\-no\-splash
+starts it without the cover.
+The window keeps its settings in the platform's place for them, or in the
+directory
+.B COZY_QT_CONFIG
+names.
 .TP
 .B \-q, \-\-quiet
 Run the script without echo: only

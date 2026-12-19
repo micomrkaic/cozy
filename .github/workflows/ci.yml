@@ -62,6 +62,9 @@ jobs:
           cd /tmp && printf 'load("ts")\nlength(ls("packages")) > 10\n' | "$HOME/.local/bin/cozy" | grep -q true
           printf 'manual book\n' | "$HOME/.local/bin/cozy" | grep -q -i 'problem'
           cd /tmp && "$HOME/.local/bin/cozy" --cute --version | grep -q '^cozy-qt '
+          # the installed window finds the logo's two faces and its picture (share/cozy/fonts, share/cozy/docs/brand)
+          printf '#! fonts yes\n#! cover cover.png\n' > /tmp/installed_look.txt
+          cd /tmp && QT_QPA_PLATFORM=offscreen "$HOME/.local/bin/cozy-qt" --test /tmp/installed_look.txt --out /tmp/installed_look 2>&1 | grep -q 'PASS, 2 checks'
 
   refs:
     # The reference scripts: Cozy against numpy, scipy, pandas, sympy, ArviZ
@@ -131,6 +134,8 @@ jobs:
         run: brew install nlopt coreutils qtbase qtsvg pkgconf
       - name: accelerate+nlopt suite
         run: make clean && make BACKEND=accelerate OPTIM=nlopt -j4 && make BACKEND=accelerate OPTIM=nlopt test
+      # (the second run of the suite in this account: it also finds what the
+      # first one left behind. PLAYBOOK, "the scratch home that was not the home")
       - name: tier0 suite
         run: make clean && make -j4 && make test
 

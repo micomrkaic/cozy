@@ -392,12 +392,12 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
-## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 and 56)
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 58)
 
 - **A prototype.** A console, the workspace, a data grid, the plots, the
-  history, the books and help (0.2.12) and the packages (0.2.13). No
-  editor pane, no theme or splash screen of its own yet (asked for on
-  2026-12-18 with the others, and coming one release each), no
+  history, the books and help (0.2.12), the packages (0.2.13), and a
+  look and a cover of its own (0.2.14). No editor pane yet (asked for on
+  2026-12-18 with the others, and the last of them to come), no
   debugger. It is built only where Qt 6 and pkg-config are installed;
   `cozy --cute` elsewhere says what to install.
 - **Break is not Ctrl-C.** At a terminal Ctrl-C is a signal and interrupts
@@ -425,6 +425,26 @@ compiled.
   program started with `!cmd` that asks the keyboard a question gets no
   answer. Keys pressed while something runs are not kept for the next
   prompt.
+- **The Cozy themes have been looked at on Linux only.** Cozy and Cozy
+  dusk are a palette, a style sheet and two typefaces over Qt's Fusion
+  style, so every theme but System gives up the platform's own widgets
+  (on a Mac, its buttons and tabs). The tests check colours, faces and
+  the cover's picture on Linux and macOS; nobody has looked at the
+  themes on a Mac. The two faces are files: `brand/fonts` beside the
+  binary, or `share/cozy/fonts` once installed. Where they are not
+  found the themes keep their colours and use the system's face. The
+  fixed-width face of the console, the history and the grid belongs to
+  View, Console font, and to no theme. Plots are drawn by gnuplot on a
+  white ground in every theme. Colours cannot be changed one by one:
+  there are five themes and no file of colours to edit.
+- **Where the window keeps its settings** (theme, fonts, the layout, the
+  cover's tick) is the platform's place for them: `~/.config/cozy` on
+  Linux, the user's preferences on a Mac. `COZY_QT_CONFIG=DIR` keeps
+  them in `DIR/cozy/cozy-qt.ini` instead. The history is the terminal's
+  `~/.cozy_history` either way.
+- **The cover is one picture of one size** (640 by 420, sharper on a
+  dense screen, not larger on a large one). It shows the version and
+  the address, as the Manual's cover does, and no progress.
 - **The Packages pane types; it does not load.** A box ticked or cleared
   puts `load("name")` or `clear("label")` at the prompt, replacing
   whatever was being typed there, and the line goes into the history

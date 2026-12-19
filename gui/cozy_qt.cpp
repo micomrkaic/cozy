@@ -20,6 +20,10 @@
  *   - Packages (0.2.13): packeur's list. A box ticked types load(...) at
  *     the prompt; the session says at the next prompt what is loaded.
  *
+ * THE LOOK (0.2.14). Five themes: the system's, a light and a dark one, and
+ * two in the logo's colours and faces (Cozy, Cozy dusk); a window nobody has
+ * set up starts as Cozy. The Manual's cover is the splash screen and About.
+ *
  * THREADS. The REPL's thread owns the interpreter. It holds Bridge::idle
  * whenever it is not waiting for a line; the window reads the interpreter
  * (workspace, cells, completion) only when it has taken that lock, which it
@@ -35,6 +39,7 @@
 #include <QtSvg/QSvgRenderer>
 #include <atomic>
 #include <condition_variable>
+#include <cmath>
 #include <mutex>
 #include <cstdio>
 #include <cstdlib>
@@ -54,9 +59,17 @@ static const Qt::KeyboardModifier EDIT_MOD = Qt::ControlModifier;
 #endif
 static const Qt::KeyboardModifiers CHORD_MASK = Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier;
 
-enum { THEME_SYSTEM = 0, THEME_LIGHT = 1, THEME_DARK = 2 };
+enum { THEME_SYSTEM = 0, THEME_LIGHT, THEME_DARK, THEME_COZY, THEME_DUSK, THEME_COUNT };
+static const char *const THEME_KEY[THEME_COUNT]  = { "system", "light", "dark", "cozy", "cozy-dusk" };     /* as the settings keep it */
+static const char *const THEME_NAME[THEME_COUNT] = { "System", "Light", "Dark", "Cozy", "Cozy dusk" };
 static QString  g_sysStyle;
 static QPalette g_sysPalette;
+static QFont    g_sysFont;
+static bool     g_brandFonts = false;    /* Caprasimo and Poppins were found and loaded */
+
+/* the logo's colours (tools/gen_logo.py: sampled from the painting) */
+static const QColor COZY_INDIGO(0x2b, 0x2a, 0x4a), COZY_CREAM(0xf3, 0xe6, 0xd3), COZY_EMBER(0xf4, 0xa6, 0x3a),
+                    COZY_ORANGE(0xd9, 0x55, 0x2a), COZY_TERRA(0x9b, 0x4f, 0x36);
 
 static QPalette paletteFrom(const QColor &win, const QColor &base, const QColor &alt, const QColor &text,
                             const QColor &btn, const QColor &hi, const QColor &hiText, const QColor &dis,
@@ -92,6 +105,125 @@ static QPalette darkPalette()
                        QColor(54, 54, 58), QColor(42, 92, 150), QColor(255, 255, 255), QColor(125, 125, 125),
                        QColor(100, 165, 235), QColor(62, 62, 66), QColor(74, 74, 78), QColor(60, 60, 64),
                        QColor(22, 22, 24));
+}
+
+/* Cozy: the logo's page. Plaster for the ground, the dusk window's indigo
+ * for ink, the sectional's orange for whatever is chosen. */
+static QPalette cozyPalette()
+{
+    return paletteFrom(QColor(0xef, 0xe1, 0xcb), QColor(0xfb, 0xf4, 0xe8), COZY_CREAM, COZY_INDIGO,
+                       QColor(0xea, 0xd9, 0xc0), COZY_ORANGE, QColor(0xff, 0xf7, 0xea), QColor(0x9c, 0x8f, 0x84),
+                       COZY_TERRA, QColor(0xfb, 0xf4, 0xe8), QColor(0xff, 0xfa, 0xf0), QColor(0xd8, 0xc6, 0xab),
+                       QColor(0xb3, 0x9d, 0x80));
+}
+/* Cozy dusk: the same room after sunset. Indigo ground, cream ink, the hearth's ember. */
+static QPalette duskPalette()
+{
+    return paletteFrom(QColor(0x23, 0x22, 0x40), COZY_INDIGO, QColor(0x34, 0x33, 0x5a), COZY_CREAM,
+                       QColor(0x3a, 0x39, 0x64), COZY_EMBER, COZY_INDIGO, QColor(0x8d, 0x89, 0xad),
+                       COZY_EMBER, QColor(0x3a, 0x39, 0x64), QColor(0x4a, 0x49, 0x80), QColor(0x45, 0x44, 0x72),
+                       QColor(0x17, 0x16, 0x2c));
+}
+/* What a palette cannot say: the panes' titles in the logo's face, soft corners. */
+static QString cozySheet(bool dusk)
+{
+    const QPalette p = dusk ? duskPalette() : cozyPalette();
+    const QString accent = (dusk ? COZY_EMBER : COZY_ORANGE).name(), warm = (dusk ? COZY_ORANGE : COZY_EMBER).name();
+    return QStringLiteral(
+        "QDockWidget { font-family: \"Caprasimo\"; font-size: 12pt; color: %1; }"
+        "QDockWidget::title { background: %2; padding: 5px 9px; border-bottom: 2px solid %3; }"
+        "QToolBar { border: none; border-bottom: 1px solid %4; padding: 3px; spacing: 5px; }"
+        "QToolButton, QPushButton { border: 1px solid %4; border-radius: 10px; padding: 3px 11px; background: %5; }"
+        "QToolButton:hover, QPushButton:hover { background: %3; color: %6; }"
+        "QToolButton:disabled, QPushButton:disabled { color: %7; }"
+        "QToolButton::menu-indicator { image: none; }"
+        "QLineEdit { border: 1px solid %4; border-radius: 9px; padding: 2px 8px; background: %8; }"
+        "QTabBar::tab { padding: 5px 13px; border: none; border-bottom: 3px solid transparent; }"
+        "QTabBar::tab:selected { border-bottom: 3px solid %1; }"
+        "QHeaderView::section { background: %2; border: none; border-bottom: 1px solid %4; padding: 3px 6px; }"
+        "QMenuBar::item:selected, QMenu::item:selected { background: %1; color: %9; }"
+        "QStatusBar { border-top: 1px solid %4; }")
+        .arg(accent, p.color(QPalette::AlternateBase).name(), warm, p.color(QPalette::Mid).name(), p.color(QPalette::Button).name(),
+             COZY_INDIGO.name(), p.color(QPalette::PlaceholderText).name(), p.color(QPalette::Base).name(), p.color(QPalette::HighlightedText).name());
+}
+
+/* A list's first two columns as wide as their widest cell or their heading,
+ * whichever is wider, and the last column given what is left. What is left
+ * may be little, and a stretched last column that cannot have the width it
+ * had before it was stretched (100 pixels, Qt's default) takes that width
+ * anyway: the list then grows a scroll bar to show two pixels more. So the
+ * width it "had" is made its least, and it takes the room there is, its
+ * text cut with an ellipsis. */
+static void fitColumns(QTreeWidget *list)
+{
+    QHeaderView *h = list->header();
+    h->ensurePolished();
+    list->resizeColumnToContents(0);
+    list->resizeColumnToContents(1);
+    h->setStretchLastSection(false);
+    h->resizeSection(h->count() - 1, h->minimumSectionSize());
+    h->setStretchLastSection(true);
+}
+
+/* ---- the brand's files, wherever this build keeps them ---- */
+static QString brandFile(const QString &name)
+{
+    const QString app = QCoreApplication::applicationDirPath();
+    for (const char *d : { "/brand/", "/docs/brand/", "/../share/cozy/docs/brand/" }) {
+        const QString p = app + QString::fromUtf8(d) + name;
+        if (QFileInfo::exists(p)) return p;
+    }
+    return QString();
+}
+/* Caprasimo (the wordmark's face) and Poppins (the tagline's): beside the
+ * binary in a build tree, in ../share/cozy/fonts installed. True: all there. */
+static bool loadBrandFonts()
+{
+    const QString app = QCoreApplication::applicationDirPath();
+    for (const char *d : { "/brand/fonts/", "/../share/cozy/fonts/" }) {
+        int n = 0;
+        for (const char *f : { "Caprasimo-Regular.ttf", "Poppins-Regular.ttf", "Poppins-Light.ttf" })
+            if (QFontDatabase::addApplicationFont(app + QString::fromUtf8(d) + QString::fromUtf8(f)) >= 0) n++;
+        if (n == 3) return true;
+    }
+    return false;
+}
+/* The Manual's cover as a picture: the wordmark on its cream, the version,
+ * where the project lives. The splash screen and About show it. */
+static QPixmap coverPixmap(qreal dpr, bool *logoFound = nullptr)
+{
+    const int W = 640, H = 420;
+    QPixmap pm(QSize(W, H) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(COZY_CREAM);
+    QPainter p(&pm);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+    const QImage logo(brandFile(QStringLiteral("cozy-logo.png")));
+    if (logoFound) *logoFound = !logo.isNull();
+    if (!logo.isNull()) {
+        const QSize ls = logo.size().scaled(620, 290, Qt::KeepAspectRatio);
+        p.drawImage(QRectF((W - ls.width()) / 2.0, 14, ls.width(), ls.height()), logo);
+    } else {                                     /* no picture here: the word, in its face if that was found */
+        QFont f(QStringLiteral("Caprasimo"));
+        f.setPixelSize(150);
+        p.setFont(f);
+        p.setPen(COZY_ORANGE);
+        p.drawText(QRect(0, 40, W, 220), Qt::AlignCenter, QStringLiteral("cozy"));
+    }
+    p.setPen(QPen(COZY_EMBER, 2));
+    p.drawLine(QPointF(W / 2.0 - 70, 316), QPointF(W / 2.0 + 70, 316));
+    QFont v(QStringLiteral("Poppins"));
+    v.setPixelSize(20);
+    p.setFont(v);
+    p.setPen(COZY_INDIGO);
+    p.drawText(QRect(0, 328, W, 32), Qt::AlignCenter, QStringLiteral("Version %1").arg(QString::fromUtf8(cozy_gui_version())));
+    QFont u(QStringLiteral("Poppins"));
+    u.setWeight(QFont::Light);
+    u.setPixelSize(13);
+    p.setFont(u);
+    p.setPen(COZY_TERRA);
+    p.drawText(QRect(0, 372, W, 24), Qt::AlignCenter, QStringLiteral("https://github.com/micomrkaic/cozy"));
+    return pm;
 }
 
 /* ================= the bridge: what the REPL's thread and the window share == */
@@ -322,7 +454,7 @@ public:
     void appendOutput(const QString &t, bool isErr)
     {
         QTextCharFormat f;
-        if (isErr) f.setForeground(m_errColor);
+        if (isErr) { f.setForeground(m_errColor); f.setProperty(INK_KIND, INK_ERROR); }
         QTextCursor c(document());
         if (m_hasPrompt) {
             /* output that arrives under a standing prompt (something left
@@ -349,7 +481,19 @@ public:
         if (c.columnNumber() != 0 && !m_inlinePrompt) c.insertText(QStringLiteral("\n"));
         c.setCharFormat(QTextCharFormat());
         m_promptStart = c.position();
-        c.insertText(text);
+        if (!m_inlinePrompt) {
+            /* the theme's colour for the prompt (if it has one), and not for
+             * the space that ends it: what is typed takes the look of the
+             * character before it. Marked as a prompt either way, so that a
+             * theme chosen later can find it. */
+            int ink = int(text.size());
+            while (ink > 0 && text.at(ink - 1).isSpace()) ink--;
+            QTextCharFormat f;
+            f.setProperty(INK_KIND, INK_PROMPT);
+            if (m_promptColor.isValid()) f.setForeground(m_promptColor);
+            c.insertText(text.left(ink), f);
+            c.insertText(text.mid(ink), QTextCharFormat());
+        } else c.insertText(text);
         m_promptPos = c.position();
         m_promptText = text;
         m_hasPrompt = true;
@@ -368,8 +512,26 @@ public:
     /* input() asks on the line its question ends: no newline is forced */
     void setInlinePrompt(bool on) { m_inlinePrompt = on; }
 
-    void setErrColor(const QColor &c) { m_errColor = c; }
+    /* The theme's colours for errors and for the prompt (invalid: the text's
+     * own). What is already on the screen is drawn again in the new colour:
+     * an error that was legible on cream is not on indigo. Errors and
+     * prompts carry a mark that says what they are, and are found by it. */
+    enum { INK_KIND = QTextFormat::UserProperty + 1, INK_ERROR = 1, INK_PROMPT = 2 };
+    void setErrColor(const QColor &c) { m_errColor = c; recolour(INK_ERROR, c); }
     QColor errColor() const { return m_errColor; }
+    void setPromptColor(const QColor &c) { m_promptColor = c; recolour(INK_PROMPT, c); }
+    /* the colours of the newest prompt's first character and of the character typed after it (test) */
+    void promptLook(QColor *prompt, QColor *typed) const
+    {
+        auto at = [this](int pos) {
+            QTextCursor c(document());
+            c.setPosition(qMin(pos + 1, document()->characterCount() - 1));
+            const QBrush b = c.charFormat().foreground();
+            return b.style() == Qt::NoBrush ? QColor() : b.color();
+        };
+        *prompt = at(m_promptStart);
+        *typed = at(m_promptPos);
+    }
     bool hasPrompt() const { return m_hasPrompt; }
     void dropPending() { m_pending.clear(); m_pendingTail.clear(); }
 
@@ -827,7 +989,25 @@ private:
     bool m_search = false, m_searchFailed = false;
     int m_searchIdx = 0;
     QString m_searchPat, m_searchSaved, m_searchLast;
-    QColor m_errColor{200, 60, 40};
+    void recolour(int kind, const QColor &now)
+    {
+        struct Run { int at, len; QTextCharFormat f; };
+        QList<Run> runs;                         /* found first, changed after: a change splits and joins what is being walked */
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next())
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment f = it.fragment();
+                if (f.charFormat().intProperty(INK_KIND) == kind) runs.append({ f.position(), f.length(), f.charFormat() });
+            }
+        QTextCursor c(document());
+        for (Run &r : runs) {
+            if (now.isValid()) r.f.setForeground(now); else r.f.clearForeground();
+            c.setPosition(r.at);
+            c.setPosition(r.at + r.len, QTextCursor::KeepAnchor);
+            c.setCharFormat(r.f);
+        }
+    }
+
+    QColor m_errColor{200, 60, 40}, m_promptColor;
 };
 
 /* ================= the data grid ============================================
@@ -1275,6 +1455,16 @@ public:
         show(i);
         sb->setValue(qRound(at * sb->maximum()));
     }
+    /* the headings' face and colour (the theme's; an empty family and an invalid colour: the text's own) */
+    void setHeadLook(const QString &family, const QColor &color) { m_headFamily = family; m_headColor = color; }
+    QColor headColor() const { return m_headColor; }
+    QString headFamily() const                   /* of the first heading, as drawn (test) */
+    {
+        for (QTextBlock b = m_view->document()->begin(); b.isValid(); b = b.next())
+            if (b.blockFormat().headingLevel() > 0 && b.begin() != b.end())
+                return b.begin().fragment().charFormat().fontFamilies().toStringList().value(0);
+        return QString();
+    }
     void focusText() { m_view->setFocus(); }
     /* brought forward by its tab, with nothing asked of it: the manual */
     void broughtForward() { if (m_at < 0) show(0); }
@@ -1457,6 +1647,14 @@ private:
             if (lvl > 0) {
                 const QString t = b.text().trimmed();
                 m_heads.append({ b.position(), t });
+                if (!m_headFamily.isEmpty() || m_headColor.isValid()) {
+                    QTextCharFormat hf;
+                    if (!m_headFamily.isEmpty()) { hf.setFontFamilies({ m_headFamily }); hf.setFontWeight(QFont::Normal); }   /* (the face has one weight) */
+                    if (m_headColor.isValid()) hf.setForeground(m_headColor);
+                    QTextCursor hc(b);
+                    hc.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+                    hc.mergeCharFormat(hf);
+                }
                 QString slug;
                 for (QChar ch : t.toLower()) {
                     if (ch.isLetterOrNumber() || ch == QChar('_') || ch == QChar('-')) slug += ch;
@@ -1596,7 +1794,8 @@ private:
     QVector<int>  m_matches;
     int           m_matchAt = -1, m_patLen = 0;
     bool          m_backward = false, m_helpPending = false;
-    QString       m_helpWhat, m_note;
+    QString       m_helpWhat, m_note, m_headFamily;
+    QColor        m_headColor;
 };
 
 /* ================= the Packages pane: packeur's list, as a list ==============
@@ -1698,8 +1897,7 @@ public:
             if (r.name == was) again = it;
         }
         m_building = false;
-        m_list->resizeColumnToContents(0);
-        m_list->resizeColumnToContents(1);
+        fit();
         applyFilter();
         if (again) m_list->setCurrentItem(again);
         m_list->verticalScrollBar()->setValue(at);
@@ -1708,6 +1906,13 @@ public:
         buttons();
     }
     /* the box was not the user's to change just now: draw what is so again, and say why */
+    /* The columns as wide as their widest cell or their heading, whichever
+     * is wider. After the list changes, and after the theme does: a theme
+     * changes the heading's face and padding, and so what it needs. */
+    void fit()
+    {
+        fitColumns(m_list);
+    }
     void refuse(const QString &why) { const QVector<Row> keep = m_rows; refresh(keep); m_note->setText(why); }
 
     /* ---- for the test ---- */
@@ -1954,14 +2159,16 @@ public:
         view->addSeparator();
         auto *themeMenu = view->addMenu(QStringLiteral("&Theme"));
         auto *themeGroup = new QActionGroup(this);
-        static const char *const themeNames[3] = { "System", "Light", "Dark" };
-        for (int i = 0; i < 3; ++i) {
-            QAction *a = themeMenu->addAction(QString::fromUtf8(themeNames[i]));
+        for (int i = 0; i < THEME_COUNT; ++i) {
+            QAction *a = themeMenu->addAction(QString::fromUtf8(THEME_NAME[i]));
             a->setCheckable(true);
             themeGroup->addAction(a);
             m_themeActs[i] = a;
             connect(a, &QAction::triggered, this, [this, i] { applyTheme(i); });
         }
+        m_splashAct = view->addAction(QStringLiteral("Show the &cover at start"));
+        m_splashAct->setCheckable(true);
+        connect(m_splashAct, &QAction::toggled, this, [this](bool on) { m_splashWanted = on; saveLook(); });
         view->addSeparator();
         QAction *aFont = view->addAction(QStringLiteral("Console &font\u2026"));
         connect(aFont, &QAction::triggered, this, [this] {
@@ -1999,6 +2206,8 @@ public:
         connect(aLook, &QAction::triggered, this, [this] { m_docs->askHelp(); });
         QAction *aKeys = help->addAction(QStringLiteral("Pager &keys"));
         connect(aKeys, &QAction::triggered, this, [this] { m_docs->openPage(m_docs->keysPage()); });
+        QAction *aAbout = help->addAction(QStringLiteral("&About Cozy"));
+        connect(aAbout, &QAction::triggered, this, [this] { QDialog *d = aboutDialog(); d->exec(); d->deleteLater(); });
         help->addSeparator();
         for (const char *cmd : { "help", "tutor" }) {
             const QString c = QString::fromUtf8(cmd);
@@ -2020,8 +2229,9 @@ public:
         int theme = THEME_SYSTEM;
         if (m_persist) {
             QSettings st;
-            const QString t = st.value(QStringLiteral("look/theme")).toString();
-            theme = t == QStringLiteral("dark") ? THEME_DARK : t == QStringLiteral("light") ? THEME_LIGHT : THEME_SYSTEM;
+            /* a window nobody has set up yet is Cozy; one with a theme chosen keeps it */
+            theme = themeOf(st.value(QStringLiteral("look/theme"), QStringLiteral("cozy")).toString());
+            m_splashWanted = st.value(QStringLiteral("look/splash"), true).toBool();
             const QString fam = st.value(QStringLiteral("look/fontFamily")).toString();
             if (!fam.isEmpty()) m_mono.setFamily(fam);
             const double pt = st.value(QStringLiteral("look/fontSize")).toDouble();
@@ -2032,7 +2242,34 @@ public:
         }
         applyMono();
         applyTheme(theme);
+        { QSignalBlocker bl(m_splashAct); m_splashAct->setChecked(m_splashWanted); }
         setBusy(true);
+    }
+
+    /* ---- the cover ---- */
+    bool splashWanted() const { return m_splashWanted; }
+    /* Over the window while the session starts: until the first prompt, and a
+     * second and a half at least, so that it can be seen; a click sends it away. */
+    void showSplash()
+    {
+        m_splash = new QSplashScreen(coverPixmap(devicePixelRatioF()), Qt::WindowStaysOnTopHint);
+        m_splash->show();
+        m_splashSince.start();
+    }
+    QDialog *aboutDialog()
+    {
+        auto *d = new QDialog(this);
+        d->setWindowTitle(QStringLiteral("About Cozy"));
+        auto *pic = new QLabel;
+        pic->setObjectName(QStringLiteral("cover"));
+        pic->setPixmap(coverPixmap(devicePixelRatioF()));
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Close);
+        connect(box, &QDialogButtonBox::rejected, d, &QDialog::reject);
+        auto *lay = new QVBoxLayout(d);
+        lay->setContentsMargins(0, 0, 0, 8);
+        lay->addWidget(pic);
+        lay->addWidget(box);
+        return d;
     }
 
     /* ---- the test driver (--test FILE) ---- */
@@ -2114,6 +2351,10 @@ private slots:
         if (!m_shown) {
             m_shown = true;
             m_console->setFocus();
+            if (m_splash)
+                QTimer::singleShot(int(qMax<qint64>(0, SPLASH_MS - m_splashSince.elapsed())), this, [this] {
+                    if (m_splash) { m_splash->finish(this); m_splash->deleteLater(); m_splash = nullptr; }
+                });
             if (m_docsDock->isVisible() && !m_docs->visibleRegion().isEmpty()) m_docs->broughtForward();   /* the layout came back with it in front */
         }
         if (m_test) QTimer::singleShot(0, this, &MainWindow::testStep);
@@ -2241,6 +2482,7 @@ private slots:
 private:
     static constexpr int    LAYOUT_VERSION = 3;      /* 2: the Docs pane (0.2.12); 3: Packages (0.2.13) */
     static constexpr double FONT_MIN = 6.0, FONT_MAX = 48.0;
+    static constexpr int    SPLASH_MS = 1500;
 
     QDockWidget *makeDock(const QString &title, QWidget *w, const char *key)
     {
@@ -2302,8 +2544,7 @@ private:
                                          : r.pkg ? QStringLiteral("who %1 lists its names").arg(QFileInfo(r.name).baseName())
                                                  : QStringLiteral("double-click to put the name at the prompt"));
         }
-        m_ws->resizeColumnToContents(0);
-        m_ws->resizeColumnToContents(1);
+        fitWorkspace();
         m_wsRows = rows;
         m_ws->verticalScrollBar()->setValue(wsAt);
         m_grid->refresh();
@@ -2426,26 +2667,44 @@ private:
     }
 
     /* ---- look ---- */
+    static int themeOf(const QString &key)
+    {
+        for (int i = 0; i < THEME_COUNT; i++) if (key == QLatin1String(THEME_KEY[i])) return i;
+        return THEME_SYSTEM;
+    }
     void applyTheme(int t)
     {
+        t = qBound(0, t, THEME_COUNT - 1);
+        const bool cozy = t == THEME_COZY || t == THEME_DUSK;
         if (t != m_theme) {
             QPalette pal = g_sysPalette;
             if (t == THEME_SYSTEM) {
                 if (QStyle *s = QStyleFactory::create(g_sysStyle)) qApp->setStyle(s);
             } else {
                 if (QStyle *s = QStyleFactory::create(QStringLiteral("Fusion"))) qApp->setStyle(s);
-                pal = t == THEME_DARK ? darkPalette() : lightPalette();
+                pal = t == THEME_DARK ? darkPalette() : t == THEME_LIGHT ? lightPalette() : t == THEME_DUSK ? duskPalette() : cozyPalette();
             }
             qApp->setPalette(pal);
             QToolTip::setPalette(pal);
+            qApp->setStyleSheet(cozy ? cozySheet(t == THEME_DUSK) : QString());
+            QFont ui = g_sysFont;                /* the tagline's face for the window's own words, at the size they had */
+            if (cozy && g_brandFonts) ui.setFamilies({ QStringLiteral("Poppins") });
+            qApp->setFont(ui);
             m_theme = t;
             saveLook();
         }
         const bool dark = qApp->palette().color(QPalette::Base).lightness() < 128;
-        m_console->setErrColor(dark ? QColor(240, 112, 92) : QColor(200, 60, 40));
+        m_console->setErrColor(t == THEME_COZY ? QColor(0xc0, 0x27, 0x1f) : t == THEME_DUSK ? QColor(0xff, 0x8f, 0x73)
+                               : dark ? QColor(240, 112, 92) : QColor(200, 60, 40));
+        m_console->setPromptColor(t == THEME_COZY ? COZY_ORANGE : t == THEME_DUSK ? COZY_EMBER : QColor());
+        m_docs->setHeadLook(cozy && g_brandFonts ? QStringLiteral("Caprasimo") : QString(),
+                            t == THEME_COZY ? COZY_ORANGE : t == THEME_DUSK ? COZY_EMBER : QColor());
         if (m_themeActs[t]) m_themeActs[t]->setChecked(true);
-        m_docs->redraw();                        /* its examples stand on a ground taken from the palette */
+        applyMono();                             /* the books take the window's face, and are drawn again on the new ground */
+        fitWorkspace();                          /* a heading in another face needs another width */
+        m_pkgs->fit();
     }
+    void fitWorkspace() { fitColumns(m_ws); }
     void applyMono()
     {
         m_console->setFont(m_mono);
@@ -2473,8 +2732,8 @@ private:
     {
         if (!m_persist) return;
         QSettings st;
-        st.setValue(QStringLiteral("look/theme"), m_theme == THEME_DARK ? QStringLiteral("dark")
-                                                : m_theme == THEME_LIGHT ? QStringLiteral("light") : QStringLiteral("system"));
+        st.setValue(QStringLiteral("look/theme"), QString::fromLatin1(THEME_KEY[m_theme]));
+        st.setValue(QStringLiteral("look/splash"), m_splashWanted);
         if (m_mono == m_defaultMono) {
             st.remove(QStringLiteral("look/fontFamily"));
             st.remove(QStringLiteral("look/fontSize"));
@@ -2646,7 +2905,8 @@ private:
             applyTheme(THEME_DARK);   const bool dark = base() < 128;
             applyTheme(THEME_LIGHT);  const bool light = base() >= 128;
             applyTheme(THEME_SYSTEM);
-            check(dark && light && qApp->palette() == g_sysPalette, QStringLiteral("theme switch (dark %1, light %2)").arg(dark).arg(light));
+            check(dark && light && qApp->palette() == g_sysPalette && qApp->font() == g_sysFont && qApp->styleSheet().isEmpty(),
+                  QStringLiteral("theme switch (dark %1, light %2)").arg(dark).arg(light));
         } else if (verb == QStringLiteral("doc")) {              /* #! doc TITLE: the page the Docs pane shows, in front */
             const bool front = m_docsDock->isVisible() && !m_docs->visibleRegion().isEmpty();
             check(m_docs->title() == rest && front,
@@ -2702,6 +2962,116 @@ private:
         } else if (verb == QStringLiteral("pkgfront")) {         /* #! pkgfront yes|no: is the pane the one on show? */
             const bool front = m_pkgDock->isVisible() && !m_pkgs->visibleRegion().isEmpty();
             check(front == (rest == QStringLiteral("yes")), QStringLiteral("the Packages pane is %1").arg(front ? "in front" : "not in front"));
+        } else if (verb == QStringLiteral("look")) {             /* choose a theme, by the word the settings keep */
+            applyTheme(themeOf(rest));
+        } else if (verb == QStringLiteral("lookis")) {           /* #! lookis KEY: the theme, and what it should have brought */
+            const int t = themeOf(rest);
+            const QColor base = qApp->palette().color(QPalette::Base);
+            const bool cozy = t == THEME_COZY || t == THEME_DUSK;
+            bool ok = m_theme == t && QLatin1String(THEME_KEY[t]) == rest && m_themeActs[t]->isChecked();
+            if (t == THEME_COZY) ok = ok && base == QColor(0xfb, 0xf4, 0xe8);
+            if (t == THEME_DUSK) ok = ok && base == COZY_INDIGO;
+            if (t == THEME_SYSTEM) ok = ok && qApp->palette() == g_sysPalette;
+            ok = ok && qApp->styleSheet().isEmpty() == !cozy && (qApp->font().family() == QStringLiteral("Poppins")) == (cozy && g_brandFonts);
+            check(ok, QStringLiteral("the look is %1 (base %2, sheet %3 characters, the window's words in %4), wanted %5")
+                          .arg(QString::fromLatin1(THEME_KEY[m_theme]), base.name()).arg(qApp->styleSheet().size()).arg(qApp->font().family(), rest));
+        } else if (verb == QStringLiteral("contrast")) {         /* can the theme on show be read? WCAG's ratio, colour against ground */
+            auto lum = [](const QColor &c) {
+                auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+                return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+            };
+            auto ratio = [&](const QColor &a, const QColor &b) { const double x = lum(a), y = lum(b); return (qMax(x, y) + 0.05) / (qMin(x, y) + 0.05); };
+            const QPalette p = qApp->palette();
+            const QColor base = p.color(QPalette::Base);
+            QColor prompt, typed;
+            m_console->promptLook(&prompt, &typed);
+            struct { const char *what; QColor fg, bg; double least; } rows[] = {
+                { "text on its ground", p.color(QPalette::Text), base, 7.0 },
+                { "text on the panes' frame", p.color(QPalette::WindowText), p.color(QPalette::Window), 7.0 },
+                { "text on a button", p.color(QPalette::ButtonText), p.color(QPalette::Button), 7.0 },
+                { "an error", m_console->errColor(), base, 4.5 },
+                { "a link", p.color(QPalette::Link), base, 4.5 },
+                { "what is chosen", p.color(QPalette::HighlightedText), p.color(QPalette::Highlight), 3.0 },
+                { "the prompt", prompt.isValid() ? prompt : p.color(QPalette::Text), base, 3.0 },
+                { "a heading in the books", m_docs->headColor().isValid() ? m_docs->headColor() : p.color(QPalette::Text), base, 3.0 },
+            };
+            QStringList low;
+            for (const auto &r : rows)
+                if (ratio(r.fg, r.bg) < r.least) low.append(QStringLiteral("%1 %2 on %3 is %4:1, under %5").arg(QString::fromLatin1(r.what), r.fg.name(), r.bg.name()).arg(ratio(r.fg, r.bg), 0, 'f', 1).arg(r.least));
+            check(low.isEmpty(), QStringLiteral("hard to read in %1: %2").arg(QString::fromLatin1(THEME_KEY[m_theme]), low.join(QStringLiteral("; "))));
+        } else if (verb == QStringLiteral("headsfit")) {         /* every column heading on show has the room its words need */
+            QStringList cut;
+            const auto heads = findChildren<QHeaderView *>();
+            for (QHeaderView *h : heads) {
+                if (h->orientation() != Qt::Horizontal || !h->isVisible() || !h->model()) continue;
+                for (int i = 0; i < h->count(); i++) {
+                    if (h->isSectionHidden(i)) continue;
+                    const QString label = h->model()->headerData(i, Qt::Horizontal).toString();
+                    if (!label.isEmpty() && h->sectionSize(i) < h->sectionSizeHint(i))
+                        cut.append(QStringLiteral("\"%1\" has %2 px and needs %3").arg(label).arg(h->sectionSize(i)).arg(h->sectionSizeHint(i)));
+                }
+            }
+            /* and no list is wider than its room when its columns would fit: the last column takes what is left, no more */
+            const auto lists = findChildren<QTreeWidget *>();
+            for (QTreeWidget *l : lists) {
+                const QHeaderView *h = l->header();
+                if (!l->isVisible() || !h->stretchLastSection()) continue;
+                int need = 0;
+                for (int i = 0; i < h->count(); i++) need += i + 1 < h->count() ? h->sectionSize(i) : h->minimumSectionSize();
+                if (h->length() > l->viewport()->width() && need <= l->viewport()->width())
+                    cut.append(QStringLiteral("a list %1 px wide in %2 px of room").arg(h->length()).arg(l->viewport()->width()));
+            }
+            check(cut.isEmpty(), QStringLiteral("column headings cut short in %1: %2").arg(QString::fromLatin1(THEME_KEY[m_theme]), cut.join(QStringLiteral("; "))));
+        } else if (verb == QStringLiteral("titlefont")) {        /* #! titlefont FAMILY|none: the face a pane's title is drawn in */
+            m_docsDock->ensurePolished();
+            const QString got = QFontInfo(m_docsDock->font()).family();
+            const bool brand = got == QStringLiteral("Caprasimo");
+            check(brand == (rest == QStringLiteral("Caprasimo")), QStringLiteral("a pane's title is set in \"%1\", wanted %2").arg(got, rest));
+        } else if (verb == QStringLiteral("redis")) {            /* #! redis #rrggbb: the colour errors are drawn in */
+            check(m_console->errColor().name() == rest, QStringLiteral("errors are drawn in %1, wanted %2").arg(m_console->errColor().name(), rest));
+        } else if (verb == QStringLiteral("fonts")) {            /* #! fonts yes|no: the logo's two faces are loaded */
+            const QStringList fams = QFontDatabase::families();
+            const bool have = g_brandFonts && fams.contains(QStringLiteral("Caprasimo")) && fams.contains(QStringLiteral("Poppins"));
+            check(have == (rest == QStringLiteral("yes")), QStringLiteral("the logo's faces are %1").arg(have ? "loaded" : "not loaded"));
+        } else if (verb == QStringLiteral("promptlook")) {       /* #! promptlook PROMPT TYPED: colours as #rrggbb, or none */
+            QColor a, b;
+            m_console->promptLook(&a, &b);
+            const QString got = QStringLiteral("%1 %2").arg(a.isValid() ? a.name() : QStringLiteral("none"), b.isValid() ? b.name() : QStringLiteral("none"));
+            check(got == rest, QStringLiteral("the prompt and what is typed after it are drawn %1, wanted %2").arg(got, rest));
+        } else if (verb == QStringLiteral("docheadfont")) {      /* the face of the Docs pane's first heading, or none */
+            const QString got = m_docs->headFamily();
+            check((got.isEmpty() ? QStringLiteral("none") : got) == rest, QStringLiteral("the first heading is set in \"%1\", wanted %2").arg(got, rest));
+        } else if (verb == QStringLiteral("cover")) {            /* #! cover FILE: the cover as painted, saved, and looked at */
+            bool logo = false;
+            const QImage im = coverPixmap(1.0, &logo).toImage().convertToFormat(QImage::Format_RGB32);
+            QDir().mkpath(m_testDir);
+            const bool saved = im.save(m_testDir + QChar('/') + rest);
+            auto near = [](QRgb p, const QColor &c) { return qAbs(qRed(p) - c.red()) + qAbs(qGreen(p) - c.green()) + qAbs(qBlue(p) - c.blue()) < 40; };
+            int orange = 0, ink = 0, terra = 0;
+            for (int y = 0; y < im.height(); y++)
+                for (int x = 0; x < im.width(); x++) {
+                    const QRgb p = im.pixel(x, y);
+                    if (y < 300 && near(p, COZY_ORANGE)) orange++;
+                    if (y >= 328 && y < 360 && near(p, COZY_INDIGO)) ink++;
+                    if (y >= 372 && y < 396 && !near(p, COZY_CREAM)) terra++;
+                }
+            check(saved && logo && im.size() == QSize(640, 420) && near(im.pixel(3, 3), COZY_CREAM) && orange > 12000 && ink > 120 && terra > 300,
+                  QStringLiteral("the cover: saved %1, the wordmark found %2, %3x%4, %5 orange pixels above, %6 of ink in the version's line, %7 not cream in the address's")
+                      .arg(saved).arg(logo).arg(im.width()).arg(im.height()).arg(orange).arg(ink).arg(terra));
+        } else if (verb == QStringLiteral("splash")) {           /* #! splash up|gone */
+            const bool up = m_splash && m_splash->isVisible();
+            check(up == (rest == QStringLiteral("up")), QStringLiteral("the cover is %1").arg(up ? "up" : "not up"));
+        } else if (verb == QStringLiteral("about")) {            /* About holds the cover */
+            QDialog *d = aboutDialog();
+            const QLabel *pic = d->findChild<QLabel *>(QStringLiteral("cover"));
+            const QPixmap pm = pic ? pic->pixmap(Qt::ReturnByValue) : QPixmap();
+            check(!pm.isNull() && pm.deviceIndependentSize().toSize() == QSize(640, 420), QStringLiteral("About's picture is %1x%2").arg(pm.width()).arg(pm.height()));
+            delete d;
+        } else if (verb == QStringLiteral("splashwanted")) {     /* #! splashwanted yes|no: what the settings say of the cover at start */
+            check(m_splashWanted == (rest == QStringLiteral("yes")) && m_splashAct->isChecked() == m_splashWanted,
+                  QStringLiteral("the cover at start is %1 (the menu's tick: %2)").arg(m_splashWanted ? "wanted" : "not wanted").arg(m_splashAct->isChecked()));
+        } else if (verb == QStringLiteral("splashset")) {        /* #! splashset on|off: the View menu's tick */
+            m_splashAct->setChecked(rest == QStringLiteral("on"));
         } else if (verb == QStringLiteral("resize")) {           /* #! resize W H: the window's size */
             resize(rest.section(QChar(' '), 0, 0).toInt(), rest.section(QChar(' '), 1, 1).toInt());
             QCoreApplication::processEvents();
@@ -2823,8 +3193,11 @@ private:
     QDockWidget    *m_pkgDock{};
     int             m_docsLeft = 0;
     bool            m_docsSized = false;
-    QAction        *m_breakAct{}, *m_helpWordAct{};
-    QAction        *m_themeActs[3]{};
+    QAction        *m_breakAct{}, *m_helpWordAct{}, *m_splashAct{};
+    QPointer<QSplashScreen> m_splash;
+    QElapsedTimer   m_splashSince;
+    bool            m_splashWanted = true;
+    QAction        *m_themeActs[THEME_COUNT]{};
     QFont           m_mono, m_defaultMono;
     QByteArray      m_defaultState;
     int             m_theme = THEME_SYSTEM;
@@ -2859,8 +3232,18 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("cozy"));
     QCoreApplication::setApplicationName(QStringLiteral("cozy-qt"));
+    /* COZY_QT_CONFIG=DIR: the window's settings are kept in DIR (as
+     * cozy/cozy-qt.ini) and not in the platform's own place. On a Mac that
+     * place is the user's preferences whatever HOME says, so a test that
+     * moved HOME alone read and wrote the real ones (0.2.11 to 0.2.13). */
+    if (!qEnvironmentVariableIsEmpty("COZY_QT_CONFIG")) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromLocal8Bit(qgetenv("COZY_QT_CONFIG")));
+    }
     g_sysStyle   = app.style()->objectName();
     g_sysPalette = app.palette();
+    g_sysFont    = app.font();
+    g_brandFonts = loadBrandFonts();
 
     const QStringList args = app.arguments();
     const int ti = int(args.indexOf(QStringLiteral("--test")));
@@ -2881,6 +3264,8 @@ int main(int argc, char **argv)
     MainWindow w(bridge, pump, !test || args.contains(QStringLiteral("--persist")));
     if (test) w.testRun(args.at(ti + 1), oi >= 0 && oi + 1 < args.size() ? args.at(oi + 1) : QString());
     w.show();
+    /* the cover: as the View menu says; never in a test unless that is the test; never with --no-splash */
+    if (!args.contains(QStringLiteral("--no-splash")) && (test ? args.contains(QStringLiteral("--splash")) : w.splashWanted())) w.showSplash();
 
     auto *repl = new ReplThread(bridge);
     repl->start();
