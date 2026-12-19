@@ -958,12 +958,21 @@ public:
     int lineStep() const { return qMax(1, QFontMetrics(document()->defaultFont()).lineSpacing()); }
     int pageStep() const { return qMax(lineStep(), viewport()->height() - lineStep()); }
     void scrollBy(int px) { verticalScrollBar()->setValue(verticalScrollBar()->value() + px); }
-    /* bring this place in the text to the top of the view */
+    /* Bring this place in the text to the top of the view: the top of the
+     * LINE it is in, taken from the layout. (It was the top of the cursor's
+     * rectangle there, which is drawn for the font under the cursor: in a
+     * heading that has code in it, "The window: `cozy --cute`", the line is
+     * as tall as its tallest font, and on macOS the cursor's top was far
+     * enough below the line's that the heading went off the top.) */
     void toPosition(int pos)
     {
-        QTextCursor c(document());
-        c.setPosition(qBound(0, pos, qMax(0, document()->characterCount() - 1)));
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + cursorRect(c).top() - 2);
+        pos = qBound(0, pos, qMax(0, document()->characterCount() - 1));
+        const QTextBlock b = document()->findBlock(pos);
+        const QRectF box = document()->documentLayout()->blockBoundingRect(b);   /* (lays the document out as far as this) */
+        const QTextLayout *lay = b.layout();
+        const QTextLine line = lay->lineForTextPosition(pos - b.position());
+        const qreal y = box.top() - lay->boundingRect().top() + (line.isValid() ? line.y() : 0);
+        verticalScrollBar()->setValue(int(y));
     }
     void toLine(int n)
     {

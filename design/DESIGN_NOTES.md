@@ -3344,6 +3344,15 @@ WHAT WAS FOUND WHILE BUILDING.
   the pixel: on a change of width the line at the top is put back. No
   check had looked at the top line after a find in a rendered book, or
   changed a width at all.
+- The macOS job then failed one check of 131: the heading "The window:
+  cozy --cute", asked for from the contents, was just above the view.
+  Other headings were where they belonged. This one has code in it. A
+  place was put at the top by the rectangle Qt gives for a cursor there,
+  and that rectangle is as tall as the font under the cursor, set on the
+  line's baseline: where a taller font shares the line it starts below
+  the line's top. On Linux the two fonts are nearly of a height. The top
+  of the line is asked of the layout now, which also holds in a table's
+  cell (checked).
 PLANTED DEFECTS: 57, each through `bash tests/run_gui.sh`. First run: 41
 caught, 7 did not compile as written, 9 passed. Of the nine: five were
 tests that could not fail (PLAYBOOK, "the tally kept beside the thing",

@@ -25,7 +25,7 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   match k of n. `more on` works in the window now: an entry's output
   with more lines than the console shows goes to the pane's Output page.
 - `tests/gui/docs.txt` drives all of it in `make test` where Qt is
-  installed (131 checks), with two more sessions: the books and their
+  installed (133 checks), with two more sessions: the books and their
   pictures found in `../share/cozy` from an installed binary, and
   `COZY_MANUAL`.
 
@@ -48,6 +48,11 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   (the first time the pane is asked for it widens itself, so a section
   opened at that moment was missed). The line at the top is put back
   there after the width changes.
+- Found by the macOS job: a heading with code in it ("The window: `cozy
+  --cute`") was put just above the view, not at its top. A place was
+  brought to the top by the cursor's rectangle there, which is drawn for
+  the font under the cursor and sits lower in a line that a taller font
+  shares. It is the top of the line now, from the layout.
 
 ### Checked
 - On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
@@ -55,9 +60,9 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
   clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
   4103 of 4103.
-- The window's test, 267 checks in six sessions: the parity session as
+- The window's test, 269 checks in six sessions: the parity session as
   before (62 checks; 2535 characters and 40 prompts equal to the
-  terminal's), panes 55, docs 131, the books found from an installed
+  terminal's), panes 55, docs 133, the books found from an installed
   binary 10, `COZY_MANUAL` 6, the history file 3.
 - `make test-gui-tsan`, with the Docs session added: 0 reports of an
   access made by this repository's code. With the lock taken out of the
@@ -68,8 +73,9 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   design entry 56 with what each led to. After those changes all 57 were
   run again: 57 caught. The 58th came with the last fix (the reader's
   place when the pane's width changes) and was run with three of the
-  others after it: 4 of 4 caught.
-- macOS is CI's to say.
+  others after it: 4 of 4 caught. After the last fix (the top of a
+  line) the four that move the text to a place were run again: 4 of 4.
+- macOS is CI's to say, and said so once (above).
 
 ## 0.2.11 — the REPL in a window (a prototype)
 

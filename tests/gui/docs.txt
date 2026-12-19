@@ -199,6 +199,11 @@ for i = 1:200 do print(i * 13) end
 #! docnot 2587
 let x = 0
 #! docopen 1
+#! docfind search the history backwards
+#! doctop Ctrl-R
+#! docsel search the history backwards
+#! docfind
+#! docopen 1
 #! docgo 9. Linear algebra
 #! doctop 9. Linear algebra
 #! docwidth 760
