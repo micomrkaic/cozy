@@ -43,8 +43,8 @@ of keys, and the colours follow the window's theme. Design entry 59.
   22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
   clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
   4103 of 4103.
-- The window's test: the 408 checks of 0.2.14 as they were, and 389 for
-  the editor: `tests/gui/editor.txt` 353, the keys kept in their file
+- The window's test: the 408 checks of 0.2.14 as they were, and 390 for
+  the editor: `tests/gui/editor.txt` 354, the keys kept in their file
   and read back, with a file written by hand and its bad lines, 26, a
   buffer in use and the last buffer closed 8, a session that ends by
   itself with changes in a buffer 2. The Manual's table of 52 commands
@@ -60,7 +60,19 @@ of keys, and the colours follow the window's theme. Design entry 59.
   entry 59). Then 124 run again: 123 caught, and the one that passed
   was a check that a blank at the end of its line had emptied. After
   the last changes the 21 plants they concern: 21 caught.
-- macOS is CI's to say. Nobody has tried either key map there.
+- macOS is CI's to say, and said three things. The MicroEMACS map is
+  made on another modifier there, so a script's keys would have found
+  nothing bound (seen before the job ran; under the test driver the map
+  is left as written). One check went by the width of letters: the
+  editor's face in that job is American Typewriter, not of fixed pitch,
+  and "down" keeps the place across the line, not the column (the
+  driver was made to name the face, and the next log did). And the two
+  checks of Run while the session is busy ran a loop of four million
+  passes, which that machine finishes before the check looks; they run
+  a loop that lasts until Break, as the other panes' busy checks do.
+  After those: the three plants about running while busy, 3 caught;
+  `make test` and `make test-gui-tsan` here. Nobody has tried either
+  key map on a Mac.
 
 ## 0.2.14 — the window in Cozy's colours, and the cover
 
