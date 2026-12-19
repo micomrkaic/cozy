@@ -127,6 +127,17 @@ char *cozy_gui_help(const char *what);
 typedef void (*CozyGuiPkg)(void *ud, const char *name, const char *label, bool loaded, int names, const char *about);
 void cozy_gui_packages(CozyGuiPkg row, void *ud);
 
+/* ---- the editor (0.2.15) ----
+ *
+ * The reserved words, one at a time; null past the last. Any thread. (The
+ * names of the builtins are what cozy_gui_complete("") gives at the first
+ * prompt, less these.)
+ *
+ * One more thing comes down the output stream between ENQ and ACK:
+ *     "edit PATH"  `edit PATH` was typed (PATH absolute; "edit" alone: a
+ *                  new buffer) */
+const char *cozy_gui_keyword(int i);
+
 #ifdef __cplusplus
 }
 #endif

@@ -3526,3 +3526,128 @@ theme changes, with a third for the last column's width. Those three,
 the two rewritten and the one that had passed were run on the final
 code: 6 of 6 caught. The other 39 were not run again. A 46th (COZY_QT_CONFIG
 not heard) came with the mend above: caught.
+
+## 59. The window's editor — SHIPPED 0.2.15
+
+ASKED (2026-12-18, the last of six): "a built in editor with
+reprogrammable key bindings and a few preset themes like notepad++ and
+micro emacs". RULED the same day: "themes" there means sets of keys.
+Two maps, Notepad++ and MicroEMACS; colours follow the window's theme;
+every binding can be changed, and the changes are a plain text file.
+DECISIONS.
+- THE EDITOR RUNS NOTHING. Run types run("file") at the prompt, and Run
+  the lines hands lines to the console as a paste does. One thing
+  evaluates in this program, the REPL's thread, at its prompt (entry
+  55); a second way in would need the Break, the pager, input() and the
+  history all over again. CONSIDERED: evaluating a buffer in place, as
+  the browser workbench does; it has one thread and no prompt to share.
+- COMMANDS HAVE NAMES, KEYS POINT AT NAMES. 52 commands in one table;
+  a map is sequence -> name. The dialog, the menu, the file, the manual's
+  table and the two presets are all read from that table, so a command
+  cannot exist in one of them and not in another. `cozy-qt --keys`
+  prints the manual's table and the suite compares.
+- A SEQUENCE IS ONE KEY OR TWO. MicroEMACS needs Ctrl+X as a prefix;
+  nothing needs three. A key that is a prefix cannot also be a command:
+  binding one takes the other's away, and the dialog says which.
+- A KEY THAT TYPES IS NEVER LOOKED UP. A printable key with no Ctrl, Alt
+  or Meta inserts itself, first: otherwise a binding on "K" would eat
+  the letter. So such a key is refused as a binding unless a prefix
+  comes before it, by the dialog and by the file's reader, with the
+  reason.
+- THE KEYS FILE HOLDS DIFFERENCES: the map's name, then a line for each
+  command whose keys are not the map's. A file of all 52 would freeze
+  today's presets into every user's home; a later release that gives a
+  new command a key in the preset would never reach them.
+- WHAT A MAP DOES NOT NAME IS QT'S. Arrows, Shift to select, Ctrl+Left:
+  the Notepad++ map binds 31 commands and leaves the rest to the widget,
+  which already does what a Windows editor does.
+- THE COLOURS ARE THE LEXER'S RULES, WRITTEN AGAIN. The first version
+  took # and % to the end of the line and "..." as strings, and was
+  wrong about four things the lexer does: %{ ... %} over lines, '...'
+  strings, ' as the transpose after a value, and ... continuing a line.
+  Found by reading lexer.c against it before any test was written.
+  CONSIDERED: calling the lexer itself for each line. It keeps no state
+  between lines that could be handed back, and reports an unterminated
+  string as an error where an editor must colour half a line.
+- THE RESERVED WORDS COME FROM THE LEXER'S TABLE (lexer_keyword_at), the
+  builtins from the completion list the console already uses. Neither
+  is written a second time.
+- ENTER'S INDENT IS A RULE OF THREE LINES, not a parser: the line's own
+  indent, one step more after do, then, else, -> or an open bracket at
+  its end (comments and strings set aside), and a line that becomes end,
+  else or elseif gives a step back. A word that grows on (endpoint)
+  takes the step again.
+- PRESETS ARE KEYS ONLY (the ruling). The editor's colours are computed
+  from the window's palette, so every theme has them, the two Cozy ones
+  included.
+- THE KEYS FILE LIVES BESIDE THE WINDOW'S SETTINGS, wherever those are:
+  the platform's place, or the directory COZY_QT_CONFIG names (entry
+  58: on a Mac the platform's place is not under HOME, and a test must
+  not write there).
+- `edit` IS A WORD OF THE WINDOW'S PROMPT ONLY. At a terminal the line
+  is evaluated as it always was: a script that has a variable called
+  edit must not change meaning because a window exists somewhere.
+WHAT WAS FOUND.
+- `edit` with no file made a new empty buffer each time it was typed.
+  It brings the editor forward as it stands.
+- Run the lines moved the cursor on even when the session was busy and
+  nothing had been run.
+- The buffer that was in front was not the one in front after a
+  restart: opening the saved files wrote the list back, one file at a
+  time, over the entry being read.
+- Alt+D killed the space before a word and left the word.
+- The status line did not say "mark set" until the cursor moved.
+- A line of the keys file that could not be used was said in the status
+  line and gone at the first cursor movement. It stays until the keys
+  are set again, and the dialog lists every such line.
+- quit() at the prompt, or the end of input, ended the program with
+  whatever the buffers held unsaved. The session's end asks about each
+  buffer with changes, as closing the window does; there is no staying
+  then, only saving or not.
+- The scratch file a nameless buffer is run from was to be removed by a
+  destructor, and the program leaves by _Exit, which runs none. It is
+  removed on each of the ways out, and the test looks in the temporary
+  directory afterwards.
+- A name that begins with a closing word (endpoint, typed in a loop's
+  body) was stepped out as `end` is, at its third letter. The step is
+  given back when the word grows on.
+- Windows line ends are read and written back as Unix ones. Not mended:
+  listed in KNOWN_LIMITATIONS.
+WHAT THE PLANTED DEFECTS FOUND, beyond weak tests. Two pieces of code
+that nothing needed, both removed: a flag that kept the list of open
+files from being written while it was being read (what is read is read
+before the loop), and a filter that kept reserved words out of the set
+of builtins (the colourer asks about reserved words first). And one
+test that did not test: the script "typed" into the Find box by setting
+its text and then calling the search itself, so the search could be
+disconnected from the box and nothing failed. The script types key by
+key now.
+NOT BUILT.
+- Completion in the editor (the console has it). TRIGGER: the owner
+  missing it.
+- Regular expressions in Find. TRIGGER: the same in the Docs pane
+  (entry 56); one decision for both.
+- A third map (vi). TRIGGER: someone asking; a modal map needs a mode in
+  the dispatcher, which a table of sequences does not give.
+- Noticing a file changed on disk. TRIGGER: the first lost edit.
+- Evaluating in place, a debugger, breakpoints.
+PLANTED DEFECTS: 126 in the end, each through the suite's own entry with
+the editor's sessions alone (`COZY_GUI_ONLY=editor bash tests/run_gui.sh`,
+18 seconds a plant where the whole run takes two minutes; five of them
+were also run through the whole of `bash tests/run_gui.sh`, and were
+caught on the same lines). First run of 126: 100 caught, 6 did not
+compile as written, 20 passed. Of the twenty: sixteen were places the
+script never went (a file opened over a buffer in use; `edit` of a file
+that exists; the last buffer closed; Run on a buffer with changes; Enter
+on an indented line; a selection that ends at a line's start; a comment
+or an unindent on indented lines; the find key from the menu; a
+replacement with the cursor off the match; a key that becomes a prefix;
+three of the lexer's rules), two were checks that could not fail (the
+Find box, above, and a colour compared with the editor's own record of
+it where the theme's value was wanted), and two were the unneeded code
+above. Each got a check or was removed, the six were rewritten, and 124
+were run on that code: 123 caught, 1 passed, a check written with
+blanks at the end of its line, which the script's reader drops. It was
+rewritten; two plants came with later changes (the count of matches
+left in the status line, the keys file's place); the 21 that those
+changes concern were run again: 21 caught.

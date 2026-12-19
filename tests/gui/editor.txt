@@ -1,0 +1,626 @@
+#! edfront no
+#! edcount 1 1
+#! edtab 1 untitled-1
+edit first.cz
+#! edfront yes
+#! edcount 1 1
+#! edtab 1 first.cz
+#! edstatus first.cz · line 1 of 1, column 1 · keys: notepad++
+#! edstatus first.cz is new
+#! edmod no
+#! edtype # a script\nlet n = 5\nfor i = 1:n do\nprint(i * 7)\nend\nif n > 3 then\nprint("big")\nelse\nprint("small")\nend\nlet s = "text # no comment" + str(3.5e-2)
+#! edtext # a script\nlet n = 5\nfor i = 1:n do\n    print(i * 7)\nend\nif n > 3 then\n    print("big")\nelse\n    print("small")\nend\nlet s = "text # no comment" + str(3.5e-2)
+#! edtab 1 first.cz *
+#! edmod yes
+#! edstatus first.cz (changed) · line 11 of 11, column 42
+#! edhl 1 3 comment
+#! edhl 2 1 keyword
+#! edhl 2 9 number
+#! edhl 2 5 plain
+#! edhl 4 6 builtin
+#! edhl 11 12 string
+#! edhl 11 17 string
+#! edhl 11 32 builtin
+#! edhl 11 40 number
+#! edkeys Ctrl+S
+#! edmod no
+#! edtab 1 first.cz
+#! edstatus wrote
+#! edfile first.cz # a script\nlet n = 5\nfor i = 1:n do\n    print(i * 7)\nend\nif n > 3 then\n    print("big")\nelse\n    print("small")\nend\nlet s = "text # no comment" + str(3.5e-2)\n
+#! edkeys F5
+#! console 35
+#! console big
+#! noconsole small
+#! history run("first.cz")
+#! ws s string (22 chars)
+#! edgo 4 5
+#! edkeys Ctrl+D
+#! edline 5     print(i * 7)
+#! edat 5 5
+#! edkeys Ctrl+Z
+#! edline 5 end
+#! edkeys Ctrl+Y
+#! edline 5     print(i * 7)
+#! edkeys Ctrl+L
+#! edline 5 end
+#! edgo 2 3
+#! edkeys Ctrl+Shift+Down
+#! edline 2 for i = 1:n do
+#! edline 3 let n = 5
+#! edat 3 3
+#! edkeys Ctrl+Shift+Up
+#! edline 2 let n = 5
+#! edat 2 3
+#! edkeys Ctrl+Q
+#! edline 2 # let n = 5
+#! edhl 2 4 comment
+#! edkeys Ctrl+Q
+#! edline 2 let n = 5
+#! edselect 6 3 9 4
+#! edkeys Ctrl+Q
+#! edline 6 # if n > 3 then
+#! edline 7 #     print("big")
+#! edline 9 #     print("small")
+#! edline 10 end
+#! edkeys Ctrl+Q
+#! edline 7     print("big")
+#! edline 9     print("small")
+#! edselect 2 1 3 5
+#! edkeys Tab
+#! edline 2     let n = 5
+#! edline 3     for i = 1:n do
+#! edline 4     print(i * 7)
+#! edkeys Shift+Tab
+#! edline 2 let n = 5
+#! edline 3 for i = 1:n do
+#! edgo 2 6
+#! edkeys Tab
+#! edline 2 let n    = 5
+#! edat 2 9
+#! edkeys Ctrl+Z
+#! edline 2 let n = 5
+#! edgo 4 9
+#! edkeys Home
+#! edat 4 5
+#! edkeys Home
+#! edat 4 1
+#! edkeys Home
+#! edat 4 5
+#! edgo 3 15
+#! edtype \nprint(i)
+#! edline 4     print(i)
+#! edkeys Ctrl+L
+#! edgo 4 10
+#! edpartner 4 16
+#! edgo 4 17
+#! edpartner 4 10
+#! edgo 4 8
+#! edpartner none
+#! edset f(a[1, (2)], "(")\nlet m = [1, 2;\n         3, 4]
+#! edgo 1 2
+#! edpartner 1 17
+#! edgo 1 4
+#! edpartner 1 11
+#! edgo 1 15
+#! edpartner none
+#! edgo 2 9
+#! edpartner 3 14
+#! edopen first.cz
+#! edcount 1 1
+#! edline 2 let m = [1, 2;
+#! edset alpha beta\nBeta gamma\nbeta ALPHA beta\ndelta
+#! edgo 2 1
+#! edkeys Ctrl+F
+#! edbar find
+#! edbartype beta
+#! edat 2 5
+#! edsel Beta
+#! edstatus match 2 of 4
+#! edbarkeys F3
+#! edsel beta
+#! edat 3 5
+#! edstatus match 3 of 4
+#! edbarkeys F3 F3
+#! edat 1 11
+#! edstatus match 1 of 4 · from the top
+#! edbarkeys Shift+F3
+#! edat 3 16
+#! edstatus match 4 of 4 · from the bottom
+#! edbarkeys Esc
+#! edbar none
+#! edat 2 1
+#! edsel
+#! ednostatus match
+#! edkeys Ctrl+F
+#! edbartype Beta
+#! edstatus match 1 of 1
+#! edbarkeys Return
+#! edbar none
+#! edsel Beta
+#! edat 2 5
+#! edkeys F3
+#! edstatus match 1 of 1 · from the top
+#! edat 2 5
+#! edkeys Ctrl+F
+#! edbartype zzz
+#! edstatus not found
+#! edat 2 5
+#! edbarkeys Esc
+#! edgo 1 1
+#! edkeys Ctrl+F
+#! edbartype beta
+#! edbarkeys Return
+#! edkeys F3
+#! edat 2 5
+#! edstatus match 2 of 4
+#! edkeys Shift+F3
+#! edat 1 11
+#! edgo 1 1
+#! edkeys Ctrl+H
+#! edbar replace
+#! edbartype beta
+#! edbarwith B
+#! edsel beta
+#! edbarwithkeys Return
+#! edline 1 alpha B
+#! edsel Beta
+#! edstatus match 1 of 3
+#! edbarkeys F3
+#! edbarwithkeys Return
+#! edline 2 Beta gamma
+#! edline 3 B ALPHA beta
+#! edbarall
+#! edtext alpha B\nB gamma\nB ALPHA B\ndelta
+#! edstatus 2 replaced
+#! edbar none
+#! edkeys Ctrl+Z
+#! edtext alpha B\nBeta gamma\nB ALPHA beta\ndelta
+#! edkeys Ctrl+G
+#! edbar goto
+#! edbartype 3
+#! edbarkeys Return
+#! edat 3 1
+#! edbar none
+#! edkeys Ctrl+G
+#! edbartype 99
+#! edbarkeys Return
+#! edat 4 1
+#! edkeys Ctrl+G
+#! edbartype x
+#! edbarkeys Return
+#! edstatus a line number, from 1
+#! edbar goto
+#! edbarkeys Esc
+#! edbar none
+#! edkeys Ctrl+N
+#! edcount 2 2
+#! edtab 2 untitled-2
+#! edtype let q = 11
+#! edtab 2 untitled-2 *
+#! edkeys Ctrl+Tab
+#! edcount 2 1
+#! edkeys Ctrl+Tab
+#! edcount 2 2
+#! edkeys Ctrl+Shift+Tab
+#! edcount 2 1
+#! edkeys Ctrl+PgDown
+#! edcount 2 2
+#! edkeys Ctrl+S
+#! edasked save-as
+#! edmod yes
+#! edkeys Ctrl+O
+#! edasked open
+#! edkeys Ctrl+W
+#! edcount 2 2
+#! edstatus untitled-2 has changes: save it first
+#! edkeys F5
+#! ws q int = 11
+#! console 11
+#! edmod yes
+#! edtab 2 untitled-2 *
+#! edsaveto second.cz
+#! edtab 2 second.cz
+#! edfile second.cz let q = 11\n
+#! edkeys Ctrl+W
+#! edcount 1 1
+#! edtab 1 first.cz *
+#! edopen second.cz
+#! edcount 2 2
+#! edtext let q = 11\n
+#! edmod no
+#! edopen first.cz
+#! edcount 2 1
+#! edopen nowhere.cz
+#! edstatus cannot read nowhere.cz
+#! edcount 2 1
+edit second.cz
+#! edcount 2 2
+#! edfront yes
+#! doctab Docs
+#! edfront no
+edit
+#! edfront yes
+#! edcount 2 2
+edit third.cz
+#! edcount 3 3
+#! edtab 3 third.cz
+#! edmod no
+#! edclose
+#! edcount 2 2
+#! edset let a1 = 1\nlet a2 = a1 + 1\n\nfor k = 1:2 do\n    print(k + a2)\nend\nlet a3 = 9
+#! edgo 1 5
+#! edkeys Ctrl+Return
+#! ws a1 int = 1
+#! nows a2
+#! edat 2 1
+#! history let a1 = 1
+#! edkeys F9
+#! ws a2 int = 2
+#! edat 3 1
+#! edkeys Ctrl+Return
+#! edat 4 1
+#! history let a2 = a1 + 1
+#! edselect 4 3 6 2
+#! edkeys Ctrl+Return
+#! console 3
+#! console 4
+#! nows a3
+#! edsel r k = 1:2 do\n    print(k + a2)\ne
+#! history for k = 1:2 do\n    print(k + a2)\nend
+#! edgo 1 1
+#! edbusy run-lines
+let w = 0; for i = 1:4000000 do w = w + 1 end
+#! nows a3
+#! edbusy run
+let w = 0; for i = 1:4000000 do w = w + 1 end
+#! edgo 2 6
+#! edkeys F1
+#! dochas a2
+#! edfront no
+edit
+#! edfront yes
+#! edmap microemacs
+#! edmapis microemacs
+#! edstatus keys: microemacs
+#! edset one two three\nfour five six\nseven
+#! edgo 1 1
+#! edkeys Ctrl+F Ctrl+F Ctrl+N
+#! edat 2 3
+#! edkeys Ctrl+E
+#! edat 2 14
+#! edkeys Ctrl+A
+#! edat 2 1
+#! edkeys Ctrl+P Alt+F
+#! edat 1 5
+#! edkeys Alt+B Ctrl+B
+#! edat 1 1
+#! edkeys Alt+> 
+#! edat 3 6
+#! edkeys Alt+<
+#! edat 1 1
+#! edkeys Ctrl+K
+#! edline 1 
+#! edkeys Ctrl+K
+#! edline 1 four five six
+#! edkeys Ctrl+N Ctrl+Y
+#! edtext four five six\none two three\nseven
+#! edkeys Ctrl+A Ctrl+Space
+#! edstatus mark set
+#! edkeys Alt+F Alt+F
+#! edsel seven
+#! edkeys Ctrl+X
+#! edstatus Ctrl+X …
+#! edkeys Ctrl+X
+#! edat 3 1
+#! edsel seven
+#! edkeys Ctrl+W
+#! edline 3 
+#! ednostatus mark set
+#! edkeys Alt+< Ctrl+Y
+#! edline 1 sevenfour five six
+#! edkeys Ctrl+_
+#! edline 1 four five six
+#! edkeys Ctrl+X U
+#! edline 3 seven
+#! edgo 1 2
+#! edkeys Ctrl+T
+#! edline 1 ofur five six
+#! edat 1 3
+#! edkeys Ctrl+T
+#! edline 1 oufr five six
+#! edkeys Ctrl+_ Ctrl+_
+#! edline 1 four five six
+#! edkeys Ctrl+E Ctrl+T
+#! edline 1 four five sxi
+#! edkeys Ctrl+_
+#! edgo 1 5
+#! edkeys Ctrl+O
+#! edline 1 four
+#! edline 2  five six
+#! edat 1 5
+#! edkeys Ctrl+D
+#! edline 1 four five six
+#! edset four five six\nseven
+#! edgo 1 5
+#! edkeys Alt+D
+#! edline 1 four six
+#! edat 1 5
+#! edkeys Ctrl+Y
+#! edline 1 four five six
+#! edat 1 10
+#! edkeys Alt+Backspace
+#! edline 1 four  six
+#! edat 1 6
+#! edkeys Ctrl+Y
+#! edline 1 four five six
+#! edgo 1 14
+#! edkeys Alt+D
+#! edtext four five six
+#! edkeys Ctrl+Y
+#! edtext four five six\nseven
+#! edgo 2 3
+#! edkeys Alt+Backspace
+#! edline 2 ven
+#! edkeys Ctrl+Y
+#! edgo 1 11
+#! edkeys Ctrl+X Ctrl+Q
+#! edstatus Ctrl+X Ctrl+Q is not bound
+#! edkeys Ctrl+X Ctrl+G
+#! ednostatus is not bound
+#! ednostatus Ctrl+X …
+#! edtype x
+#! edline 1 four five xsix
+#! edkeys Ctrl+X K
+#! edstatus has changes: save it first
+#! edset aa bb\ncc aa\naa
+#! edgo 1 1
+#! edkeys Ctrl+S
+#! edbar find
+#! edbartype aa
+#! edat 1 3
+#! edbarkeys Ctrl+S
+#! edat 2 6
+#! edbarkeys Ctrl+R
+#! edat 1 3
+#! edsel aa
+#! edbarkeys Ctrl+G
+#! edbar none
+#! edat 1 1
+#! edsel
+#! edkeys Ctrl+E Ctrl+R
+#! edbartype aa
+#! edsel aa
+#! edat 1 3
+#! edstatus match 1 of 3
+#! edbarkeys Return
+#! edkeys Alt+G
+#! edbar goto
+#! edbartype 2
+#! edbarkeys Return
+#! edat 2 1
+#! edkeys Ctrl+X Ctrl+S
+#! edfile second.cz aa bb\ncc aa\naa\n
+#! edmod no
+#! edkeys Ctrl+X O
+#! edmenu save Ctrl+X Ctrl+S
+#! edmenu find Ctrl+S
+#! edkeysof save Ctrl+X Ctrl+S
+#! edkeysof duplicate-line
+#! edbind duplicate-line = Ctrl+C D, F6
+#! edkeysnote duplicate-line: Ctrl+C D, F6
+#! edkeysof duplicate-line Ctrl+C D, F6
+#! edstatus keys: microemacs, changed
+#! edmenu duplicate-line Ctrl+C D, F6
+#! edgo 1 1
+#! edkeys Ctrl+C D
+#! edtext aa bb\naa bb\ncc aa\naa
+#! edkeys F6
+#! edline 3 aa bb
+#! edkeys Ctrl+C Ctrl+C
+#! console expected
+#! edbind save = Ctrl+K
+#! edkeysnote Taken from: Ctrl+K (was kill-line)
+#! edkeysof save Ctrl+K
+#! edkeysof kill-line
+#! edkeys Ctrl+K
+#! edmod no
+#! edline 1 aa bb
+#! edbind find = Ctrl+X
+#! edkeysnote Taken from
+#! edkeysof swap-mark
+#! edkeysof close
+#! edkeysof find Ctrl+X
+#! edbind find = K
+#! edkeysnote K types a character
+#! edkeysof find Ctrl+X
+#! edbind find = Shift+K
+#! edkeysnote types a character
+#! edbind find = Ctrl+Nonsense
+#! edkeysnote is not a key
+#! edkeysof find Ctrl+X
+#! edbind find = Ctrl+X F
+#! edkeysof find Ctrl+X F
+#! edbind kill-line =
+#! edkeysnote kill-line: no key
+#! edmap notepad++
+#! edmapis notepad++
+#! edkeysof find Ctrl+F
+#! edkeysof save Ctrl+S
+#! ednostatus , changed
+#! edmenu save Ctrl+S
+#! look dark
+#! edhl 1 1 plain
+#! edset let z = 1 # c
+#! edhl 1 1 keyword
+#! edhl 1 9 number
+#! edhl 1 11 comment
+#! look cozy
+#! edhl 1 1 keyword
+#! edhl 1 11 comment
+#! edset let A = [1, 2]'\nlet s = 'it''s # here' + "x"  # tail\nlet B = A' * A'\n%{ a block\nstill (inside\n%} let z = 1\nlet c = 1 + ...  continued\n    2\nfor k = 1:3 do  %{ note %} print(k) end\nlet t = x.' + 'q'
+#! edhl 1 15 plain
+#! edhl 1 10 number
+#! edhl 2 9 string
+#! edhl 2 16 string
+#! edhl 2 22 string
+#! edhl 2 24 plain
+#! edhl 2 27 string
+#! edhl 2 31 comment
+#! edhl 3 10 plain
+#! edhl 3 12 plain
+#! edhl 3 15 plain
+#! edhl 4 1 comment
+#! edhl 4 6 comment
+#! edhl 5 1 comment
+#! edgo 5 7
+#! edpartner none
+#! edhl 6 2 comment
+#! edhl 6 4 keyword
+#! edhl 6 12 number
+#! edhl 7 9 number
+#! edhl 7 13 plain
+#! edhl 7 18 comment
+#! edhl 8 5 number
+#! edhl 9 17 comment
+#! edhl 9 26 comment
+#! edhl 9 28 builtin
+#! edhl 9 37 keyword
+#! edgo 9 33
+#! edpartner 9 35
+#! edhl 10 12 plain
+#! edhl 10 15 string
+#! edset for i = 1:3 do  # each\n%{\nwhat we do
+#! edgo 1 23
+#! edtype \nx
+#! edline 2     x
+#! edgo 4 11
+#! edtype \ny
+#! edline 5 y
+#! edset for i = 1:2 do
+#! edgo 1 15
+#! edtype \nendpoint = i\nend
+#! edtext for i = 1:2 do\n    endpoint = i\nend
+#! edset if a then\n    b
+#! edgo 2 6
+#! edtype \nelseif c then\nd\nelse\ne\nend
+#! edtext if a then\n    b\nelseif c then\n    d\nelse\n    e\nend
+#! edset let f = fn x ->\nlet m = [\nlet q = g(1,  # one
+#! edgo 1 16
+#! edtype \nx + 1
+#! edline 2     x + 1
+#! edgo 3 10
+#! edtype \n1, 2
+#! edline 4     1, 2
+#! edgo 5 21
+#! edtype \n2)
+#! edline 6 2)
+#! edset asked about
+#! edgo 1 12
+#! edtype  me
+#! edmod yes
+#! edcount 2 2
+#! edanswer stay
+#! edkeys Ctrl+W
+#! edcount 2 2
+#! edwasasked second.cz
+#! edmod yes
+#! edanswer save
+#! edkeys Ctrl+W
+#! edcount 1 1
+#! edwasasked second.cz
+#! edfile second.cz asked about me\n
+#! edopen second.cz
+#! edtype !
+#! edanswer discard
+#! edkeys Ctrl+W
+#! edcount 1 1
+#! edwasasked second.cz
+#! edfile second.cz asked about me\n
+#! edkeys Ctrl+N
+#! edtype nameless
+#! edanswer save
+#! edkeys Ctrl+W
+#! edasked save-as
+#! edcount 2 2
+#! edwasasked untitled-3
+#! edanswer nobody
+#! edset for i = 1:2 do\n    a = 1
+#! edgo 2 10
+#! edtype \nb = 2
+#! edline 3     b = 2
+#! edset for i = 1:2 do\n    x
+#! edgo 2 6
+#! edtype \n
+#! edat 3 5
+#! edime end
+#! edline 3 end
+#! edime point
+#! edline 3     endpoint
+#! edset one\ntwo\nthree
+#! edselect 1 1 2 1
+#! edkeys Ctrl+Q
+#! edtext # one\ntwo\nthree
+#! edset if a then\n    b = 1\n        c = 2\nend
+#! edselect 2 1 3 5
+#! edkeys Ctrl+Q
+#! edline 2     # b = 1
+#! edline 3     #     c = 2
+#! edkeys Ctrl+Q
+#! edline 3         c = 2
+#! edgo 3 1
+#! edkeys Shift+Tab
+#! edline 3     c = 2
+#! edset let rs = 77
+#! edsaveto runme.cz
+#! edgo 1 12
+#! edtype 7
+#! edmod yes
+#! edkeys F5
+#! edmod no
+#! edfile runme.cz let rs = 777\n
+#! ws rs int = 777
+#! edset let v = if a then 'yes' else 'no' end\nlet w = r.sum + 3.25\nprint(w)
+#! edhl 1 19 string
+#! edhl 1 32 string
+#! edhl 2 11 plain
+#! edhl 2 18 number
+#! edhl 2 19 number
+#! edhl 3 1 builtin
+#! look dark
+#! edink 1 1 #f4a63a
+#! look light
+#! edink 1 1 #9b4f36
+#! look cozy-dusk
+#! edink 1 1 #f4a63a
+#! look cozy
+#! edink 1 1 #9b4f36
+#! edset ab ab ab\nab
+#! edgo 1 1
+#! edkeys Ctrl+F
+#! edbartype ab
+#! edat 1 3
+#! edcmd find
+#! edat 1 6
+#! edcmd find-back
+#! edat 1 3
+#! edbarkeys Esc
+#! edkeys Ctrl+H
+#! edbartype ab
+#! edbarwith X
+#! edgo 2 1
+#! edbarwithkeys Return
+#! edtext ab ab ab\nab
+#! edsel ab
+#! edat 2 3
+#! edbarwithkeys Return
+#! edtext ab ab ab\nX
+#! edbarkeys Esc
+#! edbind find = Ctrl+S T
+#! edkeysnote Taken from: Ctrl+S (was save)
+#! edkeysof save
+#! edkeysof find Ctrl+S T
+#! edkeys Ctrl+S T
+#! edbar find
+#! edbarkeys Esc
+#! edmap notepad++
+#! edkeysof save Ctrl+S

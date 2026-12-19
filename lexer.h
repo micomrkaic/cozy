@@ -74,6 +74,7 @@ typedef struct {
 } Lexer;
 
 void  lexer_init(Lexer *lx, const char *src);
+const char *lexer_keyword_at(int i);     /* the reserved words; null past the last */
 [[nodiscard]] Token lexer_next(Lexer *lx);
 const char *token_kind_name(enum TokenKind k);
 

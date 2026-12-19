@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cozy-qt, the REPL in a window, driven offscreen (0.2.11, design entry 55).
 
-Five sessions, each typed into the window by its own test driver
+Six sessions, each typed into the window by its own test driver
 (cozy-qt --test FILE), in a scratch directory:
 
   tests/gui/parity.txt   The same lines go to the terminal REPL (./cozy, its
@@ -17,6 +17,8 @@ Five sessions, each typed into the window by its own test driver
         boxes that type load() and clear(), packeur, the filter.
   tests/gui/look.txt     The themes in the logo's colours and faces, and the
         cover that is the splash screen and About (0.2.14, entry 58).
+  tests/gui/editor.txt   The editor (0.2.15, entry 59): buffers, the two key
+        maps, rebinding, find and replace, and running a file or lines.
 
 And short ones written here: the books found from an installed binary,
 COZY_MANUAL, closing the window while something runs, and the history file.
@@ -34,7 +36,9 @@ QT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "
 COZY = os.path.join(ROOT, "cozy")
 NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
               "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth",
-              "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll", "look", "splashset"}   # the #! lines that act and check nothing
+              "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll", "look", "splashset",
+              "ednew", "edopen", "edsaveto", "edclose", "edtype", "edset", "edkeys", "edcmd", "edgo", "edselect", "edmap", "edbind", "edanswer", "edime",
+              "edbartype", "edbarwith", "edbarkeys", "edbarwithkeys", "edbarall"}   # the #! lines that act and check nothing
 failures = []
 
 def fail(msg):
@@ -122,6 +126,109 @@ def scratch():
 
 if not os.access(QT, os.X_OK):
     print(f"gui: {QT} is not built"); sys.exit(1)
+
+def editor_sessions():
+    """The editor (0.2.15): its script, its keys kept in a file, the Manual's
+    table of them, and `edit` at a terminal. A function so that it can be
+    run alone: COZY_GUI_ONLY=editor runs these and nothing else (the planted
+    defects of entry 59 were run so; what they catch here the whole run
+    catches, since the whole run makes the same calls)."""
+    # ---- the editor: buffers, the two key maps, find and replace, running ----
+    d7, h7 = scratch()
+    tmp7 = os.path.join(d7, "tmp"); os.mkdir(tmp7)
+    verdict, got, console = window("editor.txt", d7, h7, env={"TMPDIR": tmp7})
+    print(f"gui: editor.txt: {verdict or 'no verdict'}")
+    if os.path.exists(os.path.join(h7, ".config")) or os.path.exists(os.path.join(h7, "cozy-config")):
+        fail("a test session's editor wrote under the configuration directory")
+    if 'run("tmp/cozy-' not in console:                 # (the scratch directory is under the working one, so its short name is typed)
+        fail("the buffer with no file was not run from a scratch file in the temporary directory")
+    if os.listdir(tmp7):
+        fail(f"the editor left its scratch files behind: {os.listdir(tmp7)}")
+    if not failures: shutil.rmtree(d7, ignore_errors=True)
+
+    # the keys are a text file: one session chooses a map and changes it, the
+    # file says exactly that, the next session has those keys and the files that
+    # were open; a file written by hand is read, and a line that cannot be used
+    # is named (--persist, HOME a scratch)
+    d, h = scratch()
+    one = os.path.join(d, "one.txt"); two = os.path.join(d, "two.txt")
+    open(os.path.join(d, "a.cz"), "w").write("let a = 1\n"); open(os.path.join(d, "b.cz"), "w").write("let b = 2\n")
+    open(one, "w").write("#! edmapis notepad++\n#! edmap microemacs\n#! edbind save = F2, Ctrl+X Ctrl+S\n#! edbind duplicate-line = Ctrl+C D\n#! edbind recenter =\n"
+                         "#! edopen a.cz\n#! edopen b.cz\n#! edopen a.cz\n#! edcount 2 1\n")
+    open(two, "w").write("#! edmapis microemacs\n#! edkeysof save Ctrl+X Ctrl+S, F2\n#! edkeysof duplicate-line Ctrl+C D\n#! edkeysof recenter\n#! edkeysof find Ctrl+S\n"
+                         "#! edcount 2 1\n#! edtab 1 a.cz\n#! edtab 2 b.cz\n#! edtext let a = 1\\n\n#! edkeys F2\n#! edstatus wrote\n")
+    window(one, d, h, ["--persist"])
+    keys = os.path.join(h, "cozy-config", "cozy", "keys")
+    got = open(keys, encoding="utf-8").read() if os.path.exists(keys) else None
+    want = "map = microemacs\nsave = Ctrl+X Ctrl+S, F2\nduplicate-line = Ctrl+C D\nrecenter = \n"
+    if got is None or [l for l in got.split("\n") if l and not l.startswith("#")] != [l for l in want.split("\n") if l]:
+        fail(f"the keys file a session leaves is {got!r}; wanted, after its comment, {want!r}")
+    verdict, _, _ = window(two, d, h, ["--persist"])
+    os.remove(os.path.join(d, "b.cz"))                                # a file that has gone is not opened again
+    open(keys, "w").write("# by hand\nmap = notepad++\nsave = ctrl+s, f2   # lower case is read\nfly = Ctrl+J\nfind = Q\nrun = Ctrl+Bogus\nno equals here\nmap = vim\ncomment = Ctrl+;\n")
+    open(two, "w").write("#! edmapis notepad++\n#! edkeysof save Ctrl+S, F2\n#! edkeysof find Ctrl+F\n#! edkeysof run F5\n#! edkeysof comment Ctrl+;\n#! edcount 1 1\n#! edtab 1 a.cz\n"
+                         "#! edstatus keys file, line 4: no command called \"fly\" (and 4 more: Editor, Keys)\n#! edbind\n#! edkeysnote line 4: no command called \"fly\"\n#! edkeysnote line 5: Q types a character\n"
+                         "#! edkeysnote line 6: \"Ctrl+Bogus\" is not a key\n#! edkeysnote line 7: no = in\n#! edkeysnote line 8: no map called \"vim\"\n"
+                         "#! edbind comment = Ctrl+;\n#! ednostatus keys file\n")
+    verdict2, _, _ = window(two, d, h, ["--persist"])
+    print(f"gui: the editor's keys are kept in a text file and read back, with the files that were open ({verdict or 'no verdict'}); "
+          f"a file written by hand is read and its bad lines are named ({verdict2 or 'no verdict'})")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+
+    # a buffer with text in it does not make way for a file; `edit` of a file
+    # that exists and is not open reads it; the last buffer closed leaves a
+    # new empty one
+    d, h = scratch()
+    few = os.path.join(d, "few.txt")
+    open(few, "w").write("#! edtype x\nedit data_file.csv\n#! edcount 2 2\n#! edtext a,b\\n1,2\\n\n#! edtab 1 untitled-1 *\n#! edclose force\n"
+                         "#! edcount 1 1\n#! edtab 1 untitled-1 *\n#! edclose force\n#! edcount 1 1\n#! edtab 1 untitled-2\n#! edmod no\n")
+    verdict, _, _ = window(few, d, h)
+    print(f"gui: a buffer in use keeps its place, a file is read, and the last buffer closed leaves an empty one ({verdict or 'no verdict'})")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+
+    # a session that ends by itself (quit(), or the end of its input) with
+    # changes in a buffer asks about them first, and can still save
+    d, h = scratch()
+    for how, last in (("quit()", "quit(0)\n"), ("the end of input", "")):
+        q = os.path.join(d, "quit.txt")
+        open(q, "w").write("edit kept.cz\n#! edtype let z = 1\n#! edmod yes\n#! edanswer save\n" + last)
+        if os.path.exists(os.path.join(d, "kept.cz")): os.remove(os.path.join(d, "kept.cz"))
+        verdict, _, _ = window(q, d, h)
+        got = open(os.path.join(d, "kept.cz")).read() if os.path.exists(os.path.join(d, "kept.cz")) else None
+        if got != "let z = 1\n":
+            fail(f"a session ended by {how} with a changed buffer and the answer 'save': the file holds {got!r}")
+        else: print(f"gui: a session ended by {how} asks about a changed buffer, and saves it when told to ({verdict or 'no verdict'})")
+    if not failures: shutil.rmtree(d, ignore_errors=True)
+
+    # ---- the Manual's table of the editor's commands and keys is the program's own (cozy-qt --keys) ----
+    r = subprocess.run([QT, "--keys"], capture_output=True, text=True, timeout=30, env=env_for(tempfile.gettempdir()))
+    manual = open(os.path.join(ROOT, "MANUAL.md"), encoding="utf-8").read()
+    head = "| Command | Notepad++ | MicroEMACS | Does |\n"
+    at = manual.find(head)
+    table = ""
+    if at >= 0:
+        for line in manual[at:].split("\n"):
+            if not line.startswith("|"): break
+            table += line + "\n"
+    if r.returncode != 0 or r.stdout.count("\n") < 50:
+        fail(f"cozy-qt --keys: exit {r.returncode}, {r.stdout.count(chr(10))} lines")
+    elif table != r.stdout:
+        a, b = table.split("\n"), r.stdout.split("\n")
+        k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+        fail(f"MANUAL.md's table of the editor's keys is not what cozy-qt --keys prints; first at row {k}: manual {a[k:k+1]}, program {b[k:k+1]}")
+    else: print(f"gui: MANUAL.md's table of the editor's keys is the program's ({r.stdout.count(chr(10)) - 2} commands)")
+
+    # ---- at a terminal `edit` is no command: the line is evaluated as it always was ----
+    d, h = scratch()
+    r = subprocess.run([COZY], input="let edit = 41\nedit + 1\n", cwd=d, env=env_for(h), capture_output=True, text=True, timeout=30)
+    if "42" not in r.stdout: fail(f"at a terminal, a variable called edit: {r.stdout!r} {r.stderr!r}")
+    shutil.rmtree(d, ignore_errors=True)
+
+if os.environ.get("COZY_GUI_ONLY") == "editor":
+    editor_sessions()
+    if failures:
+        print(f"gui: {len(failures)} failure(s) in the editor's sessions"); sys.exit(1)
+    print("gui: the editor's sessions pass (COZY_GUI_ONLY=editor: the rest was not run)"); sys.exit(0)
 
 # ---- the same session at the terminal and in the window ----
 script = open(os.path.join(ROOT, "tests", "gui", "parity.txt"), encoding="utf-8").read().rstrip("\n")
@@ -258,6 +365,8 @@ verdict3, _, _ = window(inst, d, h, qt=os.path.join(d, "part", "bin", "cozy-qt")
 if not verdict3.startswith("cozy-qt test: PASS"): fail("with one of the three font files missing: " + (verdict3 or "no verdict"))
 print(f"gui: installed, the faces and the wordmark are found in ../share/cozy ({verdict or 'no verdict'}); without them the themes use the system's face ({verdict2 or 'no verdict'})")
 if not failures: shutil.rmtree(d, ignore_errors=True)
+
+editor_sessions()
 
 # ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----
 d, h = scratch()

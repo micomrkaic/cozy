@@ -1,5 +1,67 @@
 # Cozy changelog
 
+## 0.2.15 — the window's editor
+
+Item (6) of the owner's list of 2026-12-18, the last of the six: "a built
+in editor with reprogrammable key bindings and a few preset themes like
+notepad++ and micro emacs". Ruled the same day: the presets are two sets
+of keys, and the colours follow the window's theme. Design entry 59.
+
+### Added
+- **The Editor pane** of `cozy --cute`: scripts in tabs beside the
+  session. Line numbers, the language's colours by the lexer's own rules
+  (reserved words, builtins, numbers, strings, comments, `%{ ... %}`
+  included, and a `'` after a value left alone as the transpose), the
+  bracket's partner marked, an indent that follows `do`, `then`, `else`,
+  `->` and open brackets and steps back at `end`, `else` and `elseif`.
+- **`edit [file]`** at the window's prompt opens a file in it, or a new
+  buffer of that name; alone, it brings the editor forward. At a
+  terminal `edit` is not a command, as before.
+- **Run the file** (F5) saves and types `run("file")` at the prompt.
+  **Run the lines** (Ctrl+Return) types the selected lines, or the
+  cursor's line and moves on. The editor runs nothing itself: the lines
+  go through the console and into the history.
+- **Find as you type**, with the count of matches, wrapping, and a
+  pattern's capital letters deciding the case; **replace** one or all
+  (all is one undo); **go to a line**.
+- **Two key maps, Notepad++ and MicroEMACS**, and **every binding yours
+  to change**: Editor, Keys lists the 52 commands; a command takes one
+  key or a prefix and a key, and as many as you give it. The keys are a
+  plain text file (the map's name, and a line for each command that
+  differs), read at start; a line that cannot be used is named and the
+  rest apply.
+- F1 in the editor asks for help on the name at the cursor.
+- `cozy-qt --keys` prints the commands and both maps' keys as the table
+  the Manual carries; `make test` compares the two.
+- The files that were open, and the one in front, come back with the
+  window. Closing the window asks about each buffer with changes, and
+  so does a session that ends by itself (`quit()`, the end of input).
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test: the 408 checks of 0.2.14 as they were, and 389 for
+  the editor: `tests/gui/editor.txt` 353, the keys kept in their file
+  and read back, with a file written by hand and its bad lines, 26, a
+  buffer in use and the last buffer closed 8, a session that ends by
+  itself with changes in a buffer 2. The Manual's table of 52 commands
+  is compared with `cozy-qt --keys`.
+- `make test-gui-tsan`, with the editor's session added: 0 reports of an
+  access made by this repository's code.
+- 126 planted defects in the end, through the suite's entry with the
+  editor's sessions alone (`COZY_GUI_ONLY=editor bash tests/run_gui.sh`);
+  five were also run through the whole of it and caught on the same
+  lines. First run: 100 caught, 20 passed, 6 did not compile as written.
+  The twenty led to sixteen new checks, two checks rewritten because
+  they could not fail, and two pieces of unneeded code removed (design
+  entry 59). Then 124 run again: 123 caught, and the one that passed
+  was a check that a blank at the end of its line had emptied. After
+  the last changes the 21 plants they concern: 21 caught.
+- macOS is CI's to say. Nobody has tried either key map there.
+
 ## 0.2.14 — the window in Cozy's colours, and the cover
 
 Items (3) and (4) of the owner's list of 2026-12-18: "a cozy theme, with

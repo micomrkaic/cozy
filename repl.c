@@ -727,6 +727,26 @@ int repl_run(void)
                 free(line);
                 continue;
             }
+            /* edit [file] — under a host with an editor of its own (cozy-qt), open
+             * the file there; with no file, bring the editor forward as it
+             * stands. At a terminal `edit` is no command:
+             * the line is evaluated as it always was. */
+            if (le_hosted() && (arg = match_command(q, "edit")) && *arg != '=') {
+                while (*arg == ' ') arg++;
+                char what[4300] = "edit";
+                if (*arg) {
+                    size_t al = strlen(arg);
+                    while (al && (arg[al - 1] == ' ' || arg[al - 1] == ';')) al--;
+                    if (al >= 2 && arg[0] == '"' && arg[al - 1] == '"') { arg++; al -= 2; }   /* edit "my file.cz" */
+                    char cwd[2048];
+                    if (arg[0] == '/' || !getcwd(cwd, sizeof cwd)) snprintf(what, sizeof what, "edit %.*s", (int)al, arg);
+                    else snprintf(what, sizeof what, "edit %s/%.*s", cwd, (int)al, arg);
+                }
+                host_page(what, "", 0);
+                le_history_add(line);
+                free(line);
+                continue;
+            }
             if ((arg = match_command(q, "manual"))) {
                 /* manual [packages|changelog|lessons|design|readme] — render
                  * the document as ANSI-formatted text and page it. Files are
