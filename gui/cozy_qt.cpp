@@ -4990,6 +4990,11 @@ private:
     void editorDirective(const QString &verb, const QString &rest)
     {
         CodeEdit *e = m_editor->current();
+        if (!m_testFontSaid) {                   /* (once: where the face is not of fixed pitch, Up and Down keep the place across the line and not the column) */
+            m_testFontSaid = true;
+            if (!QFontInfo(e->font()).fixedPitch())
+                dprintf(g_real_err, "cozy-qt test: note: the editor's face here, %s, is not of fixed pitch\n", qPrintable(QFontInfo(e->font()).family()));
+        }
         auto plain = [](QString t) { t.replace(QStringLiteral("\\n"), QStringLiteral("\n")); return t; };
         auto shown = [](QString t) { t.replace(QChar(0x2029), QChar('\n')); t.replace(QChar('\n'), QStringLiteral("\\n")); return t; };
         if (verb == QStringLiteral("ednew")) m_editor->command(QStringLiteral("new"));
@@ -5165,6 +5170,7 @@ private:
     QStringList     m_testBusy;
     QString         m_testViewBusy, m_testHelpBusy, m_testPkgBusy, m_testKeysNote, m_testEdBusy;
     QStringList     m_testAsked;
+    bool            m_testFontSaid = false;
     QString         m_stream, m_testDir;
 };
 

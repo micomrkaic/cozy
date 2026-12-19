@@ -284,7 +284,7 @@ edit
 #! edstatus keys: microemacs
 #! edset one two three\nfour five six\nseven
 #! edgo 1 1
-#! edkeys Ctrl+F Ctrl+F Ctrl+N
+#! edkeys Ctrl+N Ctrl+F Ctrl+F
 #! edat 2 3
 #! edkeys Ctrl+E
 #! edat 2 14
