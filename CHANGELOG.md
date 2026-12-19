@@ -36,6 +36,13 @@ graphical splash screen like on the cover of the manual". Design entry
   ("Nam") after a change of theme: a heading in another face and padding
   needs another width, and the columns were fitted only when the list
   changed. They are fitted when the theme changes too.
+- Since 0.2.11, on a Mac: `make test` read and wrote the window's
+  settings in the user's own preferences. The tests move HOME to a
+  scratch directory, and Qt on a Mac keeps settings in the preferences
+  whatever HOME says. Found by the macOS job, which runs the suite twice
+  in one account and failed the second time on what the first had left
+  (the theme and the cover's tick). `COZY_QT_CONFIG=DIR` now names where
+  the window keeps its settings, the tests set it, and anyone else may.
 - Since 0.2.11: the Workspace list grew a horizontal scroll bar as soon
   as its first two columns left the third fewer than 100 pixels (a long
   name was enough). The last column takes the room there is, and cuts
@@ -68,6 +75,12 @@ graphical splash screen like on the cover of the manual". Design entry
   last column. Those six were run on the final code: 6 caught. The other
   39 were not run again after that change, which touched the lists'
   columns and nothing they plant.
+- After the macOS job's failure (above) the change was checked here by
+  `make test` on both backends, `make test-gui-tsan`, and the plant
+  below; the reference scripts, the benchmark, the sanitizer run and the
+  WebAssembly suite were not run again, since only the window's start-up
+  and the test runner changed. One more planted defect (COZY_QT_CONFIG
+  not heard): caught.
 - macOS is CI's to say. Nobody has looked at the themes there.
 
 ## 0.2.13 — the window's Packages pane

@@ -1710,3 +1710,26 @@ tree, installed), and a test that copies the binary into a prefix costs
 ten lines: every lookup by path gets one. (3) "The old code fails this"
 is checked on a binary whose version line and commit were read, built
 from the release and nowhere near the working tree.
+
+### Trap: the scratch home that was not the home (0.2.14)
+
+The window's tests ran with HOME set to a scratch directory, so that a
+session's settings would be nobody's. On Linux that is true: Qt keeps
+settings under HOME. On a Mac Qt keeps them in the user's preferences,
+which are found by the account and not by HOME. From 0.2.11 on, `make
+test` on a Mac read and wrote the real settings of whoever ran it.
+Nothing failed, because nothing those tests saved mattered to the next
+run, until a test saved a theme: the macOS job runs the suite twice
+(two backends) in one account, and the second run found the first one's
+theme where it expected a window nobody had set up.
+
+Laws. (1) A test's isolation is told to the program by name (an option,
+a variable of its own), and the program is seen to obey it: the file is
+looked for where it was told to be, and not where it would otherwise
+have gone. Isolation by a convention of the platform (HOME, TMPDIR,
+XDG) holds on the platforms that keep the convention. (2) A suite run
+twice in one account is a test of what it leaves behind. One CI job
+does that already; say so beside it, so that nobody "simplifies" it.
+(3) When a test that writes settings is added, ask where they go on
+each platform CI runs before asking whether the test passes.
+

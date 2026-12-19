@@ -437,6 +437,11 @@ compiled.
   View, Console font, and to no theme. Plots are drawn by gnuplot on a
   white ground in every theme. Colours cannot be changed one by one:
   there are five themes and no file of colours to edit.
+- **Where the window keeps its settings** (theme, fonts, the layout, the
+  cover's tick) is the platform's place for them: `~/.config/cozy` on
+  Linux, the user's preferences on a Mac. `COZY_QT_CONFIG=DIR` keeps
+  them in `DIR/cozy/cozy-qt.ini` instead. The history is the terminal's
+  `~/.cozy_history` either way.
 - **The cover is one picture of one size** (640 by 420, sharper on a
   dense screen, not larger on a large one). It shows the version and
   the address, as the Manual's cover does, and no progress.

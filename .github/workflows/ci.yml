@@ -134,6 +134,8 @@ jobs:
         run: brew install nlopt coreutils qtbase qtsvg pkgconf
       - name: accelerate+nlopt suite
         run: make clean && make BACKEND=accelerate OPTIM=nlopt -j4 && make BACKEND=accelerate OPTIM=nlopt test
+      # (the second run of the suite in this account: it also finds what the
+      # first one left behind. PLAYBOOK, "the scratch home that was not the home")
       - name: tier0 suite
         run: make clean && make -j4 && make test
 

@@ -55,7 +55,8 @@ def typed_lines(script):
 def env_for(home):
     e = dict(os.environ)
     e.update(HOME=home, NO_COLOR="1", TERM="dumb", COZY_PLOT_TERM="svg", QT_QPA_PLATFORM="offscreen",
-             XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), LC_ALL="C.UTF-8")
+             XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), LC_ALL="C.UTF-8",
+             COZY_QT_CONFIG=os.path.join(home, "cozy-config"))     # (a Mac keeps settings in the user's preferences whatever HOME says)
     for k in ("COZY_PAGER", "PAGER", "COZY_WORKBENCH"):
         e.pop(k, None)
     return e
@@ -224,7 +225,12 @@ window(one, d, h, ["--persist"])
 verdict, _, _ = window(two, d, h, ["--persist"])
 open(two, "w").write("#! lookis system\n#! splashwanted no\n")
 verdict2, _, _ = window(two, d, h, ["--persist"])
-print(f"gui: a new window is Cozy; the theme and the cover's tick are kept ({verdict or 'no verdict'}; {verdict2 or 'no verdict'})")
+ini = os.path.join(h, "cozy-config", "cozy", "cozy-qt.ini")
+if not os.path.exists(ini) or "theme=system" not in open(ini).read():
+    fail(f"the settings were not kept where COZY_QT_CONFIG says ({ini})")
+if os.path.exists(os.path.join(h, ".config", "cozy")):
+    fail("with COZY_QT_CONFIG set, settings were written to the platform's place as well")
+print(f"gui: a new window is Cozy; the theme and the cover's tick are kept, where COZY_QT_CONFIG says ({verdict or 'no verdict'}; {verdict2 or 'no verdict'})")
 if not failures: shutil.rmtree(d, ignore_errors=True)
 
 # installed, the faces are in ../share/cozy/fonts and the wordmark in

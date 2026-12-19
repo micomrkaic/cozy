@@ -3232,6 +3232,14 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("cozy"));
     QCoreApplication::setApplicationName(QStringLiteral("cozy-qt"));
+    /* COZY_QT_CONFIG=DIR: the window's settings are kept in DIR (as
+     * cozy/cozy-qt.ini) and not in the platform's own place. On a Mac that
+     * place is the user's preferences whatever HOME says, so a test that
+     * moved HOME alone read and wrote the real ones (0.2.11 to 0.2.13). */
+    if (!qEnvironmentVariableIsEmpty("COZY_QT_CONFIG")) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromLocal8Bit(qgetenv("COZY_QT_CONFIG")));
+    }
     g_sysStyle   = app.style()->objectName();
     g_sysPalette = app.palette();
     g_sysFont    = app.font();
