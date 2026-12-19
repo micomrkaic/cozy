@@ -13,7 +13,9 @@ it is the **c**, cream on the indigo tile.
 
 The word is set in Caprasimo, a face in the manner of Cooper Black, and the
 tagline in Poppins Light. Both are under the SIL Open Font License and are
-kept in [`fonts/`](fonts/) with their licences.
+kept in [`fonts/`](fonts/) with their licences. Poppins Regular is there
+too: the window (`cozy --cute`) sets its own words in it under the two Cozy
+themes, and its panes' titles in Caprasimo.
 
 Earlier logos drew the pit. Until 0.1.65: three nested arcs under an ember,
 which read as a Wi-Fi symbol upside down. In 0.1.66 and 0.1.67: three nested

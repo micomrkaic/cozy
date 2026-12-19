@@ -1,0 +1,73 @@
+#! fonts yes
+#! lookis system
+#! titlefont none
+#! splash gone
+#! splashwanted yes
+let warm = 1
+#! promptlook none none
+undefined_first + 1
+#! red undefined_first
+#! look cozy
+#! promptlook #d9552a none
+#! lookis cozy
+#! contrast
+#! headsfit
+#! titlefont Caprasimo
+#! redis #c0271f
+#! red undefined_first
+let a = 1
+#! promptlook #d9552a none
+#! console cozy> let a = 1
+undefined_name_here + 1
+#! red undefined_name_here
+manual
+#! doc Manual
+#! docheadfont Caprasimo
+#! doccode 60
+#! dochas 18. Grammar summary
+#! contrast
+#! headsfit
+load("optim")
+#! pkg optim yes
+#! headsfit
+#! look cozy-dusk
+#! promptlook #f4a63a none
+#! lookis cozy-dusk
+#! contrast
+#! headsfit
+#! titlefont Caprasimo
+#! redis #ff8f73
+#! red undefined_name_here
+#! red undefined_first
+let b = 2
+#! promptlook #f4a63a none
+#! docheadfont Caprasimo
+another_undefined + 1
+#! red another_undefined
+#! look dark
+#! promptlook none none
+#! lookis dark
+#! contrast
+#! headsfit
+#! titlefont none
+#! red another_undefined
+let c = 3
+#! promptlook none none
+#! docheadfont none
+#! look light
+#! lookis light
+#! contrast
+#! headsfit
+#! red another_undefined
+#! look cozy
+#! lookis cozy
+#! look system
+#! lookis system
+#! docheadfont none
+#! titlefont none
+#! theme
+#! lookis system
+#! cover cover.png
+#! about
+load("dist")
+#! pkg dist yes 17

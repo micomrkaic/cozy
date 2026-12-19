@@ -2327,8 +2327,25 @@ letter in it matches case, and any other ignores it. The line under the
 text says where you are, as the prompt of `less` does: the document, the
 section, how far down, and which match of how many.
 
+**The look** is chosen in View, Theme. System, Light and Dark are plain.
+Cozy and Cozy dusk are drawn from the logo: its cream, indigo, burnt
+orange and ember, the first on cream and the second on indigo, with the
+panes' titles and the books' headings in the wordmark's face (Caprasimo)
+and the window's own words in the tagline's (Poppins). The prompt takes
+the accent colour; what is typed and printed stays in the fixed-width
+face of View, Console font, which no theme changes. A window nobody has
+set up starts in Cozy, and the choice is kept.
+
+**The cover.** While the session starts the window shows the Manual's
+cover: the wordmark on its cream, the version, and where the project
+lives. It goes at the first prompt (after a second and a half at the
+least, so that it can be seen), or at a click. View, "Show the cover at
+start" turns it off for good, `cozy --cute --no-splash` for once, and
+Help, About Cozy shows it again.
+
 What the window does not do is listed in KNOWN_LIMITATIONS.md under "The
-window". The short of it: no editor pane yet, no colour in the console,
+window". The short of it: no editor pane yet, no colour in the console
+beyond the prompt and the red of an error,
 the Docs pane's Find is plain text and not a regular expression, the Data
 pane cannot be read while a computation runs (cells it had not drawn show
 a dot until the prompt returns), and nothing in it can be edited.

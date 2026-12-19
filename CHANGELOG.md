@@ -1,5 +1,75 @@
 # Cozy changelog
 
+## 0.2.14 — the window in Cozy's colours, and the cover
+
+Items (3) and (4) of the owner's list of 2026-12-18: "a cozy theme, with
+cozy colors, fonts etc in the stule of the logo" and "a full cozy
+graphical splash screen like on the cover of the manual". Design entry
+58.
+
+### Added
+- **Two themes drawn from the logo**, in View, Theme beside System, Light
+  and Dark. **Cozy**: the logo's cream for the ground, its indigo for
+  the text, burnt orange and ember for what is chosen or pointed at.
+  **Cozy dusk**: the same on the indigo. In both, the panes' titles and
+  the books' headings are set in the wordmark's face (Caprasimo), the
+  window's own words in the tagline's (Poppins), the prompt takes the
+  accent colour, and buttons and boxes are rounded as the letters are.
+  The console's fixed-width face is still View, Console font.
+- **A window nobody has set up starts in Cozy.** A theme chosen is kept,
+  as before.
+- **The cover.** The Manual's cover (the wordmark on cream, the version,
+  the project's address) is shown while the session starts, until the
+  first prompt and for a second and a half at the least; a click sends
+  it away. View, "Show the cover at start" turns it off, and
+  `cozy --cute --no-splash` leaves it out once.
+- **Help, About Cozy** shows the cover.
+- `make install` puts the two typefaces in `share/cozy/fonts`.
+  `brand/fonts` gains Poppins Regular (SIL Open Font License, with the
+  Light that was there).
+
+### Fixed
+- Since 0.2.11: an error printed before the theme was changed kept the
+  old theme's red (the darker red of a light ground, on a dark one).
+  What the console has drawn is recoloured with the theme.
+- The Workspace and Packages lists cut their column headings short
+  ("Nam") after a change of theme: a heading in another face and padding
+  needs another width, and the columns were fitted only when the list
+  changed. They are fitted when the theme changes too.
+- Since 0.2.11: the Workspace list grew a horizontal scroll bar as soon
+  as its first two columns left the third fewer than 100 pixels (a long
+  name was enough). The last column takes the room there is, and cuts
+  its text with an ellipsis.
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test, 408 checks: the eight sessions of 0.2.13 as they
+  were (333), `tests/gui/look.txt` 57, the cover at start and
+  `--no-splash` 3, what is kept from one session to the next 7, the
+  typefaces installed, absent, and one file of three missing 8.
+- Light, Dark, Cozy and Cozy dusk are measured for legibility as they
+  are put on (WCAG's contrast ratio; System is the platform's): text on its three grounds at 7 to 1 or better, errors and
+  links at 4.5, the prompt, a heading and what is chosen at 3.
+- `make install` to a scratch prefix, then the installed window asked
+  whether it has the typefaces and the wordmark: it has. CI's install
+  smoke asks the same.
+- `make test-gui-tsan`: 0 reports of an access made by this repository's
+  code.
+- 45 planted defects, each through `bash tests/run_gui.sh`. First run of
+  44: 41 caught, 2 did not compile as written, 1 passed (two font files
+  of three were taken for all three: no test removed one). It got a
+  test. Two of the plants were about a least width for column headings,
+  which they showed to be the wrong mend (design entry 58); they were
+  replaced by two about fitting the columns, and one was added for the
+  last column. Those six were run on the final code: 6 caught. The other
+  39 were not run again after that change, which touched the lists'
+  columns and nothing they plant.
+- macOS is CI's to say. Nobody has looked at the themes there.
+
 ## 0.2.13 — the window's Packages pane
 
 The second of the owner's six of 2026-12-18: "a window/facility to load/un

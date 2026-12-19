@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cozy-qt, the REPL in a window, driven offscreen (0.2.11, design entry 55).
 
-Four sessions, each typed into the window by its own test driver
+Five sessions, each typed into the window by its own test driver
 (cozy-qt --test FILE), in a scratch directory:
 
   tests/gui/parity.txt   The same lines go to the terminal REPL (./cozy, its
@@ -15,6 +15,8 @@ Four sessions, each typed into the window by its own test driver
         a name, the pager's keys, find, links, and `more on`.
   tests/gui/packages.txt The Packages pane (0.2.13, entry 57): the list, the
         boxes that type load() and clear(), packeur, the filter.
+  tests/gui/look.txt     The themes in the logo's colours and faces, and the
+        cover that is the splash screen and About (0.2.14, entry 58).
 
 And short ones written here: the books found from an installed binary,
 COZY_MANUAL, closing the window while something runs, and the history file.
@@ -32,7 +34,7 @@ QT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, "
 COZY = os.path.join(ROOT, "cozy")
 NOT_CHECKS = {"view", "break", "paste", "type", "ctrlc", "ctrld", "recall", "scroll", "closeafter", "stalebreak", "breakfirst", "wsscroll",
               "docopen", "dockeys", "docfind", "docfindkey", "doclink", "dochelp", "f1", "doctab", "resize", "docwidth",
-              "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll"}   # the #! lines that act and check nothing
+              "pkgclick", "pkgfilter", "pkgopen", "pkgselect", "pkgpress", "pkgscroll", "look", "splashset"}   # the #! lines that act and check nothing
 failures = []
 
 def fail(msg):
@@ -53,7 +55,7 @@ def typed_lines(script):
 def env_for(home):
     e = dict(os.environ)
     e.update(HOME=home, NO_COLOR="1", TERM="dumb", COZY_PLOT_TERM="svg", QT_QPA_PLATFORM="offscreen",
-             XDG_RUNTIME_DIR=home, LC_ALL="C.UTF-8")
+             XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), LC_ALL="C.UTF-8")
     for k in ("COZY_PAGER", "PAGER", "COZY_WORKBENCH"):
         e.pop(k, None)
     return e
@@ -193,6 +195,62 @@ open(inst, "w").write("#! pkgcount 22 22\n#! pkglabel dist ../share/cozy/package
                       "#! pkgclick broken\n#! console cozy> load(\"broken\")\n#! pkg broken no\n#! pkgnote 22 packages, 0 loaded\n")
 verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
 print(f"gui: installed packages: unloaded by their installed label; a package that does not load leaves its box empty ({verdict or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
+
+# ---- the look: the two themes in the logo's colours and faces, the cover ----
+d6, h6 = scratch()
+verdict, got, console = window("look.txt", d6, h6)
+print(f"gui: look.txt: {verdict or 'no verdict'}")
+if not failures: shutil.rmtree(d6, ignore_errors=True)
+
+# the cover is up while the session starts and gone a moment after the first
+# prompt (--splash: a test shows it only when asked to)
+d, h = scratch()
+sp = os.path.join(d, "splash.txt")
+open(sp, "w").write('#! splash up\nsystem("sleep 2")\n#! splash gone\n')
+verdict, _, _ = window(sp, d, h, ["--splash"])
+open(sp, "w").write('#! splash gone\n')
+verdict2, _, _ = window(sp, d, h, ["--splash", "--no-splash"])
+print(f"gui: the cover is shown while the session starts, and goes ({verdict or 'no verdict'}); --no-splash keeps it away ({verdict2 or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
+
+# a window nobody has set up is Cozy and shows the cover; what is chosen is
+# kept for the next session (--persist, HOME a scratch)
+d, h = scratch()
+one = os.path.join(d, "one.txt"); two = os.path.join(d, "two.txt")
+open(one, "w").write("#! lookis cozy\n#! splashwanted yes\n#! look cozy-dusk\n#! splashset off\n#! lookis cozy-dusk\n")
+open(two, "w").write("#! lookis cozy-dusk\n#! splashwanted no\n#! look system\n")
+window(one, d, h, ["--persist"])
+verdict, _, _ = window(two, d, h, ["--persist"])
+open(two, "w").write("#! lookis system\n#! splashwanted no\n")
+verdict2, _, _ = window(two, d, h, ["--persist"])
+print(f"gui: a new window is Cozy; the theme and the cover's tick are kept ({verdict or 'no verdict'}; {verdict2 or 'no verdict'})")
+if not failures: shutil.rmtree(d, ignore_errors=True)
+
+# installed, the faces are in ../share/cozy/fonts and the wordmark in
+# ../share/cozy/docs/brand; where neither is, the themes still work in the
+# system's face
+d, h = scratch()
+os.makedirs(os.path.join(d, "prefix", "bin")); os.makedirs(os.path.join(d, "prefix", "share", "cozy", "docs"))
+shutil.copy(QT, os.path.join(d, "prefix", "bin", "cozy-qt"))
+shutil.copytree(os.path.join(ROOT, "brand", "fonts"), os.path.join(d, "prefix", "share", "cozy", "fonts"))
+shutil.copytree(os.path.join(ROOT, "docs", "brand"), os.path.join(d, "prefix", "share", "cozy", "docs", "brand"))
+inst = os.path.join(d, "installed.txt")
+open(inst, "w").write("#! fonts yes\n#! look cozy\n#! lookis cozy\n#! cover cover.png\n")
+verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
+os.makedirs(os.path.join(d, "bare", "bin"))
+shutil.copy(QT, os.path.join(d, "bare", "bin", "cozy-qt"))
+open(inst, "w").write("#! fonts no\n#! look cozy\n#! lookis cozy\n#! look cozy-dusk\n#! lookis cozy-dusk\n")
+verdict2, _, _ = window(inst, d, h, qt=os.path.join(d, "bare", "bin", "cozy-qt"))
+# all three files or none: with one of them missing the themes use the system's face
+os.makedirs(os.path.join(d, "part", "bin")); os.makedirs(os.path.join(d, "part", "share", "cozy"))
+shutil.copy(QT, os.path.join(d, "part", "bin", "cozy-qt"))
+shutil.copytree(os.path.join(ROOT, "brand", "fonts"), os.path.join(d, "part", "share", "cozy", "fonts"))
+os.remove(os.path.join(d, "part", "share", "cozy", "fonts", "Poppins-Light.ttf"))
+open(inst, "w").write("#! fonts no\n#! look cozy\n#! lookis cozy\n")
+verdict3, _, _ = window(inst, d, h, qt=os.path.join(d, "part", "bin", "cozy-qt"))
+if not verdict3.startswith("cozy-qt test: PASS"): fail("with one of the three font files missing: " + (verdict3 or "no verdict"))
+print(f"gui: installed, the faces and the wordmark are found in ../share/cozy ({verdict or 'no verdict'}); without them the themes use the system's face ({verdict2 or 'no verdict'})")
 if not failures: shutil.rmtree(d, ignore_errors=True)
 
 # ---- COZY_MANUAL names another file for the manual: the pane reads what `manual` reads ----
