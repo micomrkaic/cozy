@@ -48,11 +48,25 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   (the first time the pane is asked for it widens itself, so a section
   opened at that moment was missed). The line at the top is put back
   there after the width changes.
-- Found by the macOS job: a heading with code in it ("The window: `cozy
-  --cute`") was put just above the view, not at its top. A place was
-  brought to the top by the cursor's rectangle there, which is drawn for
-  the font under the cursor and sits lower in a line that a taller font
-  shares. It is the top of the line now, from the layout.
+- Found by the macOS job (Qt 6.12), which failed one check: the section
+  "The window: `cozy --cute`", chosen from the contents, was put just
+  above the view. A probe sent to that job showed the heading's block
+  with a place and no lines in it ("box h 0, 0 lines"; 168 of the
+  manual's 1800 blocks were so), and a place taken from such a block is
+  the place of its upper edge only. When the block asked for has no
+  lines the document is laid out afresh and the place is asked again.
+  The two runs that tell: the job passes with that change alone and
+  fails with the other candidate alone (the page's font set on the
+  widget), which was therefore not kept. Why Qt drops those lines there
+  and not on Linux (Qt 6.4) is not known.
+- A wrong account of that failure was written here first and has been
+  taken out: that a place was found by the cursor's rectangle, which
+  sits lower in a line that a taller font shares. It was a guess; the
+  job failed the same check with it mended. The place is still taken
+  from the layout's line and not from the cursor's rectangle, since the
+  relayout is written on it; whether that alone changes anything on
+  macOS was not measured. (PLAYBOOK, "the cause written down before it
+  was seen".)
 
 ### Checked
 - On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
@@ -73,9 +87,13 @@ packages, a theme and a splash screen, an editor). Design entry 56.
   design entry 56 with what each led to. After those changes all 57 were
   run again: 57 caught. The 58th came with the last fix (the reader's
   place when the pane's width changes) and was run with three of the
-  others after it: 4 of 4 caught. After the last fix (the top of a
-  line) the four that move the text to a place were run again: 4 of 4.
-- macOS is CI's to say, and said so once (above).
+  others after it: 4 of 4 caught. After the change to how a place is
+  found the four that move the text to a place were run again: 4 of 4.
+  The relayout for a block without lines has no plant: nothing here
+  (Linux, Qt 6.4) makes such a block, so no test on this machine can
+  fail without it. The macOS job is its test.
+- macOS is CI's to say, and said so three times: the failure, the probe,
+  and the two runs that separated the candidates (above).
 
 ## 0.2.11 — the REPL in a window (a prototype)
 

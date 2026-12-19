@@ -3346,13 +3346,27 @@ WHAT WAS FOUND WHILE BUILDING.
   changed a width at all.
 - The macOS job then failed one check of 131: the heading "The window:
   cozy --cute", asked for from the contents, was just above the view.
-  Other headings were where they belonged. This one has code in it. A
-  place was put at the top by the rectangle Qt gives for a cursor there,
-  and that rectangle is as tall as the font under the cursor, set on the
-  line's baseline: where a taller font shares the line it starts below
-  the line's top. On Linux the two fonts are nearly of a height. The top
-  of the line is asked of the layout now, which also holds in a table's
-  cell (checked).
+  WHAT WAS DONE WRONG FIRST: a cause was reasoned out and written down
+  as found (the place was taken from the cursor's rectangle, which is as
+  tall as the font under the cursor and sits lower where a taller font
+  shares the line; this heading has code in it), the place was taken
+  from the layout's line instead, and the job failed the same check.
+  The reasoning fitted every fact in hand and was wrong.
+  WHAT WAS DONE THEN: a probe, appended to that check's failure message,
+  sent to the one machine that fails. It said: the heading's block has a
+  place and no lines ("box y 19701 h 0 ... 0 lines"), and so have 168 of
+  the document's 1800 blocks. Two candidate cures went up together and
+  the job passed; then each went up alone on a branch of its own:
+  laying the document out afresh when the block asked for has no lines
+  passes, setting the page's font on the widget rather than on the
+  document fails as before. The first is kept, the second removed.
+  WHAT IS NOT KNOWN: why Qt 6.12 on macOS leaves those blocks without
+  lines after the whole document has been asked for its size, and Qt 6.4
+  on Linux does not. The cure is measured, the cause is not. Taking the
+  place from the layout's line (the first, mistaken mend) stays, because
+  the relayout is written on it; whether it matters by itself on macOS
+  was not measured. The relayout has no planted defect: no test on this
+  machine can make a block without lines.
 PLANTED DEFECTS: 57, each through `bash tests/run_gui.sh`. First run: 41
 caught, 7 did not compile as written, 9 passed. Of the nine: five were
 tests that could not fail (PLAYBOOK, "the tally kept beside the thing",

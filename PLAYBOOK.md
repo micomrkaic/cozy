@@ -1663,3 +1663,25 @@ way, with nothing in between that would repair it. (3) An ordering that
 holds "because they never come in one read" holds by timing. Put it on
 the path that is already tested, or build the test that puts both in one
 read.
+
+### Trap: the cause written down before it was seen (0.2.12)
+
+The macOS job failed one check of the Docs pane and no machine here
+runs macOS. A cause was worked out from the code, it explained
+everything known (the one heading that failed has code in it; the fonts
+differ in height), it was mended, and it went into the CHANGELOG, the
+design notes and a commit message as "found by the macOS job". The job
+failed the same check. The second attempt was a probe: twelve numbers
+appended to that check's failure message. They showed something no
+reading of the code would have reached (a block of text with a place
+and no lines in it). Then two cures were pushed together, the job
+passed, and it took two more runs, one cure each, to learn which.
+
+Laws. (1) On a machine that cannot be run here, the first push after a
+failure is a probe and not a mend: the failure message is the only
+instrument there is, so make it say what it sees. (2) "Found" is
+written when a run has shown it. Until then the entry says "failed,
+cause not known" and the commit says the same. (3) One candidate a run.
+Two together that pass leave one of them in the code for no reason, and
+a third run to pay for. (4) An explanation that fits every fact in hand
+has been tested against nothing: the facts were what it was built from.
