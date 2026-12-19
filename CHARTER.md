@@ -204,7 +204,8 @@ to switch between editor, plots etc. something like ctrl-0, ctrl-1 etc.
 have the editor below the command window and not to the right. (4) i
 don't see a way to switch between editor shortcuts inside the GUI".
 (1), (3) and (4) shipped at 0.2.17 (entry 60): Ctrl+0 to Ctrl+7, View,
-Layout, and Editor, Key map.
+Layout, and Editor, Key map. (2) shipped at 0.2.18 (entry 61): File,
+Preferences. This list is done too.
 
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in

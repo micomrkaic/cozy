@@ -2374,6 +2374,29 @@ the accent colour; what is typed and printed stays in the fixed-width
 face of View, Console font, which no theme changes. A window nobody has
 set up starts in Cozy, and the choice is kept.
 
+**Preferences** (File, Preferences, or Ctrl+,) puts on three pages what
+the menus set one thing at a time, and three things no menu has:
+
+| Page | What it sets |
+|---|---|
+| Look | the theme; the fixed-width font of the console, the editor and the grid, and its size; whether the cover is shown while the session starts |
+| Editor | the key map; a step of indent, 1 to 8 spaces (4 as it comes); whether the lines are numbered; whether the files that were open are opened again the next time |
+| Window | a layout to put on |
+
+Apply puts the values on and leaves the dialog open; OK does the same
+and closes it; Cancel closes it and changes nothing more (what Apply did
+stays). Restore Defaults fills the pages with the window as it comes to
+someone who has set nothing (the Cozy theme, the system's fixed-width
+font, the Notepad++ map, four spaces, the editor beside the console) and
+changes nothing until Apply or OK; it does not touch the keys you
+changed in either map. The layout is put on once: the box starts at "As
+the panes are now" and goes back to it after Apply, since a layout is a
+place to start from and the panes can be dragged from there. A step of
+indent is for what is typed from then on; it does not indent again what
+is already there. Everything on these pages is kept for the next
+session, in the file the dialog names at the bottom. On a Mac the item
+is in the application's menu, where that system puts it.
+
 **The cover.** While the session starts the window shows the Manual's
 cover: the wordmark on its cream, the version, and where the project
 lives. It goes at the first prompt (after a second and a half at the
@@ -2385,7 +2408,8 @@ Help, About Cozy shows it again.
 that runs them. `edit model.cz` at the prompt opens a file there (a file
 that does not exist yet is a new buffer of that name, written when it is
 first saved), and `edit` alone brings the editor forward as it stands.
-The files that were open are opened again the next time.
+The files that were open are opened again the next time (unless
+Preferences says not to).
 
 It runs nothing itself. **Run the file** (F5) saves the buffer and types
 `run("model.cz")` at the prompt; **Run the lines** (Ctrl+Return) types the
@@ -2400,7 +2424,7 @@ What it does as you type: Enter keeps the line's indent and adds a step
 after `do`, `then`, `else`, `->` or an open bracket; a line that becomes
 `end`, `else` or `elseif` steps back out. Tab indents the selected lines
 (or moves to the next stop), Shift+Tab takes a step off; a step is four
-spaces. The bracket at the cursor and its partner are marked. The
+spaces, or what Preferences says. The bracket at the cursor and its partner are marked. The
 language is coloured by the lexer's own rules: reserved words, builtins,
 numbers, strings (a `'` after a value is the transpose and not a quote),
 and comments, `%{ ... %}` over several lines included.

@@ -3738,3 +3738,85 @@ run, 23: the nine left of the twelve, nine for the code written since
 start), and five of the first run again through the whole of `bash
 tests/run_gui.sh`: 23 caught, the five on the lines that caught them
 before.
+
+## 61. Preferences — SHIPPED 0.2.18
+
+ASKED (2026-12-19, the second of four; entry 60 has the others): "a
+preference editor".
+DECISIONS.
+- THE DIALOG HOLDS VALUES; THE WINDOW APPLIES THEM, each through the
+  function its menu item already called (the theme's, the font's, the
+  cover's tick, the key map's, the layout's). There is one path to each
+  setting and the dialog is a second door to it, not a second store:
+  nothing is kept that the menus do not keep, in the same keys of the
+  same file. CONSIDERED: a table of settings with types, from which the
+  dialog and the file would both be made. Nine values do not pay for
+  it. TRIGGER: the twentieth.
+- THREE PAGES, BY WHAT THE OWNER LOOKS AT: Look, Editor, Window. Not by
+  where the code keeps them.
+- IT HAD TO SET SOMETHING NEW. With only the menus' settings it would
+  have been a list of things that could already be done. Three were
+  missing and were being asked for by the editor's own text ("a step is
+  four spaces"): the step of indent, the line numbers, and whether
+  files come back. They are the editor's and live in its part of the
+  settings file.
+- NOT MODAL, AND ONE OF IT. Apply is there so that a theme or a font
+  can be tried with the dialog open; a modal dialog with Apply shows
+  the change behind a window that cannot be reached. Asked for twice,
+  it is the same dialog.
+- CANCEL DOES NOT UNDO APPLY. Apply is "put this on"; undoing it would
+  need the window's whole state remembered at opening, the layout
+  included, and would undo what was dragged in between. Said in the
+  Manual.
+- RESTORE DEFAULTS FILLS THE PAGES AND APPLIES NOTHING, so that the
+  defaults can be read, and one of them kept back, before OK. The
+  default font is "the system's fixed-width font" and is kept as the
+  absence of a setting, not as that font's name today.
+- A LAYOUT IS PUT ON ONCE. The box starts at "As the panes are now" and
+  returns to it after Apply. A layout held as a setting would be put
+  on again by every Apply and every start, over whatever was dragged
+  (entry 60).
+- THE BOX OF FONTS IS A PLAIN LIST: THE FIXED-WIDTH FACES, AND THE FACE
+  IN USE. Qt's own box of fonts was written first. Given a face it
+  does not list it shows its first face, and in one case of two it
+  also takes that face as chosen, so that OK would change the console's
+  font when nobody had touched the box. A workaround that remembered
+  what the box was given passed its check only because the check met
+  the other case, which two plants showed. A list filled here, with
+  the face in use added when it is not a fixed-width one, has no such
+  case. It matters on the Mac that 0.2.15's tests met, whose own
+  fixed-width face is not marked as one.
+NOT BUILT.
+- Single keys in the dialog: Editor, Keys is that dialog, and a note
+  on the Editor page points to it. A button that opened it from here
+  was written and taken out: it had to put the chosen map on first, an
+  Apply by another name.
+- Colours. TRIGGER: the owner wanting one changed; then a file of
+  colours, as the keys have a file (entry 58 says the same).
+- The pane keys (entry 60), tabs for indent, the language's own
+  settings (`format`, `pretty`, `more`): those are the session's.
+NOT REACHED BY A TEST, and named: which window is in front when the
+dialog is asked for a second time (the offscreen platform has no
+front); a system font given in pixels and not points; the item's move
+to the application's menu on a Mac.
+PLANTED DEFECTS: 75 in the first run, each through the suite's own
+entry with the sessions of Preferences (`COZY_GUI_ONLY=prefs bash
+tests/run_gui.sh`, 18 seconds a plant): 68 caught, 7 passed. Of the
+seven: two were in the workaround for Qt's box of fonts, which went
+with the box (above); one was a call that did nothing, since putting a
+theme on lays the fonts again, and came out; four were checks that
+could not fail. No session changed a font and nothing else, so nothing
+showed that a font alone is kept. The line numbers were only ever
+turned off together with a layout, whose resizing of the editor laid
+the strip out anyway (two plants). The indent of selected lines was
+never run at a step other than four. Each got a check. Before the run,
+reading the code for what a plant could not catch took out the font
+and the map being applied only "if changed", a test for a font with no
+name, two bounds that the dialog's boxes already keep, a blocked
+signal around the cover's tick, and the hiding of a strip that already
+has no width. Second
+run, 15: the four that still had their code, six for the box of fonts
+as rewritten, and five of the first run again through the whole of
+`bash tests/run_gui.sh`: 14 caught, the five on the lines that caught
+them before, and one passed, a face listed twice in the box. It got a
+check and was caught.

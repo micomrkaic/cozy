@@ -392,7 +392,7 @@ compiled.
   `manual` and `more on` page with a small built-in pager (space, Enter, q)
   instead of `less`.
 
-## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 60)
+## The window (`cozy --cute`, cozy-qt; a prototype at 0.2.11, design entries 55 to 61)
 
 - **A prototype.** A console, the workspace, a data grid, the plots, the
   history, the books and help (0.2.12), the packages (0.2.13), a look
@@ -488,8 +488,22 @@ compiled.
   as it came, so it docks a floating pane again and undoes dragging. Each
   layout was checked by where its panes are (which side of the console,
   and by their pixels); the proportions were looked at once, on Linux.
+- **Preferences is the menus' settings in one place, and three more**
+  (0.2.18: a step of indent, line numbers, opening files again). It
+  does not set colours one by one, the keys to the panes, or single
+  keys of the editor (Editor, Keys), and nothing of the language:
+  `format`, `pretty` and `more` are the session's and are typed, in the
+  window as at a terminal. Cancel does not undo what Apply did. A step
+  of indent is spaces; there are no tabs, and text already written is
+  not indented again. The box of fonts lists the fixed-width faces the
+  system reports, and the face in use when it is not one of them (the
+  system's own, on a machine that does not mark it as fixed-width); it
+  does not show each face in itself, as a font dialog does. The dialog
+  was looked at on Linux, in the Cozy theme. On a
+  Mac the item moves to the application's menu by Qt's rule, which the
+  tests do not see: they trigger the item and its key's owner.
 - **Where the window keeps its settings** (theme, fonts, the layout, the
-  cover's tick) is the platform's place for them: `~/.config/cozy` on
+  cover's tick, the editor's indent and numbers) is the platform's place for them: `~/.config/cozy` on
   Linux, the user's preferences on a Mac. `COZY_QT_CONFIG=DIR` keeps
   them in `DIR/cozy/cozy-qt.ini` instead, and the editor's keys beside
   them in `DIR/cozy/keys`. The history is the terminal's

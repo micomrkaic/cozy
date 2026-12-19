@@ -1,5 +1,70 @@
 # Cozy changelog
 
+## 0.2.18 — Preferences
+
+The last of the four things the owner asked for on 2026-12-19: "(2) a
+preference editor". Design entry 61.
+
+### Added
+- **File, Preferences (Ctrl+,).** Three pages. Look: the theme, the
+  fixed-width font and its size, the cover at start. Editor: the key
+  map, a step of indent, line numbers, opening the files that were open.
+  Window: a layout to put on. Apply, OK, Cancel and Restore Defaults.
+  Each value goes through the item a menu already had for it, so the
+  dialog and the menus cannot disagree, and all of it is kept for the
+  next session in the file the dialog names.
+- **Three things that had no setting**, since a preferences dialog
+  with only what the menus already did would have been a second way to
+  do the same: a step of indent in the editor (1 to 8 spaces; it was
+  four), whether its lines are numbered, and whether the files that
+  were open are opened again.
+
+### Changed
+- Nothing that was there behaves differently: the menus' items are
+  where they were, and a settings file of 0.2.17 reads as it did.
+
+### Not done
+- Colours one by one, the keys to the panes, and single editor keys
+  are not in the dialog (the last are in Editor, Keys, and the dialog
+  says so). Cancel does not undo what Apply did.
+
+### Checked
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116; MANUAL.md 351 of 351 transcripts), `make refs`
+  22 of 22 agree, `make bench` 0 slower and 0 faster, `make test-asan`
+  clean (4116 inputs; kind sweep 141,125 expressions). WebAssembly suite
+  4103 of 4103.
+- The window's test: 26 lines, all pass. New in it: prefs.txt (102
+  checks: every field put on by Apply and by OK, Cancel, the defaults,
+  the one dialog, the ranges, a face the system does not call
+  fixed-width, the indent at a step of two typed, tabbed and on
+  selected lines, the numbers turned off alone), and four sessions that
+  keep settings: what was set is there and shown at the next start,
+  files are opened again only if asked, the defaults leave no font in
+  the file, and a settings file written by hand with an indent of 40 is
+  read as 8.
+- `make test-gui-tsan` with prefs.txt added to its sessions: no report
+  made by this repository's code.
+- Planted defects: 75, then 15 (design entry 61). First run: 68 caught,
+  7 passed: two in a workaround that was then replaced, one call that
+  did nothing, removed, four checks that could not fail, rewritten.
+  Second run: 14 caught and 1 passed (a face listed twice), which got a
+  check and was caught; five of the first run were caught again through
+  the whole of `bash tests/run_gui.sh`.
+- The dialog's three pages were looked at in pictures, in the Cozy
+  theme, on Linux.
+- Every log of the run (21) was searched for "warning": none.
+- Not reached by a test, and named in entry 61: which window is in front
+  when the dialog is asked for twice; a system font given in pixels; the
+  item's place in the application's menu on a Mac. Not seen: a Mac at
+  all. CI runs the window's test there with this pull request.
+- CI's Mac failed the first push on 1 check of 102: the script expected
+  every face in the box to be fixed-width when the dialog opens, and
+  that machine's own fixed-width face (American Typewriter, offscreen)
+  is not marked as one, so the box listed it as the face in use, which
+  is what the box is for. The expectation was this Linux's; the check
+  now allows the face in use and nothing else.
+
 ## 0.2.17 — keys to the panes, layouts, and the key map in the menu
 
 Three of the four things the owner asked for on 2026-12-19, after a day
