@@ -1803,3 +1803,34 @@ check on the how as well: here, that the list was not made again.
 (4) A core dump from a test run is a finding even if the next run
 passes: `coredumpctl list --since today` belongs after any run that
 failed and was run again, before it is called a fluke.
+
+### Trap: the test that killed the session (0.2.20)
+
+A test wanted a worker process to die, and had the worker start a shell
+that ran `kill -9 $PPID`. In a shell `$PPID` is whoever the parent is
+when the shell comes to read it. The program under test kills its other
+workers the moment one dies, so a shell could lose its parent before it
+had read the variable; it was then adopted, and on the owner's desktop
+the adopter is his session's manager, which he owns and can therefore
+kill. His session ended five times in one day, with everything he had
+open; the journal ties the last to the suite and the others fit. The
+suite was green in CI and in the sandbox throughout: there an orphan's
+adopter is init, which a test cannot signal. The symptoms were read as a display fault, a
+suspend fault and a memory fault, in that order, before anyone asked
+which process had been signalled and by what.
+
+Laws. (1) A test signals only a process it started itself and whose id
+it was handed by the call that started it. Never a process found by
+relation ("my parent", "the newest", a name): relations change under a
+test's feet. Where a relation is all there is, the test looks at what
+the process is before it signals it, and tests/run.sh refuses any other
+form. (2) A test suite is a program run on the owner's desktop, with
+the owner's rights. What it may do there is part of its design: no
+`kill` by pattern, no `rm` outside a directory it made, no writing
+under the home directory. CI running as another user in a container is
+not evidence about that machine. (3) When a machine misbehaves while
+this project's programs run on it, the first question is what those
+programs did, and it is answered from the record (which process died,
+of which signal, with which others), not from the nearest plausible
+component. Three hypotheses were offered here before one was tested.
+(4) A rate measured once is a rate on that machine in that minute.

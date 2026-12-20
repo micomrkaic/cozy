@@ -34,6 +34,19 @@ VMTEST="${VMTEST:-./vmtest}"
 [[ $ASAN == 1 ]] && VMTEST="${VMTEST_ASAN:-./vmtest-asan}"
 
 if [[ ! -x "$VMTEST" ]]; then echo "runner: $VMTEST not built" >&2; exit 2; fi
+
+# No input may signal a process it did not start. `kill $PPID` in a shell is "whoever my parent is now", and a
+# shell whose parent has just died is adopted: on a desktop, by the session's manager, which the user owns and
+# can kill. From 0.1.83 to 0.2.19 one input did exactly that and ended the owner's session, several times in
+# one day (PLAYBOOK, "the test that killed the session"). The one form allowed looks at what the parent is
+# before it signals it.
+GUARDED='case $(basename $(ps -o comm= -p $PPID)) in vmtest*|cozy*) kill -9 $PPID;; esac'
+unsafe=$(grep -n -E '(^|[^a-z])(kill|pkill|killall)([^a-z]|$)' tests/*.test | grep -v -E '^[^:]*:[0-9]*:(#|=>)' | grep -v -F "$GUARDED")
+if [[ -n "$unsafe" ]]; then
+  echo "runner: refused. These inputs send a signal, and not by the guarded form (tests/run.sh says why):" >&2
+  echo "$unsafe" | cut -c1-200 >&2
+  exit 2
+fi
 for src in *.c *.h; do
   [[ "$src" == repl.c || "$src" == main.c ]] && continue
   [[ -e "$src" && "$src" -nt "$VMTEST" ]] && { echo "runner: WARNING: $src is newer than $VMTEST (stale binary? run 'make test' / 'make test-asan')" >&2; break; }
