@@ -1,0 +1,290 @@
+# list.cz — lists: an ordered collection of values of any kind.
+#
+#   load("list")
+#   list.of(a, b, ...)      a list of the values given (up to eight)
+#   list.new()              the empty list
+#   list.from(A)            a list of the elements of an array
+#   list.push(L, x)         L with x added at the end
+#   list.get(L, i)          element i
+#   list.set(L, i, x)       L with element i replaced
+#   list.len(L)             how many elements
+#   list.cat(A, B)          the elements of A, then those of B
+#   list.pick(L, idx)       the elements at positions idx, or where a mask is true
+#   list.map(f, L)          a list of f(element); L may be an array
+#   list.filter(p, L)       the elements for which p is true
+#   list.fold(f, init, L)   f(...f(f(init, e1), e2)..., en)
+#   list.sortby(key, L)     the elements in the order of key(element)
+#   list.array(L)           the elements as an array, each a row of it
+#   list.is(x)              is x a list
+#   list.view(L)            print it, an element to a line
+#
+# An array holds numbers, strings, dates and Bools, all of one kind and one
+# shape. A list holds anything: records (fitted models, the results of a
+# simulation), functions, matrices of different sizes, other lists. It is a
+# container and nothing else: there is no arithmetic on a list, no builtin
+# takes one, and a list is never the answer of a builtin. What you do with a
+# list is put values in, take them out, and go through them.
+#
+# There is no list kind (design entries 6 and 62). A list is a record, made
+# of what the language already has, and it prints as one; list.view shows it
+# as a list. Like every value it does not change: push, set and the rest
+# return a new list and leave the old one as it was.
+#
+# What it costs (measured, 0.2.21): the elements are kept in blocks of 64, so
+# adding one copies a block and a table of blocks, not the list. Ten
+# thousand pushes take 0.07 s and a hundred thousand 3 s; map, from, pick and
+# filter build a list of a hundred thousand in under a second, and reading
+# all of its elements takes 0.3 s. Beyond that the table of blocks is what
+# is copied: a million elements take half a minute by map, and by pushes
+# far longer. A list is for thousands of things, not for millions of numbers:
+# those belong in an array.
+
+# internal: how many elements to a block.
+let list_C = 64
+# internal: what list.of's unused arguments hold.
+let list_none = "<list.cz: no argument>"
+
+# list.is(x): whether x is a list made by this package.
+# e.g. list.is(list.of(1, 2))                    %= true
+# e.g. list.is([1, 2])                           %= false
+# e.g. list.is({a = 1})                          %= false
+let list_is = fn x -> kind(x) == "Record" && any(fields(x) == "list_n") && any(fields(x) == "blocks")
+
+# internal: refuse what is not a list, in the caller's name.
+let list_chk = fn L, who -> (
+    if !list_is(L) then error(who + ": expected a list (see list.of, list.new, list.from), got " + kind(L)) end;
+    true)
+
+# internal: the list of n elements whose element i is g(i). Built a block at
+# a time, so that the table of blocks is copied once a block and not once an
+# element.
+let list_build = fn n, g -> (
+    let blocks = {};
+    let k = 0;
+    let i = 0;
+    while i < n do (
+        let b = {};
+        let j = 0;
+        while j < list_C && i < n do (
+            i = i + 1; j = j + 1;
+            b = setfield(b, "e" + str(j), g(i))
+        ) end;
+        k = k + 1;
+        blocks = setfield(blocks, "b" + str(k), b)
+    ) end;
+    {list_n = n, blocks = blocks})
+
+# internal: element i of a list known to have one. The names of a block and
+# of a place in it are made of whole numbers (Int): str() writes a Float as
+# the session's format says, and a name must not change with the format.
+let list_at = fn L, at -> (
+    let i = int(at);
+    let k = int(floor((i - 1) / list_C)) + 1;
+    getfield(getfield(L.blocks, "b" + str(k)), "e" + str(i - (k - 1) * list_C)))
+
+# internal: L with element i set to x; i may be one past the end.
+let list_put = fn L, at, x -> (
+    let i = int(at);
+    let k = int(floor((i - 1) / list_C)) + 1;
+    let j = i - (k - 1) * list_C;
+    let name = "b" + str(k);
+    let b = if j == 1 && i > L.list_n then {} else getfield(L.blocks, name) end;
+    {list_n = max(L.list_n, i), blocks = setfield(L.blocks, name, setfield(b, "e" + str(j), x))})
+
+# internal: refuse an index that is not a whole number from 1 to n.
+let list_idx = fn L, i, who -> (
+    if kind(i) != "Int" && kind(i) != "Float" then error(who + ": an index is a number, got " + kind(i)) end;
+    if !(i >= 1 && i <= L.list_n && i == floor(i)) then (
+        if L.list_n == 0 then error(who + ": the list is empty")
+        else error(who + ": index " + str(i) + " is not one of 1 to " + str(L.list_n)) end
+    ) end;
+    true)
+
+# list.new(): the empty list, to push onto.
+# e.g. list.len(list.new())                      %= 0
+# e.g. list.len(list.push(list.new(), "a"))      %= 1
+let list_new = fn -> {list_n = 0, blocks = {}}
+
+# list.len(L): the number of elements.
+# e.g. list.len(list.of(1, "two", [3, 3, 3]))    %= 3
+let list_len = fn L -> (list_chk(L, "list.len"); L.list_n)
+
+# list.push(L, x): a list with the elements of L and then x.
+# L itself is as it was: write L = list.push(L, x) to grow a list in a loop.
+# e.g. list.len(list.push(list.of(1, 2), {a = 3}))            %= 3
+# e.g. list.get(list.push(list.of(1, 2), {a = 3}), 3).a       %= 3
+let list_push = fn L, x -> (list_chk(L, "list.push"); list_put(L, L.list_n + 1, x))
+
+# list.get(L, i): element i, counted from 1.
+# e.g. list.get(list.of(10, "b", {c = 3}), 2)    %= "b"
+# e.g. list.get(list.of(10, "b", {c = 3}), 3).c  %= 3
+# e.g. list.get(list.of(sin, cos), 2)(0)         %= 1
+let list_get = fn L, i -> (list_chk(L, "list.get"); list_idx(L, i, "list.get"); list_at(L, i))
+
+# list.set(L, i, x): a list like L with element i replaced by x.
+# To add an element use list.push; i must be a place the list has.
+# e.g. list.get(list.set(list.of(1, 2, 3), 2, "two"), 2)      %= "two"
+# e.g. list.len(list.set(list.of(1, 2, 3), 2, "two"))         %= 3
+let list_set = fn L, i, x -> (list_chk(L, "list.set"); list_idx(L, i, "list.set"); list_put(L, i, x))
+
+# list.of(a, b, ...): a list of the values given, in that order.
+# From none to eight of them. For more, push, or list.cat two lists.
+# e.g. list.len(list.of())                       %= 0
+# e.g. list.len(list.of({a = 1}, {a = 2}))       %= 2
+# e.g. list.get(list.of([1, 2; 3, 4], "x"), 1)   %= [1, 2; 3, 4]
+let list_of = fn a = list_none, b = list_none, c = list_none, d = list_none, e = list_none, f = list_none, g = list_none, h = list_none -> (
+    let given = fn x -> !(kind(x) == "String" && x == list_none);
+    let L = list_new();
+    if given(a) then (L = list_put(L, 1, a)) end;
+    if given(b) then (L = list_put(L, 2, b)) end;
+    if given(c) then (L = list_put(L, 3, c)) end;
+    if given(d) then (L = list_put(L, 4, d)) end;
+    if given(e) then (L = list_put(L, 5, e)) end;
+    if given(f) then (L = list_put(L, 6, f)) end;
+    if given(g) then (L = list_put(L, 7, g)) end;
+    if given(h) then (L = list_put(L, 8, h)) end;
+    L)
+
+# list.from(A): a list of the elements of the array A.
+# In the order A[1], A[2], ... (along the rows of a matrix). A number or a
+# string alone is a list of one. A list is returned as it is.
+# e.g. list.len(list.from([10, 20, 30]))         %= 3
+# e.g. list.get(list.from(["a", "b"]), 2)        %= "b"
+# e.g. list.len(list.from(7))                    %= 1
+let list_from = fn A -> (
+    if list_is(A) then A
+    else (
+        if kind(A) == "Record" || kind(A) == "Closure" || kind(A) == "Builtin" then
+            error("list.from: expected an array, got " + kind(A) + " (list.of makes a list of one value)") end;
+        if kind(A) == "Array" then list_build(numel(A), fn i -> A[i]) else list_build(1, fn i -> A) end
+    ) end)
+
+# list.cat(A, B): a list of the elements of A followed by those of B.
+# e.g. list.len(list.cat(list.of(1, 2), list.of("c")))        %= 3
+# e.g. list.get(list.cat(list.of(1, 2), list.of("c")), 3)     %= "c"
+let list_cat = fn A, B -> (
+    list_chk(A, "list.cat"); list_chk(B, "list.cat");
+    let na = A.list_n;
+    list_build(na + B.list_n, fn i -> if i <= na then list_at(A, i) else list_at(B, i - na) end))
+
+# list.pick(L, idx): the elements at the positions idx, or where a mask is true.
+# The positions are taken in the order idx gives them, and one may come
+# twice. A mask must be as long as the list. The answer is a list.
+# e.g. list.array(list.pick(list.of(10, 20, 30, 40), [4, 1]))'              %= [40, 10]
+# e.g. list.array(list.pick(list.of(10, 20, 30, 40), 2:3))'                 %= [20, 30]
+# e.g. list.array(list.pick(list.of(10, 20, 30), [true, false, true]))'     %= [10, 30]
+# e.g. list.get(list.pick(list.of(10, 20, 30), 3), 1)                       %= 30
+let list_pick = fn L, idx -> (
+    list_chk(L, "list.pick");
+    if kind(idx) == "Bool" || (kind(idx) == "Array" && elt(idx) == "Bool") then (
+        if numel(idx) != L.list_n then
+            error("list.pick: the mask has " + str(numel(idx)) + " elements and the list " + str(L.list_n)) end;
+        let at = find(idx);
+        list_build(numel(at), fn i -> list_at(L, at[i]))
+    ) else (
+        if kind(idx) != "Array" && kind(idx) != "Int" && kind(idx) != "Float" then
+            error("list.pick: positions are numbers, or a mask; got " + kind(idx)) end;
+        let at = if kind(idx) == "Array" then idx else [idx] end;
+        let n = numel(at);
+        for i = 1:n do list_idx(L, at[i], "list.pick") end;
+        list_build(n, fn i -> list_at(L, at[i]))
+    ) end)
+
+# list.map(f, L): a list of f(element) for each element of L, in order.
+# L may also be an array: then f is called on each of its elements, and what
+# it returns can be anything, which the builtin map does not allow (a
+# record for each element, say).
+# e.g. list.array(list.map(fn r -> r.a * 2, list.of({a = 1}, {a = 5})))'    %= [2, 10]
+# e.g. list.get(list.map(fn k -> {k = k, sq = k^2}, [1, 2, 3]), 3).sq       %= 9
+# e.g. list.len(list.map(fn x -> x, list.new()))                            %= 0
+let list_map = fn f, L -> (
+    if list_is(L) then list_build(L.list_n, fn i -> f(list_at(L, i)))
+    else (
+        let A = list_from(L);
+        list_build(A.list_n, fn i -> f(list_at(A, i)))
+    ) end)
+
+# list.filter(p, L): the elements of L for which p(element) is true.
+# A list, in their order. p must answer true or false.
+# e.g. list.len(list.filter(fn r -> r.ok, list.of({ok = true}, {ok = false}, {ok = true})))   %= 2
+# e.g. list.array(list.filter(fn x -> x > 1, list.of(1, 2, 3)))'                              %= [2, 3]
+let list_filter = fn p, L -> (
+    list_chk(L, "list.filter");
+    let n = L.list_n;
+    let keep = zeros(1, n);
+    for i = 1:n do (
+        let t = p(list_at(L, i));
+        if kind(t) != "Bool" then error("list.filter: the test must answer true or false; for element " + str(i) + " it gave " + kind(t)) end;
+        if t then (keep[i] = 1) end
+    ) end;
+    let at = find(keep > 0);
+    list_build(numel(at), fn i -> list_at(L, at[i])))
+
+# list.fold(f, init, L): f(f(f(init, e1), e2), e3) ..., in order.
+# One value made of all the elements. An empty list gives init.
+# e.g. list.fold(fn acc, r -> acc + r.n, 0, list.of({n = 1}, {n = 2}, {n = 4}))   %= 7
+# e.g. list.fold(fn acc, s -> acc + s, "", list.of("a", "b", "c"))                %= "abc"
+# e.g. list.fold(fn acc, x -> acc + x, 10, list.new())                            %= 10
+let list_fold = fn f, init, L -> (
+    list_chk(L, "list.fold");
+    let acc = init;
+    for i = 1:L.list_n do acc = f(acc, list_at(L, i)) end;
+    acc)
+
+# list.array(L): the elements as an array, each a row of it.
+# Numbers or strings give a column, rows of equal length a matrix. What an
+# array cannot hold (a record, a function, a list) is refused by name.
+# e.g. list.array(list.of(1, 2, 3))'                          %= [1, 2, 3]
+# e.g. list.array(list.of([1, 2], [3, 4]))                    %= [1, 2; 3, 4]
+# e.g. list.array(list.of("a", "b"))'                         %= ["a", "b"]
+# e.g. numel(list.array(list.new()))                          %= 0
+let list_array = fn L -> (
+    list_chk(L, "list.array");
+    let n = L.list_n;
+    for i = 1:n do (
+        let e = list_at(L, i);
+        let kd = if list_is(e) then "list" else kind(e) end;
+        if kd == "list" || kd == "Record" || kd == "Closure" || kd == "Builtin" then
+            error("list.array: element " + str(i) + " is a " + kd + ", which an array cannot hold (list.map can take a number or a string out of each element first)") end
+    ) end;
+    map(fn i -> list_at(L, i), [1:n]'))
+
+# list.sortby(key, L): the elements of L in the order of key(element).
+# Smallest first; key gives a number or a string for each. Elements with
+# equal keys keep their order. A third argument "desc" gives largest first.
+# e.g. list.get(list.sortby(fn r -> r.aic, list.of({m = "a", aic = 12}, {m = "b", aic = 7})), 1).m           %= "b"
+# e.g. list.get(list.sortby(fn r -> r.aic, list.of({m = "a", aic = 12}, {m = "b", aic = 7}), "desc"), 1).m   %= "a"
+# e.g. list.array(list.sortby(fn s -> s, list.of("pear", "apple", "fig")))'                                  %= ["apple", "fig", "pear"]
+let list_sortby = fn key, L, dir = "asc" -> (
+    list_chk(L, "list.sortby");
+    if dir != "asc" && dir != "desc" then error("list.sortby: the direction is \"asc\" or \"desc\"") end;
+    let n = L.list_n;
+    let keys = map(fn i -> (
+        let v = key(list_at(L, i));
+        if numel(v) != 1 || kind(v) == "Record" || kind(v) == "Closure" || kind(v) == "Builtin" then
+            error("list.sortby: the key of element " + str(i) + " is not one number or one string") end;
+        v), [1:n]');
+    let at = if dir == "desc" then order(keys, "desc") else order(keys) end;
+    list_build(n, fn i -> list_at(L, at[i])))
+
+# list.view(L): print the list, an element to a line, numbered.
+# A list inside it is shown by its length. Returns the number of elements.
+# (Typed by itself a list prints as the record it is made of.)
+# e.g. list.view(list.of(1, "b"))                %= 2
+let list_view = fn L -> (
+    list_chk(L, "list.view");
+    let n = L.list_n;
+    print("{}", "list of " + str(n));
+    for i = 1:n do (
+        let e = list_at(L, i);
+        if list_is(e) then print("  {}: list of {}", i, e.list_n)
+        else (if kind(e) == "String" then print("  {}: \"{}\"", i, e) else print("  {}: {}", i, e) end) end
+    ) end;
+    n)
+
+let list = {of = list_of, new = list_new, from = list_from, push = list_push, get = list_get, set = list_set,
+            len = list_len, cat = list_cat, pick = list_pick, map = list_map, filter = list_filter,
+            fold = list_fold, sortby = list_sortby, array = list_array, is = list_is, view = list_view}
+
+# What the workspace gets: one name. The list_ names stay in the package.
+export("list")

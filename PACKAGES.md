@@ -6,7 +6,7 @@
 polynomials, finance, a solar almanac, structured random matrices,
 physical constants, scatter plots,
 symbolic differentiation, time series, DSGE models, nowcasting, FRED data, systems of equations,
-differential equations, tables, estimation with standard errors, and a guided tour — all written in Cozy itself.*
+differential equations, tables, estimation with standard errors, lists, and a guided tour — all written in Cozy itself.*
 
 A package is a file of `let` definitions; `load("packages/name.cz")` runs it
 in the current session and its bindings persist. Records of closures act as
@@ -1977,6 +1977,122 @@ number agrees to 1e-10 or better.
 | `mle(f, x0[, opts])` | `mle(fn th -> norm.logpdf(y, th[1], exp(th[2])), [0.0; 0.0]).b'` | `[3.9500, 0.93430]` |
 | `wald(r, R[, q])` | `wald(ols(y, X), [0, 1], 1).p` | `0.80042` |
 | `delta(r, g)` | `delta(ols(y, X), fn b -> b[1] / b[2]).se` | `[0.46035]` |
+
+## 21. list.cz — lists: a collection of anything
+
+An array holds numbers, strings, dates and Bools, all of one kind and one
+shape. A **list** holds anything, in order: records, functions, matrices
+of different sizes, other lists. It is what you want for the fits of five
+models, the results of a thousand simulation runs, or a handful of
+functions to try in turn, which until now meant a record with fields
+called `m1`, `m2`, `m3`.
+
+```
+cozy> load("packages/list.cz")
+cozy> let L = list.of("a string", [1, 2, 3], sin, {deg = 1});
+cozy> list.len(L)
+4
+cozy> list.view(L)
+list of 4
+  1: "a string"
+  2: [1, 2, 3]
+  3: <builtin sin>
+  4: {deg = 1}
+4
+cozy> list.get(L, 3)(0)
+0
+cozy> list.view(list.of(list.of(1, 2, 3), 2.5))
+list of 2
+  1: list of 3
+  2: 2.5
+2
+```
+
+The builtin `map` returns an array, so its function must return a number,
+a string or a row for each element. `list.map` returns a list, so its
+function may return anything, and it takes an array as well as a list.
+Here it fits a line, a parabola and a cubic and keeps each fit whole:
+
+```
+cozy> load("packages/list.cz"); format(4)
+cozy> let x = [0; 1; 2; 3; 4; 5]; let y = [1.1; 1.9; 3.2; 3.9; 5.1; 5.8];
+cozy> let fit = fn d -> (let X = map(fn t -> t .^ [0:d], x); let b = X \ y; {deg = d, b = b, sse = sum((y - X * b) .^ 2)})
+cozy> let fits = list.map(fit, [1, 2, 3]);
+cozy> list.get(fits, 1)
+{deg = 1, b = [1.086; 0.9657], sse = 0.09943}
+cozy> list.array(list.map(fn f -> f.sse, fits))'
+[0.09943, 0.08979, 0.07373]
+cozy> list.get(list.sortby(fn f -> f.sse + 0.05 * f.deg, fits), 1).deg
+1
+```
+
+`list.array` goes the other way, for elements an array can hold: each
+becomes a row. `list.sortby` orders by a key you compute, here the error
+with a charge for each coefficient, and the line wins.
+
+A list does not change. `list.push(L, x)` returns a longer list and leaves
+`L` as it was, so a list grows in a loop by assigning the result back:
+
+```
+cozy> load("packages/list.cz"); format(4)
+cozy> let runs = list.new();
+cozy> for s = 1:5 do (rng(s); let z = randn(200, 1); runs = list.push(runs, {seed = s, m = mean(z), top = max(abs(z))})) end
+cozy> list.array(list.map(fn r -> r.top, runs))'
+[2.834, 2.944, 2.576, 2.764, 2.986]
+cozy> list.array(list.map(fn r -> r.seed, list.filter(fn r -> r.top > 2.9, runs)))'
+[2, 5]
+cozy> list.fold(fn acc, r -> acc + r.m, 0, runs) / list.len(runs)
+-0.04133
+```
+
+**What a list is not.** It is a container and nothing else. There is no
+arithmetic on a list, no builtin takes one, and none returns one: `sum`,
+`sort` and the rest are for arrays, and `list.array` is the way across.
+That is deliberate (design entries 6 and 62). A language where every
+function must ask "array or list?" is the one Cozy declined to be, so
+lists are kept to their own sixteen functions, all under the one name
+`list`. Columns of equal length are a table (section 18), not a list of
+rows; a million numbers are an array.
+
+**What a list is.** A record, made of what the language already has;
+there is no list kind. So a list typed at the prompt prints as that
+record (`list.view` shows it as a list), `kind` says `"Record"`, and `who`
+lists it as one. It also means a list can go wherever a record can: into
+a field, into `save`, into another list.
+
+```
+cozy> load("packages/list.cz")
+cozy> list.of(1, "a")
+{list_n = 2, blocks = {b1 = {e1 = 1, e2 = "a"}}}
+```
+
+**What it costs.** Elements are kept in blocks of 64, so adding one copies
+a block and a table of blocks, not the list: ten thousand pushes take
+0.07 s, a hundred thousand 3 s. `list.map`, `list.from`, `list.pick` and
+`list.filter` build a list of a hundred thousand in under a second. Past
+that it slows quickly (a million elements take half a minute by
+`list.map`): a list is for thousands of things. `pmap` cannot return a
+record, so there is no `list.pmap`; run `pmap` for the numbers and build
+the list from them.
+
+| Function | Worked example | Result |
+|---|---|---|
+| `list.of(a, b, ...)` | `list.len(list.of(1, "two", [3, 3], sin))` | `4` |
+| `list.new()` | `list.len(list.new())` | `0` |
+| `list.from(A)` | `list.get(list.from([10, 20, 30]), 2)` | `20` |
+| `list.push(L, x)` | `list.len(list.push(L, {m = "d", aic = 8}))` | `4` |
+| `list.get(L, i)` | `list.get(L, 2)` | `{m = "b", aic = 7}` |
+| `list.set(L, i, x)` | `list.get(list.set(L, 2, "gone"), 2)` | `"gone"` |
+| `list.len(L)` | `list.len(L)` | `3` |
+| `list.cat(A, B)` | `list.len(list.cat(L, L))` | `6` |
+| `list.pick(L, idx)` | `list.get(list.pick(L, [3, 1]), 1).m` | `"c"` |
+| `list.map(f, L)` | `list.get(list.map(fn k -> {k = k, sq = k^2}, [1, 2, 3]), 3)` | `{k = 3, sq = 9}` |
+| `list.filter(p, L)` | `list.len(list.filter(fn r -> r.aic < 10, L))` | `2` |
+| `list.fold(f, init, L)` | `list.fold(fn acc, r -> acc + r.aic, 0, L)` | `28` |
+| `list.sortby(key, L[, "desc"])` | `list.get(list.sortby(fn r -> r.aic, L), 1).m` | `"b"` |
+| `list.array(L)` | `list.array(list.map(fn r -> r.aic, L))'` | `[12, 7, 9]` |
+| `list.is(x)` | `[list.is(L), list.is([1, 2])]` | `[true, false]` |
+| `list.view(L)` | `list.view(list.of(1, "b"))` | `2` |
 
 ## Writing your own
 

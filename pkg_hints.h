@@ -107,6 +107,7 @@ static const struct { const char *name, *pkg; } pkg_hints[] = {
     { "dow", "packages/finance.cz" },
     { "days360", "packages/finance.cz" },
     { "fred", "packages/fred.cz" },
+    { "list", "packages/list.cz" },
     { "nowcast", "packages/nowcast.cz" },
     { "ode45", "packages/ode.cz" },
     { "ode23s", "packages/ode.cz" },

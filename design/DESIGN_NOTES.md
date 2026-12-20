@@ -3820,3 +3820,85 @@ as rewritten, and five of the first run again through the whole of
 `bash tests/run_gui.sh`: 14 caught, the five on the lines that caught
 them before, and one passed, a face listed twice in the box. It got a
 check and was caught.
+
+## 62. Lists, as a package — SHIPPED 0.2.21
+
+ASKED (2026-12-19): "do you think that adding lists as a data type to
+cozy would make sense". RULED the same day, on the answer below: "yes,
+list.cz package is a very good idea and we can keep the core language
+intact. build it."
+WHAT ENTRY 6 SAID, AND WHAT HAS CHANGED. Entry 6 rejected lists as
+Octave's cell array: a second array that holds anything, after which
+every function answers "array or list?" for ever. It set a condition for
+reopening: a friction transcript that records plus reflection cannot
+serve. The repository has them. fred.cz keeps its series in a record
+with fields "s" + str(i), because they differ in length; tutor.cz keeps
+its lessons the same way; and KNOWN_LIMITATIONS says that `[{a = 1},
+{a = 2}]` is refused and that `map` cannot return a record for each
+element. Records DO serve, and both times by the same trick of numbered
+fields, which is the transcript: the same lines written in two packages
+are a missing function, not a missing kind.
+DECISIONS.
+- A CONTAINER, AND NOT AN ARRAY. What was wrong with the cell array was
+  never that it held anything; it was that it sat where arrays sit.
+  So a list has no arithmetic, no builtin takes one, and none returns
+  one. The crossing is explicit in both directions: `list.from(A)` and
+  `list.array(L)`. This is the tensor's rule (entry 6, "a deliberately
+  minimal algebra") applied to a second thing.
+- A PACKAGE FIRST ("desugar first; opcodes are earned", the charter's
+  fourth rule). A list is a record of records, built with `setfield`
+  and read with `getfield`. Nothing in the language changed, so nothing
+  in the language can have been broken, and the interface can be used
+  and found wrong before a kind is cut to fit it.
+- ONE NAME IN THE WORKSPACE. `list.map`, not `lmap`: sixteen functions
+  whose natural names are `map`, `filter`, `get` and `len` would
+  otherwise cover builtins or need prefixes.
+- `list.map` TAKES AN ARRAY, AND THE BUILTIN `map` STAYS AS IT IS. The
+  pressure point was `map` returning records. Letting `map` return a
+  list when its function returns a record would have been the split
+  entry 6 feared, entering by the most-used function in the language.
+  So the caller says which he wants by which `map` he calls.
+- VALUES, NOT PLACES. `list.push(L, x)` returns a list. Records do not
+  change, so a list cannot, and a list handed to a function is safe
+  from it.
+- BLOCKS OF 64. A flat record is copied whole by every `setfield`: 16,000
+  pushes took 3.9 s. In blocks, a push copies one block and the table of
+  blocks: 10,000 pushes 0.07 s, 100,000 in 3 s. The size is a guess that
+  measured well; nothing depends on it but speed.
+- INDICES ARE MADE INT BEFORE THEY BECOME NAMES. `str` of a Float follows
+  `format`; a name must not (found by the chapter's transcript: a list
+  made under `format(4)` had blocks called "b1.000").
+- `list.of` TAKES UP TO EIGHT, by eight default arguments and a private
+  string that means "not given". The language has no variable number of
+  arguments, and a literal syntax for lists would be the core change
+  this entry exists to avoid.
+CONSIDERED.
+- A list kind now. It would be a vector of values: constant-time
+  reading, a literal, printing as a list, `pmap` able to return one. It
+  costs what the tensor cost (0.1.84): printing, `who`, `save`,
+  equality, the kind sweep over every builtin, `pmap`'s wire, the
+  browser, the books. Not before the package has been used.
+- Flat names (`lpush`, `lget`). Rejected above.
+- Rewriting fred.cz and tutor.cz onto it. tutor.cz is not a package and
+  runs in the workspace; a nested load would put `list` there for every
+  learner. Left as they are, and listed.
+NOT BUILT, with triggers.
+- THE KIND. TRIGGER: lists of more than a hundred thousand elements in
+  real use, or `pmap` over models, or the owner tiring of
+  `{list_n = 3, blocks = ...}` at the prompt.
+- `list.pmap`. TRIGGER: the kind; `pmap`'s wire carries no record.
+- `list.equal`, `list.zip`, `list.find`, removal by position.
+  `list.pick` with a mask or positions covers the last two. TRIGGER:
+  the second time one is written by hand.
+PLANTED DEFECTS: 56 in the package, each run through the suite's
+own entries (tests/run.sh, tests/verify_pkgdocs.py, tests/run_manual.sh,
+stopping at the first that fails; 50 seconds a plant). Writing them
+showed four that nothing would have caught, and each got a test first:
+a record with one of a list's two fields taken for a list; a Float
+index under `format(4)`, in reading and in setting; and a list inside a
+list in `list.view`. First run: 54 caught, 2 passed, both a special
+case for the empty list (in `list.array` and `list.sortby`) that did
+nothing the general case does not do. They came out. Second run, the 6
+around that code: 5 caught, 1 passed, a key that is not one value
+(`list.sortby` with a key returning two numbers), which no input tried.
+It got one and was caught.

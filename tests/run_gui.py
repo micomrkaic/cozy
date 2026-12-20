@@ -389,11 +389,11 @@ shutil.copy(QT, os.path.join(d, "prefix", "bin", "cozy-qt"))
 shutil.copytree(os.path.join(ROOT, "packages"), os.path.join(d, "prefix", "share", "cozy", "packages"))
 open(os.path.join(d, "prefix", "share", "cozy", "packages", "broken.cz"), "w").write("# broken.cz \u2014 a package that does not load.\nlet x = (\n")
 inst = os.path.join(d, "installed.txt")
-open(inst, "w").write("#! pkgcount 22 22\n#! pkglabel dist ../share/cozy/packages/dist.cz\n"
+open(inst, "w").write("#! pkgcount 23 23\n#! pkglabel dist ../share/cozy/packages/dist.cz\n"
                       "#! pkgabout dist probability distributions and MCMC for Cozy\n#! pkgabout broken a package that does not load\n#! pkgabout ts time-series tools for dated (and plain) columns\n"
                       "#! pkgclick dist\n#! console cozy> load(\"dist\")\n#! pkg dist yes 17\n"
                       "#! pkgclick dist\n#! console cozy> clear(\"../share/cozy/packages/dist.cz\")\n#! pkg dist no\n"
-                      "#! pkgclick broken\n#! console cozy> load(\"broken\")\n#! pkg broken no\n#! pkgnote 22 packages, 0 loaded\n")
+                      "#! pkgclick broken\n#! console cozy> load(\"broken\")\n#! pkg broken no\n#! pkgnote 23 packages, 0 loaded\n")
 verdict, _, _ = window(inst, d, h, qt=os.path.join(d, "prefix", "bin", "cozy-qt"))
 print(f"gui: installed packages: unloaded by their installed label; a package that does not load leaves its box empty ({verdict or 'no verdict'})")
 if not failures: shutil.rmtree(d, ignore_errors=True)

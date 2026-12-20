@@ -184,6 +184,24 @@ SPECS = {
     ("wald(r, R[, q])",        "wald(ols(y, X), [0, 1], 1).p"),
     ("delta(r, g)",            "delta(ols(y, X), fn b -> b[1] / b[2]).se"),
   ]),
+  "list": ("load(\"packages/list.cz\"); let L = list.of({m = \"a\", aic = 12}, {m = \"b\", aic = 7}, {m = \"c\", aic = 9})", [
+    ("list.of(a, b, ...)",      "list.len(list.of(1, \"two\", [3, 3], sin))"),
+    ("list.new()",              "list.len(list.new())"),
+    ("list.from(A)",            "list.get(list.from([10, 20, 30]), 2)"),
+    ("list.push(L, x)",         "list.len(list.push(L, {m = \"d\", aic = 8}))"),
+    ("list.get(L, i)",          "list.get(L, 2)"),
+    ("list.set(L, i, x)",       "list.get(list.set(L, 2, \"gone\"), 2)"),
+    ("list.len(L)",             "list.len(L)"),
+    ("list.cat(A, B)",          "list.len(list.cat(L, L))"),
+    ("list.pick(L, idx)",       "list.get(list.pick(L, [3, 1]), 1).m"),
+    ("list.map(f, L)",          "list.get(list.map(fn k -> {k = k, sq = k^2}, [1, 2, 3]), 3)"),
+    ("list.filter(p, L)",       "list.len(list.filter(fn r -> r.aic < 10, L))"),
+    ("list.fold(f, init, L)",   "list.fold(fn acc, r -> acc + r.aic, 0, L)"),
+    ("list.sortby(key, L[, \"desc\"])", "list.get(list.sortby(fn r -> r.aic, L), 1).m"),
+    ("list.array(L)",           "list.array(list.map(fn r -> r.aic, L))'"),
+    ("list.is(x)",              "[list.is(L), list.is([1, 2])]"),
+    ("list.view(L)",            "list.view(list.of(1, \"b\"))"),
+  ]),
 }
 
 def esc(t): return t.replace("|", "\\|")
