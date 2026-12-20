@@ -598,6 +598,35 @@ compiled.
   reads one; the file is the list.
 - **dist's `norm` record still covers the builtin `norm` in the workspace**
   after `load("dist")`. Inside other packages the builtin is the builtin.
+- **A list is a package and a record, not a kind** (list.cz, 0.2.21,
+  design entry 62). What follows from that:
+  - *It prints, and is listed, as the record it is.* A list typed at the
+    prompt shows `{list_n = 2, blocks = {...}}`; `who` says "record (2
+    fields)"; `kind` says "Record". `list.view` shows it as a list. The
+    Data pane of the window shows its two fields, not its elements.
+  - *Any record with the fields `list_n` and `blocks` is taken for one.*
+    `list.is` looks for those two names and no further.
+  - *No builtin knows it.* `sum`, `sort`, `map` and indexing with `L[i]`
+    refuse a list, as they refuse any record; it is `list.get` and
+    `list.map`. `numel(L)` does not refuse: it answers 1, a record being
+    one value, where `list.len(L)` was meant. A loop over a list is
+    `for i = 1:list.len(L)`. No builtin returns a list either.
+  - *`pmap` cannot return a record*, so not a list, and there is no
+    `list.pmap`.
+  - *`list.of` takes at most eight values.* A function here has a fixed
+    number of arguments; more are pushed, or two lists joined. One
+    string, the one the package uses to mean "no argument", cannot be
+    given to `list.of` (it can be pushed).
+  - *It is for thousands of elements.* Blocks of 64: a hundred thousand
+    pushes take 3 s and a hundred thousand elements built by `list.map`
+    under a second, but a million take half a minute by `list.map` and
+    far longer by pushes, and reading element i searches a table of
+    n / 64 names. A core kind would be a vector of values and none of
+    this.
+  - *Two lists are not compared.* `==` refuses records, so it refuses
+    lists; there is no `list.equal`.
+  - *`fred.cz` and `tutor.cz` still number their own fields* (`s1`, `s2`):
+    they were written before this and were not rewritten.
 
 ## Estimation (est.cz, 0.2.0; Stata's conventions from 0.2.1)
 
@@ -895,7 +924,8 @@ compiled.
   is no way to remove one), and a record can hold records. But an array
   holds numbers, strings, dates and Bools: `[{a = 1}, {a = 2}]` is refused,
   and `map` and `pmap` cannot return a record for each element. A list of
-  fitted models is a record with a field for each, or parallel arrays.
+  fitted models is `list.of(m1, m2)` from the list package (0.2.21, below),
+  which is itself a record; there is no list in the language.
 
 ## Sessions retain every line's parse arena — RESOLVED 0.0.38 (entry 11)
 

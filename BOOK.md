@@ -265,11 +265,11 @@ string functions ride the pipes like everything else:
 
 ```
 cozy> ls("packages")
-["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "est.cz"; "finance.cz"; "fred.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "table.cz"; "ts.cz"; "tutor.cz"]
+["astro.cz"; "autodiff.cz"; "demo.cz"; "dist.cz"; "dsge.cz"; "est.cz"; "finance.cz"; "fred.cz"; "list.cz"; "nowcast.cz"; "ode.cz"; "optim.cz"; "phys.cz"; "poly.cz"; "rmt.cz"; "scatter.cz"; "set.cz"; "sparselin.cz"; "symb.cz"; "table.cz"; "ts.cz"; "tutor.cz"]
 cozy> ans ~> (fn f -> endswith(f, ".cz")) |> all
 true
 cozy> ls("packages") ~> (fn f -> contains(f, "s")) |> sum
-11
+12
 ```
 
 **Discussion.** A directory listing maps under `~>` through `endswith`,

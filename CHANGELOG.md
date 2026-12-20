@@ -1,5 +1,80 @@
 # Cozy changelog
 
+## 0.2.21 — list.cz: a collection of anything
+
+The owner asked whether lists should be a data type. The answer given
+was yes for a container and no for what design entry 6 had rejected (a
+second kind of array that every function must then accept), with a
+package as the first step. His ruling, 2026-12-19: "list.cz package is a
+very good idea and we can keep the core language intact. build it."
+Design entry 62.
+
+### Added
+- **packages/list.cz.** A list holds any values in order: records,
+  functions, matrices of different sizes, other lists. Sixteen
+  functions, all under the one name `list`: `list.of`, `list.new`,
+  `list.from`, `list.push`, `list.get`, `list.set`, `list.len`,
+  `list.cat`, `list.pick`, `list.map`, `list.filter`, `list.fold`,
+  `list.sortby`, `list.array`, `list.is`, `list.view`.
+- **`list.map(f, xs)` takes an array as well as a list and returns a
+  list**, so `f` may return anything. That is the way to get a record
+  for each element, which the builtin `map` refuses.
+- A chapter in the Packages book (21), with transcripts that run; the
+  package in the browser build, in `packeur` and in the window's
+  Packages pane.
+
+### Not changed
+- **The language.** No new kind, no new syntax, no builtin touched. A
+  list is a record (`{list_n = n, blocks = {...}}`) and prints as one;
+  `list.view` shows it as a list.
+
+### Found while building it
+- A list made under one display format could not be read under another.
+  The first version named its blocks with `str(k)` of a number that was
+  a Float, and `str` writes a Float as `format` says: "b1" under the
+  default and "b1.000" under `format(4)`. Found by the chapter's own
+  transcript, which sets `format(4)`. The names are made of whole
+  numbers now, which `str` writes one way.
+- My comment said `list.from` reads a matrix down its columns. It reads
+  along the rows, as `A[k]` does; a test I wrote from the comment said
+  so.
+
+### Not done
+- A list kind in the core, `list.pmap`, comparing two lists, rewriting
+  `fred.cz` and `tutor.cz` (which number their own record fields) onto
+  it. KNOWN_LIMITATIONS.md, "Packages", has what follows from a list
+  being a record.
+
+### Checked
+- tests/128_list.test: 96 inputs. What goes in comes out for every kind
+  of value; indices at and around the blocks' edges (64, 65, 128, 129);
+  a list made under one `format` read under another; Float indices; the
+  refusals, word for word.
+- The package's 41 docstring examples run (`help(list.pick)` shows
+  them), and the chapter's transcripts in the Packages book.
+- Planted defects in the package, each through tests/run.sh, the
+  docstring check and the books' transcripts: 56, of which 54 caught
+  and 2 passed, both a special case for the empty list that did nothing
+  the general case does not; removed. Then 6 around that code: 5
+  caught, 1 passed (a sort key of two numbers, which no input tried);
+  it got an input and was caught. Four more inputs were written before
+  the first run, for defects the plan showed nothing would catch.
+- Measured, here, two cores: 10,000 pushes 0.07 s; 100,000 pushes 2.9 s;
+  `list.map` over 100,000 0.66 s, `list.filter` 0.43 s, `list.from` 0.21
+  s, `list.pick` 0.41 s; reading all 100,000 by `list.get` 0.29 s;
+  `list.map` over a million 27 s. A flat record, for comparison: 16,000
+  pushes 3.9 s.
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4212 of 4212; MANUAL.md 351 of 351, PACKAGES.md 390 of 390,
+  BOOK.md 438 of 438 transcripts), `make refs` 22 of 22 agree, `make
+  bench` 0 slower and 0 faster, `make test-asan` clean (4212 inputs).
+  WebAssembly suite 4199 of 4199, the list's inputs among them: the
+  package runs in the browser. The window's test (its Packages pane
+  now lists 22), `make test-gui-tsan` and `make test-gui-valgrind` pass.
+- Every log of the run (22) was searched for "warning": none.
+- Not checked: a list in real use. The interface is a first guess, and
+  the point of a package is that it can be found wrong cheaply.
+
 ## 0.2.20 — the test that killed the session
 
 The owner's X1 ended his session five times on 2026-12-19 (10:49,

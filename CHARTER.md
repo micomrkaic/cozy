@@ -207,6 +207,14 @@ don't see a way to switch between editor shortcuts inside the GUI".
 Layout, and Editor, Key map. (2) shipped at 0.2.18 (entry 61): File,
 Preferences. This list is done too.
 
+Asked 2026-12-19: "do you think that adding lists as a data type to cozy
+would make sense". Answered yes for a container and no for a second kind
+of array, with a package offered as the first step, and ruled the same
+day: "list.cz package is a very good idea and we can keep the core
+language intact. build it." Shipped at 0.2.21 (entry 62): sixteen
+functions under the name `list`, over records. A list kind in the core
+waits on what the package shows.
+
 Beyond those, nothing is in hand: the next task is the owner's to name. What is parked,
 and on what trigger, is in design/DESIGN_NOTES.md; what is missing is in
 KNOWN_LIMITATIONS.md.
