@@ -264,7 +264,10 @@ vmtest-asan: $(ASAN_O) $(LINK_STAMP)
 
 # Regression suite: golden-output tests in tests/*.test (see tests/run.sh),
 # plus bytecode-disassembly goldens in tests/dis/ (see tests/run_dis.sh).
+# (run_orphan.py first, in both suites: that no input can signal the session
+# it runs in is checked before any input is run; 0.2.20)
 test: vmtest $(BIN) $(QT_BIN)
+	@python3 tests/run_orphan.py
 	@bash tests/run.sh
 	@bash tests/run_dis.sh
 	@bash tests/run_manual.sh
@@ -322,6 +325,7 @@ bench-record: $(BIN)
 	@python3 tools/bench.py --record
 
 test-asan: vmtest-asan
+	@VMTEST=./vmtest-asan python3 tests/run_orphan.py
 	@bash tests/run.sh --asan
 	@VMTEST=./vmtest-asan bash tests/run_script.sh
 	@python3 tests/run_kinds.py

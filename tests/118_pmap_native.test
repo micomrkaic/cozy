@@ -15,9 +15,14 @@ tic(); let r = pmap(fn x -> ( system("sleep 0.4"); x ), [1, 2, 3, 4], 4); let t 
 tic(); let r = pmap(fn x -> ( system("sleep 0.4"); x ), [1, 2, 3, 4], 1); let t = toc(); [all(r == [1, 2, 3, 4]), t > 1.5]
 => [true, true]
 # --- a worker that dies is reported, and the others are not waited for ---
-pmap(fn x -> system("kill -9 $PPID"), [1, 2])
+# The worker is killed by a shell it started, which names it as $PPID. That is "whoever my parent is NOW": pmap
+# kills the other workers the moment one dies, a shell whose worker has just been killed is adopted, and on a
+# desktop the adopter is the session's own manager. Until 0.2.20 these two lines read `kill -9 $PPID` and logged
+# the owner out. The shell now kills its parent only if that parent is a Cozy binary; tests/run.sh refuses any
+# other form, and tests/run_orphan.py runs these shells under a parent that is not one.
+pmap(fn x -> system("case $(basename $(ps -o comm= -p $PPID)) in vmtest*|cozy*) kill -9 $PPID;; esac"), [1, 2])
 => !pmap: a worker process was killed (signal 9) before it finished
-tic(); let r = try(fn -> pmap(fn x -> if x == 1 then system("kill -9 $PPID") else system("sleep 3") end, [1, 2], 2)); let t = toc(); r.error + (if t < 2 then " (not waited for)" else " (WAITED)" end)
+tic(); let r = try(fn -> pmap(fn x -> if x == 1 then system("case $(basename $(ps -o comm= -p $PPID)) in vmtest*|cozy*) kill -9 $PPID;; esac") else system("sleep 3") end, [1, 2], 2)); let t = toc(); r.error + (if t < 2 then " (not waited for)" else " (WAITED)" end)
 => "pmap: a worker process was killed (signal 9) before it finished (not waited for)"
 # a raise stops the workers that are past it: the three-second call is not waited for
 tic(); let r = try(fn -> pmap(fn x -> if x == 1 then error("first") else system("sleep 3") end, [1, 2], 2)); let t = toc(); r.error + (if t < 2 then " (not waited for)" else " (WAITED)" end)

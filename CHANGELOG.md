@@ -1,5 +1,84 @@
 # Cozy changelog
 
+## 0.2.20 — the test that killed the session
+
+The owner's X1 ended his session five times on 2026-12-19 (10:49,
+10:52, 10:55, 15:53 and 19:27 by its journal), each time with every
+program he had open. The last is tied to this project's test suite by
+the journal, line for line; the other four fit it (he was deploying)
+and were not each traced.
+
+### Fixed
+- **One test input could kill the session it ran in.** Since 0.1.83,
+  tests/118_pmap_native.test has made a `pmap` worker die by having it
+  start a shell that runs `kill -9 $PPID`. `pmap` kills the other
+  workers the moment one dies; a shell whose worker has just been killed
+  is an orphan and is adopted, and on a desktop the adopter is the
+  session's own manager (`systemd --user`). `$PPID`, read after that, is
+  the manager, and the shell killed it with signal 9: the journal's
+  "user@1000.service: Main process exited, code=killed, status=9/KILL",
+  with `make`, `timeout` and `vmtest-asan` among the processes that went
+  with it. Nothing of the kind happens in CI or in the development
+  sandbox, where the adopter is a process the test may not signal, so
+  the suite was green everywhere but on the one machine it was written
+  for. The shell now signals its parent only if the parent is a Cozy
+  binary (`vmtest*`, `cozy*`, by name).
+- **The program is unchanged.** `pmap` itself only ever signals the
+  workers it started, by the process ids `fork` gave it; that was read
+  again. The fault was in a test's input.
+
+### Added
+- **tests/run.sh refuses to start** if any input sends a signal by
+  anything but that guarded form, and says which line.
+- **tests/run_orphan.py**, first in `make test` and in `make test-asan`.
+  It runs each such input's shell under a parent that is not a Cozy
+  binary, which is the orphan's position exactly, and fails if the
+  parent is signalled: certain, on every platform. On Linux it then runs
+  the inputs themselves 30 times each under a process that adopts
+  orphans as a session's manager does.
+
+### Wrong on the way
+- The session losses were first put down to the display (a KWin message
+  in the journal), then to suspend, then to the memory daemon. Each was
+  a guess fitted to one log and each was wrong; the last was tested and
+  failed in one command. What found it was the line that says which
+  signal ended the user's manager, and the list of processes that died
+  with it.
+- The first measurement of how often the race is lost (91 of 200 under
+  the sanitizer build) was reported to the owner as "a coin-flip for
+  each deploy". An hour later, on the same sandbox after a restart, it
+  was 3 of 120. The rate belongs to the machine and its state, and the
+  owner's is not known.
+
+### Checked
+- **Reproduced before the mend.** The old input, run under a process
+  that adopts orphans as a session's manager does, got that process
+  killed with signal 9: 91 of 200 runs under the sanitizer build and 3
+  of 200 under the plain one; later, 3 of 120 under the sanitizer build.
+- **After the mend:** tests/run_orphan.py passes on both builds: the two
+  shells leave a parent that is not a Cozy binary alone, and 30 runs of
+  each input under the adopting process never signalled it.
+- **Planted, two defects in the input** (the old line; a guard that lets
+  every parent through): tests/run.sh refuses to start for each, naming
+  the line, and tests/run_orphan.py fails for each, the parent "ended
+  (exit -9)", every time and not by a race.
+- On the built-in kernels and on OpenBLAS with NLopt: `make test` exit 0
+  (goldens 4116 of 4116, the two inputs still reporting "a worker
+  process was killed (signal 9)"; MANUAL.md 351 of 351 transcripts),
+  `make refs` 22 of 22 agree, `make bench` 0 slower and 0 faster, `make
+  test-asan` clean (4116 inputs). WebAssembly suite 4103 of 4103. The
+  window's test, `make test-gui-tsan` and `make test-gui-valgrind` pass
+  as in 0.2.19.
+- Every log of the run (22) was searched for "warning": none.
+- Not checked: the owner's machine, where it happened. The guard reads
+  the parent's name with `ps -o comm=`; on Linux that is the binary's
+  name, on a Mac its path, of which the last part is taken. CI's Mac
+  runs the two inputs with this pull request.
+- Not traced: the four earlier losses of the day. Whether each was the
+  suite is in the journal (`journalctl -b | grep "user@1000.service:
+  Main process exited"`, and whether `vmtest` is among the processes
+  killed at that second).
+
 ## 0.2.19 — a box clicked while the session is busy
 
 Found in the journal of the owner's X1 on 2026-12-19, while looking for
