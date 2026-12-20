@@ -232,6 +232,11 @@ cozy-qt-tsan: $(TSAN_O)
 	$(CXX) -fsanitize=thread $(LDFLAGS) $(TSAN_O) $(LIBS) $(QT_LIBS) -o $@
 test-gui-tsan: cozy-qt-tsan $(BIN)
 	@python3 tests/run_gui_tsan.py
+# The window under valgrind (tests/run_gui_valgrind.py): every script, with
+# Qt's own code watched, for memory read or written after it was freed. Part
+# of the rite and not of `make test`: it takes minutes.
+test-gui-valgrind: cozy-qt $(BIN)
+	@python3 tests/run_gui_valgrind.py
 else
 cozy-qt:
 	@echo "cozy-qt needs Qt 6 and pkg-config (Debian/Ubuntu: sudo apt install qt6-base-dev qt6-svg-dev; macOS: brew install qt)"; exit 1
