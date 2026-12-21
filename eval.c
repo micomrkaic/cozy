@@ -5803,12 +5803,21 @@ const char *exe_dir(void)
     return dir;
 }
 
+static char g_load_home[1024];
+void load_set_home(const char *dir)
+{
+    snprintf(g_load_home, sizeof g_load_home, "%s", dir ? dir : "");
+    size_t n = strlen(g_load_home);
+    while (n > 1 && g_load_home[n - 1] == '/') g_load_home[--n] = '\0';
+}
+
 /* Resolve a load name. Order: (a) the literal path as given; (b) bare
  * names (no '/'): packages/NAME, then packages/NAME.cz, then NAME.cz in
  * the CWD — a name already ending .cz (exactly what ls hands out) is
  * tried as-is and never double-suffixed; (c) each colon-dir D in
  * $COZY_PATH: D/NAME, D/NAME.cz; (d) beside the binary: E/given and
- * E/packages/NAME(.cz). On a miss the error names every place searched. */
+ * E/packages/NAME(.cz) — with (e), a host's home from load_set_home, just
+ * before (d). On a miss the error names every place searched. */
 #define LR_TRY(...) do { \
     snprintf(cand, sizeof cand, __VA_ARGS__); \
     if (tries < 16) snprintf(tried[tries++], 1024, "%.1000s", cand); \
@@ -5837,6 +5846,17 @@ static bool load_resolve(const char *given, char *out, size_t outsz,
                 LR_TRY("%s/%s", tok, given);
                 if (!has_cz) LR_TRY("%s/%s.cz", tok, given);
             }
+        }
+    }
+    /* (e) a host program's Cozy home (cozy_set_home in the embedding API):
+     * the program's binary is not Cozy's, so the exe-relative places below
+     * miss the packages, and a package's own load("packages/x.cz") must
+     * resolve whatever the host's working directory is. */
+    if (g_load_home[0]) {
+        LR_TRY("%s/%s", g_load_home, given);
+        if (bare) {
+            LR_TRY("%s/packages/%s", g_load_home, given);
+            if (!has_cz) LR_TRY("%s/packages/%s.cz", g_load_home, given);
         }
     }
     const char *ed = exe_dir();

@@ -14,6 +14,12 @@
  * error path leaks nothing. */
 Value vm_eval_program(Interp *I, AstNode *block, EnvObj *globals, bool echo);
 
+/* Call a closure from outside any running VM (an embedding host). Arguments
+ * stay the caller's (retained inside). On error *ok is false, I->err holds the
+ * message and the return is null. Unlike vm_run_closure this never longjmps:
+ * there is no enclosing handler to land in. */
+Value vm_call_top(Interp *I, Value callee, Value *args, uint32_t n, bool *ok);
+
 /* Frees chunks retained across the session because they define closures whose
  * compiled protos must outlive the statement that created them. Call once at
  * shutdown, after global closures have been released. */

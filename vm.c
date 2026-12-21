@@ -985,6 +985,22 @@ Value vm_run_closure(Interp *I, Value callee, Value *args, uint32_t n)
     return r;
 }
 
+Value vm_call_top(Interp *I, Value callee, Value *args, uint32_t n, bool *ok)
+{
+    I->had_error = false;
+    if (callee.kind != VAL_CLOSURE) {
+        snprintf(I->err, sizeof I->err, "value of type %s is not callable", value_type_name(callee));
+        I->had_error = true; *ok = false; return val_null();
+    }
+    CloObj *c = as_clo(callee);
+    uint32_t np = c->chunk->nparams, nd = c->chunk->ndefaults;
+    if (n < np - nd || n > np) {
+        snprintf(I->err, sizeof I->err, "function expects %u argument(s), got %u", np, n);
+        I->had_error = true; *ok = false; return val_null();
+    }
+    return vm_run(I, c->chunk, callee, args, n, nullptr, ok);
+}
+
 /* One function, many calls, one run of the VM (nrt.h). Nothing is checked
  * or set up before there is a first call to make, so a function that
  * cannot be called is no error over no elements, as it never was. */
