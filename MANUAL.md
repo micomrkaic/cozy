@@ -2547,7 +2547,7 @@ a dot until the prompt returns), and nothing in it can be edited.
 ## Embedding Cozy in a C program
 
 `make lib` builds `build/libcozy.a`: the interpreter without its REPL,
-behind the six functions of `cozy.h`. A C program opens a session, hands
+behind the functions of `cozy.h`. A C program opens a session, hands
 it Cozy source as text, and reads results back — printed, as the REPL
 would show them, or as numbers. The numbers do not go through text:
 `cozy_matrix` hands over a global's elements as doubles, row-major.
@@ -2585,7 +2585,46 @@ int main(void)
 | `cozy_matrix(name, &rows, &cols)` | a numeric global as doubles, row-major; a scalar is 1 x 1; `NULL` if absent or not real numeric |
 | `cozy_scalar(name, &value)` | a numeric global as one double |
 | `cozy_string(name)` | a string global |
+| `cozy_set_home(dir)` | where `load` finds the packages: a Cozy checkout or an installed `share/cozy`; before the first `load` |
 | `cozy_version()` | the interpreter's version |
+
+A host that evaluates one formula many times, a spreadsheet for example,
+compiles it once and calls it with values of its own:
+
+```c
+cozy_open();
+cozy_set_home("/path/to/cozy");          /* the directory that holds packages/ */
+cozy_eval("load(\"finance\")");          /* trusted setup first */
+cozy_sandbox();                          /* then nothing but pure functions */
+
+char err[256];
+double col[3] = {1, 2, 3}, d;
+CozyExpr *f = cozy_compile("x, y", "sum(x) / y", err, sizeof err);
+CozyValue *a[2] = { cozy_mat(3, 1, col), cozy_num(2) };
+CozyValue *r = cozy_call(f, a, 2, err, sizeof err);
+if (r && cozy_to_double(r, &d)) printf("%g\n", d);          /* 3 */
+cozy_release(r); cozy_release(a[0]); cozy_release(a[1]);
+cozy_expr_free(f);
+```
+
+| Function | What it does |
+|---|---|
+| `cozy_compile(params, body, err, n)` | compile `fn params -> body` once; `NULL` and a message on a parse error |
+| `cozy_call(f, args, nargs, err, n)` | call it; `NULL` and a message on a runtime error |
+| `cozy_expr_free(f)` | free it |
+| `cozy_null()`, `cozy_bool(b)`, `cozy_num(x)`, `cozy_mat(rows, cols, data)`, `cozy_str(s)` | make a value; matrices are row-major |
+| `cozy_retain(v)`, `cozy_release(v)` | hold a value, let it go; values are reference-counted and never change |
+| `cozy_kind(v)`, `cozy_dims(v, &rows, &cols)` | what a value is, and its size |
+| `cozy_to_double(v, &x)`, `cozy_copy_matrix(v, out, cap)`, `cozy_to_string(v)`, `cozy_field(rec, name)` | read a value |
+| `cozy_format(v)` | the text the prompt would show; the caller frees it |
+| `cozy_sandbox()`, `cozy_is_sandboxed()` | from here on only the builtins on the pure list run |
+
+`cozy_sandbox` cannot be undone in a session. After it, files, processes,
+`eval`, `load`, printing and `format` are refused with an error, so load
+packages before the call. The list is one of what is allowed: a builtin
+added to Cozy later is refused until its name is put there. `make lib-asan`
+builds the same library with the address and undefined-behaviour
+sanitizers, for a host that tests itself under them.
 
 There is one session per process and it is not thread-safe. A returned
 matrix belongs to the library; four may be held at once before the oldest
