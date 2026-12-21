@@ -131,7 +131,7 @@ static const struct { const char *name, *pkg, *sig, *desc; } LOOKFOR_PKG[] = {
     { "pv", "finance", "pv(n, i, pmt, fv)", "present value of level payments plus a future amount (HP-12C PV)." },
     { "nper", "finance", "nper(i, pv, pmt, fv)", "the number of periods, solved in closed form (HP-12C n); fractional when the cash flows do not land exactly." },
     { "rate", "finance", "rate(n, pv, pmt, fv)", "the per-period rate, solved numerically by bracketing the TVM identity (HP-12C i)." },
-    { "npv", "finance", "npv(r, cfs)", "net present value of the cash flows cfs at rate r; cfs is a ROW; cfs[1] is at time 0 (the HP-12C's CF0), undiscounted." },
+    { "npv", "finance", "npv(r, cfs)", "net present value of the cash flows cfs at rate r; cfs is a row or a column; cfs[1] is at time 0 (the HP-12C's CF0), undiscounted." },
     { "irr", "finance", "irr(cfs)", "internal rate of return — the rate at which npv is zero, by root-finding; errors when the flows never change sign." },
     { "bond_price", "finance", "bond_price(face, crate, y, n, freq)", "price of a bond with face value, annual coupon rate crate, annual yield y, n YEARS to maturity, freq coupons per year (coupon and discounting both per period)." },
     { "bond_ytm", "finance", "bond_ytm(price, face, crate, n, freq)", "the annual yield implied by a price — bond_price inverted by root-finding." },

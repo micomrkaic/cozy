@@ -14,6 +14,7 @@
 #include "value.h"
 #include "eval.h"
 #include "vm.h"
+#include "nrt.h"
 #include "version.h"
 #include "cozy.h"
 
@@ -52,6 +53,7 @@ void cozy_open(void)
 }
 
 const char *cozy_version(void) { return COZY_VERSION; }
+void cozy_set_home(const char *dir) { load_set_home(dir); }
 bool cozy_ok(void) { return g_ok; }
 const char *cozy_output(void) { return g_out ? g_out : ""; }
 
@@ -154,4 +156,255 @@ const char *cozy_string(const char *name)
     const char *s = v.kind == VAL_STRING ? as_str(v)->data : NULL;
     value_release(v);                    /* the global still holds its own reference */
     return s;
+}
+
+/* ======================================================================
+ * Typed values, compiled expressions, sandbox (see cozy.h).
+ * ====================================================================== */
+struct CozyValue { Value v; uint32_t rc; };
+struct CozyExpr  { Value fn; };          /* a closure, held with one reference */
+
+static CozyValue *wrap(Value v)          /* takes ownership of v (+1) */
+{
+    CozyValue *w = malloc(sizeof *w);
+    if (!w) { value_release(v); return NULL; }
+    w->v = v; w->rc = 1;
+    return w;
+}
+CozyValue *cozy_null(void)          { return wrap(val_null()); }
+CozyValue *cozy_bool(bool b)        { return wrap(val_bool(b)); }
+CozyValue *cozy_num(double x)       { return wrap(val_float(x)); }
+CozyValue *cozy_str(const char *s)  { return wrap(val_string(s ? s : "", (uint32_t)strlen(s ? s : ""))); }
+CozyValue *cozy_mat(int rows, int cols, const double *d)
+{
+    if (rows <= 0 || cols <= 0 || !d) return NULL;
+    Value a = val_array(ELT_FLOAT, (uint32_t)rows, (uint32_t)cols);
+    memcpy(as_arr(a)->data, d, (size_t)rows * (size_t)cols * sizeof(double));
+    return wrap(a);
+}
+CozyValue *cozy_retain(CozyValue *v) { if (v) v->rc++; return v; }
+void cozy_release(CozyValue *v)
+{
+    if (!v || --v->rc) return;
+    value_release(v->v);
+    free(v);
+}
+
+static bool real_array(const Value *v)
+{
+    if (v->kind != VAL_ARRAY) return false;
+    EltType t = as_arr(*v)->elt;
+    return t == ELT_INT || t == ELT_FLOAT || t == ELT_BOOL;
+}
+CozyKind cozy_kind(const CozyValue *w)
+{
+    if (!w) return COZY_NULL;
+    switch (w->v.kind) {
+    case VAL_NULL:   return COZY_NULL;
+    case VAL_BOOL:   return COZY_BOOL;
+    case VAL_INT: case VAL_FLOAT: return COZY_NUMBER;
+    case VAL_STRING: return COZY_STRING;
+    case VAL_RECORD: return COZY_RECORD;
+    case VAL_ARRAY:  return real_array(&w->v) ? COZY_MATRIX : COZY_OTHER;
+    default:         return COZY_OTHER;
+    }
+}
+static double elt_at(const ArrObj *a, size_t i)
+{
+    return a->elt == ELT_FLOAT ? ((const double *)a->data)[i]
+         : a->elt == ELT_INT   ? (double)((const int64_t *)a->data)[i]
+         :                       (((const unsigned char *)a->data)[i] ? 1.0 : 0.0);
+}
+bool cozy_to_double(const CozyValue *w, double *out)
+{
+    if (!w) return false;
+    const Value *v = &w->v;
+    if (v->kind == VAL_INT)   { *out = (double)v->as.i; return true; }
+    if (v->kind == VAL_FLOAT) { *out = v->as.f; return true; }
+    if (v->kind == VAL_BOOL)  { *out = v->as.b ? 1.0 : 0.0; return true; }
+    if (real_array(v)) {
+        const ArrObj *a = as_arr(*v);
+        if ((size_t)a->rows * a->cols == 1) { *out = elt_at(a, 0); return true; }
+    }
+    return false;
+}
+bool cozy_dims(const CozyValue *w, int *rows, int *cols)
+{
+    if (!w) return false;
+    if (real_array(&w->v)) {
+        const ArrObj *a = as_arr(w->v);
+        if (rows) *rows = (int)a->rows;
+        if (cols) *cols = (int)a->cols;
+        return true;
+    }
+    if (w->v.kind == VAL_INT || w->v.kind == VAL_FLOAT || w->v.kind == VAL_BOOL) {
+        if (rows) *rows = 1;
+        if (cols) *cols = 1;
+        return true;
+    }
+    return false;
+}
+bool cozy_copy_matrix(const CozyValue *w, double *out, size_t cap)
+{
+    int r, c;
+    if (!cozy_dims(w, &r, &c)) return false;
+    size_t n = (size_t)r * (size_t)c;
+    if (n > cap) return false;
+    if (real_array(&w->v)) {
+        const ArrObj *a = as_arr(w->v);
+        for (size_t i = 0; i < n; i++) out[i] = elt_at(a, i);
+    } else cozy_to_double(w, out);
+    return true;
+}
+const char *cozy_to_string(const CozyValue *w)
+{
+    return w && w->v.kind == VAL_STRING ? as_str(w->v)->data : NULL;
+}
+CozyValue *cozy_field(const CozyValue *w, const char *name)
+{
+    if (!w || !name || w->v.kind != VAL_RECORD) return NULL;
+    const RecObj *r = as_rec(w->v);
+    size_t n = strlen(name);
+    for (uint32_t i = 0; i < r->count; i++)
+        if (r->keylens[i] == n && memcmp(r->keys[i], name, n) == 0)
+            return wrap(value_retain(r->vals[i]));
+    return NULL;
+}
+char *cozy_format(const CozyValue *w)
+{
+    if (!w) return strdup("");
+    char *buf = NULL; size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    if (!f) return NULL;
+    value_print(f, w->v);
+    fclose(f);
+    return buf;
+}
+
+static void put_err(char *err, size_t cap, const char *msg)
+{
+    if (err && cap) snprintf(err, cap, "%s", msg ? msg : "");
+}
+
+/* Compile "fn params -> body": one statement, whose value is the closure. */
+CozyExpr *cozy_compile(const char *params, const char *body, char *err, size_t errcap)
+{
+    if (!globals) cozy_open();
+    put_err(err, errcap, "");
+    size_t n = strlen(params ? params : "") + strlen(body ? body : "") + 16;
+    char *src = malloc(n);
+    if (!src) { put_err(err, errcap, "out of memory"); return NULL; }
+    snprintf(src, n, "fn %s -> (%s)", params ? params : "", body ? body : "");
+
+    Arena *a = arena_new();
+    Parser p;
+    parser_init(&p, src, a);
+    AstNode *prog = parser_parse(&p);
+    if (p.had_error) {
+        char m[600];
+        snprintf(m, sizeof m, "parse error at col %u: %s", p.err_tok.col, p.err_msg);
+        put_err(err, errcap, m);
+        arena_free(a); free(src);
+        return NULL;
+    }
+    Value r = vm_eval_program(&I, prog, globals, /*echo=*/false);
+    if (I.had_error || r.kind != VAL_CLOSURE) {
+        put_err(err, errcap, I.had_error ? I.err : "not a function");
+        value_release(r);
+        if (I.line_borrows_src) keep_push(&keep, a, src);
+        else { arena_free(a); free(src); }
+        return NULL;
+    }
+    /* the closure points into src and the arena: they live for the session */
+    keep_push(&keep, a, src);
+    CozyExpr *f = malloc(sizeof *f);
+    if (!f) { value_release(r); put_err(err, errcap, "out of memory"); return NULL; }
+    f->fn = r;
+    return f;
+}
+
+void cozy_expr_free(CozyExpr *f)
+{
+    if (!f) return;
+    value_release(f->fn);
+    free(f);
+}
+
+CozyValue *cozy_call(CozyExpr *f, CozyValue *const *args, int nargs, char *err, size_t errcap)
+{
+    put_err(err, errcap, "");
+    if (!f || nargs < 0 || nargs > 64) { put_err(err, errcap, "bad call"); return NULL; }
+    Value av[64];
+    for (int i = 0; i < nargs; i++) av[i] = args[i] ? args[i]->v : val_null();
+    I.globals = globals;
+    free(g_out); g_out = NULL; g_out_len = 0;
+    FILE *cap = open_memstream(&g_out, &g_out_len);   /* swallow any printing */
+    value_set_out(cap);
+    bool ok = true;
+    Value r = vm_call_top(&I, f->fn, av, (uint32_t)nargs, &ok);
+    if (cap) fclose(cap);
+    value_set_out(NULL);
+    if (!ok) { put_err(err, errcap, I.err); value_release(r); return NULL; }
+    return wrap(r);
+}
+
+/* ---- sandbox ---------------------------------------------------------
+ * A whitelist, so a builtin added later is denied until it is audited. Pure
+ * means: no file, process, environment, terminal or global-state effect.
+ * (rand/now/today are volatile, not impure: the host decides whether a cell
+ * using them recalculates every time.) */
+static const char *const cozy_pure[] = {
+    "sum","size","sparse","dense","nnz","speye","sprand","sprandn","map","abs","sqrt",
+    "zeros","ones","any","all","eye","diag","trace","det","inv","rcond","dot","norm",
+    "kron","reshape","tensor","outer","contract","permute","ndims","kind","elt","tapegrad",
+    "coskew","cokurt","linspace","lu","lusolve","qr","chol","ksmooth","eig","schur",
+    "ordschur","svd","pinv","rank","nullspace","expm","interp1","fft","ifft","exp","log",
+    "dual","hdual","hdualval","hdual12","dualval","dualeps","sin","cos","tan","floor",
+    "ceil","round","trunc","ln","log10","log2","asin","acos","atan","sinh","cosh","tanh",
+    "asinh","acosh","atanh","sign","real","imag","conj","angle","arg","cbrt","gamma",
+    "lgamma","erf","erfc","beta","lbeta","gammainc","betainc","norminv","digamma",
+    "besselj","bessely","atan2","hypot","mod","rem","min","max","try","unique","cov",
+    "corr","var","std","median","quantile","mean","sumsq","demean","prod","length","numel",
+    "find","pick","sort","order","argmax","argmin","match","cumsum","cumprod","diff",
+    "repmat","tile","scalar","int","float","flipud","fliplr","rng","rand","randn","randi",
+    "isnan","isinf","isfinite","upper","lower","trim","contains","strfind","startswith",
+    "endswith","strrep","str","num","fmt","error","assert","strsplit","strjoin","fields",
+    "getfield","setfield","nlmin","ismissing","date","datestr","today","year","month",
+    "day","quarter","weekday","dropmissing","now","fzero","fminbnd","integral", NULL
+};
+static bool g_sandboxed;
+static bool is_pure(const char *name)
+{
+    for (const char *const *p = cozy_pure; *p; p++) if (!strcmp(*p, name)) return true;
+    return false;
+}
+static Value bi_denied(Interp *in, Value *args, uint32_t n)
+{
+    (void)args; (void)n;
+    runtime_error(in, "function is disabled in sandbox mode");
+}
+bool cozy_is_sandboxed(void) { return g_sandboxed; }
+void cozy_sandbox(void)
+{
+    if (!globals) cozy_open();
+    /* The builtins are BuiltinObj values shared by reference: the session's
+     * globals hold them in their protected slots, and I.builtins (made only
+     * when the first package loads) holds copies of the same pointers. So
+     * stubbing the objects reached from the globals covers both tables, and
+     * it must not depend on a package having been loaded. */
+    EnvObj *tabs[2] = { globals, I.builtins };
+    for (int t = 0; t < 2; t++) {
+        EnvObj *b = tabs[t];
+        /* only the protected slots: a user's `let s = sum` must not stub sum */
+        uint32_t n = !b ? 0 : (t == 0 && b->n_protected < b->count) ? b->n_protected : b->count;
+        for (uint32_t i = 0; i < n; i++) {
+            Value v = b->vals[i];
+            if (v.kind != VAL_BUILTIN) continue;
+            char nm[128];
+            uint32_t L = b->namelens[i] < sizeof nm - 1 ? b->namelens[i] : (uint32_t)sizeof nm - 1;
+            memcpy(nm, b->names[i], L); nm[L] = 0;
+            if (!is_pure(nm)) as_blt(v)->fn = bi_denied;
+        }
+    }
+    g_sandboxed = true;
 }

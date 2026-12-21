@@ -38,6 +38,7 @@ void    vm_backtrace(Interp *I, char *buf, size_t cap);
 const char *exe_dir(void);                 /* dir of the running binary ("" in wasm) */
 FILE   *fopen_asset(const char *path);     /* read-only open: cwd, exe dir, installed share */
 EnvObj *globals_new(void);                 /* env preloaded with builtins (+1 ref) */
+void load_set_home(const char *dir);       /* extra load() root for embedders (cozy_set_home) */
 EnvObj *vm_running_home(Interp *I);        /* the home of the code that is running now (vm.c) */
 struct Chunk;
 const char *pkg_frame_name(const struct Chunk *c, char *buf, size_t cap);   /* a package's function as a trace

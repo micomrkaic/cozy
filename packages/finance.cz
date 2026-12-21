@@ -66,12 +66,15 @@ let rate = fn n, pv0, p, f -> (
 # Cash flows as a vector, first entry at t = 0 (the HP-12C's CF0).
 
 # npv(r, cfs): net present value of the cash flows cfs at rate r;
-# cfs is a ROW; cfs[1] is at time 0 (the HP-12C's CF0), undiscounted.
+# cfs is a row or a column; cfs[1] is at time 0 (the HP-12C's CF0),
+# undiscounted.
 # e.g. npv(0.10, [-1000, 500, 500, 500])    %= 243.426
+# e.g. npv(0.10, [-1000; 500; 500; 500])    %= 243.426
 # e.g. npv(0.0, [-100, 60, 60])             %= 20
 let npv = fn r, cfs -> (
   fin_check_i(r);
-  sum(cfs ./ (1 + r) .^ (0 : numel(cfs) - 1)))
+  let row = reshape(cfs, 1, numel(cfs));
+  sum(row ./ (1 + r) .^ (0 : numel(cfs) - 1)))
 
 # irr(cfs): internal rate of return — the rate at which npv is zero,
 # by root-finding; errors when the flows never change sign.

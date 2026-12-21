@@ -18,6 +18,7 @@
 #ifndef COZY_H
 #define COZY_H
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,8 +54,74 @@ bool cozy_scalar(const char *name, double *value);
  * until the next cozy_eval that rebinds or clears the name. */
 const char *cozy_string(const char *name);
 
+/* Where load() finds Cozy's packages when the program is not the cozy
+ * binary: dir is a Cozy checkout or an installed share/cozy (the directory
+ * that holds packages/). load("finance") then finds dir/packages/finance.cz,
+ * and a package's own load("packages/x.cz") resolves under dir whatever the
+ * working directory is. Call before the first load(). NULL or "" clears it. */
+void cozy_set_home(const char *dir);
+
 /* The interpreter's version, e.g. "0.1.44". */
 const char *cozy_version(void);
+
+
+/* ======================================================================
+ * Compiled expressions and typed values — for hosts that evaluate the same
+ * formula many times with different arguments (a spreadsheet, a solver).
+ *
+ *     cozy_open();  cozy_eval("load(\"finance\")");   // trusted setup first
+ *     cozy_sandbox();                                 // then close the door
+ *     char err[256];
+ *     CozyExpr *f = cozy_compile("x, y", "sum(x) / y", err, sizeof err);
+ *     CozyValue *a[2] = { cozy_mat(3, 1, col), cozy_num(2) };
+ *     CozyValue *r = cozy_call(f, a, 2, err, sizeof err);
+ *     double d; if (r && cozy_to_double(r, &d)) ...
+ *     cozy_release(r); cozy_release(a[0]); cozy_release(a[1]); cozy_expr_free(f);
+ *
+ * CozyValue is a reference-counted handle: cozy_retain/cozy_release. Cozy
+ * values are immutable, so a retained handle is a safe cached cell value.
+ * Same one-session, one-thread rule as above. */
+typedef struct CozyValue CozyValue;
+typedef struct CozyExpr  CozyExpr;
+typedef enum { COZY_NULL, COZY_BOOL, COZY_NUMBER, COZY_MATRIX, COZY_STRING,
+               COZY_RECORD, COZY_OTHER } CozyKind;
+
+/* constructors (+1 reference; NULL only if out of memory) */
+CozyValue *cozy_null(void);                       /* an empty cell */
+CozyValue *cozy_bool(bool b);
+CozyValue *cozy_num(double x);
+CozyValue *cozy_mat(int rows, int cols, const double *rowmajor);
+CozyValue *cozy_str(const char *s);
+CozyValue *cozy_retain(CozyValue *v);             /* returns v; NULL is allowed */
+void       cozy_release(CozyValue *v);            /* NULL is allowed */
+
+/* inspection */
+CozyKind    cozy_kind(const CozyValue *v);
+bool        cozy_to_double(const CozyValue *v, double *out);   /* NUMBER or BOOL, or 1x1 MATRIX */
+bool        cozy_dims(const CozyValue *v, int *rows, int *cols); /* MATRIX (also NUMBER: 1x1) */
+/* copy a real MATRIX/NUMBER row-major into out[cap]; false if it does not
+ * fit or is not real numeric. */
+bool        cozy_copy_matrix(const CozyValue *v, double *out, size_t cap);
+const char *cozy_to_string(const CozyValue *v);   /* STRING only; valid while v is alive */
+CozyValue  *cozy_field(const CozyValue *rec, const char *name);   /* RECORD field (+1), or NULL */
+char       *cozy_format(const CozyValue *v);      /* display text, malloc'd: caller frees */
+
+/* Compile "fn <params> -> <body>" once. params is a comma list ("x, y", or
+ * "" for none). Returns NULL and writes a message to err on a parse error.
+ * Compiling evaluates nothing but the function value itself. */
+CozyExpr  *cozy_compile(const char *params, const char *body, char *err, size_t errcap);
+/* Call it. args are borrowed. NULL result = runtime error, message in err. */
+CozyValue *cozy_call(CozyExpr *f, CozyValue *const *args, int nargs, char *err, size_t errcap);
+void       cozy_expr_free(CozyExpr *f);
+
+/* Sandbox: after this, every builtin that is not on the audited pure list
+ * (embed.c, cozy_pure[]) raises "disabled in sandbox" when called — file and
+ * process access (system, run, load, eval, readcsv, save, ...), output,
+ * global state (format, clear). A builtin added to Cozy later is DENIED until
+ * someone adds its name to the list. Call it AFTER trusted setup: load()
+ * packages first, since load is denied afterwards. Irreversible in a session. */
+void cozy_sandbox(void);
+bool cozy_is_sandboxed(void);
 
 #ifdef __cplusplus
 }

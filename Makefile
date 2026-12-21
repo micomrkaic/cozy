@@ -256,6 +256,12 @@ lib: build/libcozy.a
 build/libcozy.a: $(CORE_O) $(OBJDIR)/embed.o $(LINK_STAMP)
 	rm -f $@ && ar rcs $@ $(filter %.o,$^)
 
+# The same library compiled with ASan and UBSan (and COZY_KIND_TRAP), for hosts
+# that test themselves under the sanitizers: link it with -fsanitize=address,undefined.
+lib-asan: build/libcozy-asan.a
+build/libcozy-asan.a: $(CORE:%=$(ASANDIR)/%.o) $(ASANDIR)/embed.o $(LINK_STAMP)
+	rm -f $@ && ar rcs $@ $(filter %.o,$^)
+
 vmtest: $(CORE_O) $(OBJDIR)/vmtest.o $(LINK_STAMP)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(filter %.o,$^) -lm $(LINALG_LIBS) $(OPTIM_LIBS) -o $@
 
@@ -520,4 +526,4 @@ test-wasm-ubuntu:
 wasm-docker:
 	docker run --rm -u "$$(id -u)" -v "$$PWD":/src -w /src cozy-wasm make wasm-ubuntu
 
-.PHONY: lib run repl sample ast tokens clean test refs bench bench-record test-asan wasm wasm-ubuntu wasm-docker test-wasm test-wasm-ubuntu manual pdfs stress install install-files uninstall
+.PHONY: lib lib-asan run repl sample ast tokens clean test refs bench bench-record test-asan wasm wasm-ubuntu wasm-docker test-wasm test-wasm-ubuntu manual pdfs stress install install-files uninstall
