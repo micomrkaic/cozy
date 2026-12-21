@@ -1,5 +1,39 @@
 # Cozy changelog
 
+## 0.2.22 — Cozy inside another program
+
+For the terminal spreadsheet "better", whose cells are Cozy expressions:
+a host can compile a formula once, call it many times with its own
+values, and shut the door on files and processes first.
+
+### Added
+- **Compiled expressions and typed values in `cozy.h`.** `cozy_compile`
+  and `cozy_call`, with `CozyValue` handles that are reference-counted:
+  constructors, readers, `cozy_format`.
+- **`cozy_sandbox()`.** After it only the builtins on a list of pure
+  functions (embed.c, `cozy_pure[]`) run; files, processes, `eval`,
+  `load`, printing and `format` are refused. A builtin added later is
+  refused until it is put on the list. It cannot be undone in a session.
+- **`cozy_set_home(dir)`**: where `load` finds the packages when the
+  program is not the cozy binary.
+- **`make lib-asan`**: the library under the address and
+  undefined-behaviour sanitizers.
+- The manual's chapter "Embedding Cozy in a C program" covers all of it.
+
+### Changed
+- **`npv(r, cfs)` takes a row or a column** of cash flows; it took only a
+  row. The first is still at time 0, undiscounted, as on the HP-12C.
+
+### Checked
+- tests/embed/ (from tests/run_embed.sh, in `make test`): compile, call
+  and the sandbox, plain and under the sanitizers; the sandbox also in a
+  session that never loaded a package.
+- `make test` on the built-in kernels and on OpenBLAS with NLopt, and
+  `make test-asan`. WebAssembly suite 4199 of 4199.
+- The manual's new example was compiled and run by hand; no test runs it.
+- Not checked here: the window (no Qt 6 on this machine) and macOS; CI
+  runs both.
+
 ## 0.2.21 — list.cz: a collection of anything
 
 The owner asked whether lists should be a data type. The answer given
