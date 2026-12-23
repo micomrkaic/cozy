@@ -131,6 +131,7 @@ static int infix_bp(enum TokenKind k)
     }
 }
 
+enum { MAX_DEPTH = 1000, MAX_HEIGHT = 3000 };            /* see parse_expr */
 static AstNode *parse_expr(Parser *p, int min_bp);
 static AstNode *parse_statement(Parser *p);
 
@@ -235,6 +236,7 @@ static AstNode *parse_if(Parser *p)
             skip_newlines(p);
             AstNode *m = node(p, AST_IF, p->cur);
             n->as.iff.else_e = m;
+            if (++p->height > MAX_HEIGHT) parse_error(p, "too many elseif");
             n = m;
             continue;
         }
@@ -868,14 +870,34 @@ static AstNode *parse_led(Parser *p, AstNode *left, int lbp)
     }
 }
 
+/* The parser, and everything that walks the tree after it, calls itself once
+ * per level, so a source of a hundred thousand brackets, or as long a chain
+ * of + (each one a level of the tree), ran off the end of the C stack until
+ * 0.2.23. The brackets are counted going down, the tree's height coming up.
+ * The numbers leave room in 8 MB for the sanitizers' larger frames. */
+static void grew(Parser *p, uint32_t *h, uint32_t by)
+{
+    if (p->height > *h) *h = p->height;
+    p->height = 0;
+    *h += by;
+    if (*h > MAX_HEIGHT) parse_error(p, "expression too long or nested too deeply: set parts of it in variables first");
+}
+
 static AstNode *parse_expr(Parser *p, int min_bp)
 {
+    uint32_t outer = p->height, h = 0;
+    if (++p->depth > MAX_DEPTH) parse_error(p, "expression nested too deeply (limit 1000)");
+    p->height = 0;
     AstNode *left = parse_nud(p);
+    grew(p, &h, 1);
     for (;;) {
         int lbp = infix_bp(p->cur.kind);
         if (lbp <= min_bp) break;
         left = parse_led(p, left, lbp);
+        grew(p, &h, 1);
     }
+    p->depth--;
+    p->height = outer > h ? outer : h;
     return left;
 }
 

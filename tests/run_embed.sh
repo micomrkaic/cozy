@@ -11,13 +11,13 @@ EXTRA="${EMBED_LIBS:-}"
 $CC -std=$STD -O1 -I. tests/embed_test.c build/libcozy.a -lm $EXTRA -o build/embed_test
 ./build/embed_test
 # compile/call/sandbox API (tests/embed/), with and without the sanitizers
-for t in test_api test_sandbox_noload; do
+for t in test_api test_sandbox_noload test_sandbox_reach; do
     $CC -std=$STD -O1 -I. tests/embed/$t.c build/libcozy.a -lm $EXTRA -o build/embed_$t
     ./build/embed_$t
 done
 if [ -z "${EMBED_NO_ASAN:-}" ]; then
     make -s lib-asan BACKEND="${BACKEND:-tier0}" OPTIM="${OPTIM:-none}" >/dev/null
-    for t in test_api test_sandbox_noload; do
+    for t in test_api test_sandbox_noload test_sandbox_reach; do
         $CC -std=$STD -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I. tests/embed/$t.c build/libcozy-asan.a -lm $EXTRA -o build/embed_${t}_asan
         ./build/embed_${t}_asan >/dev/null
     done

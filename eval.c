@@ -9,6 +9,7 @@
 #include <time.h>
 #include "eval.h"
 #include "parser.h"
+#include "vm.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -46,6 +47,13 @@
         vm_backtrace(I, I->err + n2, sizeof I->err - (size_t)n2);
     I->had_error = true;
     longjmp(I->jmp, 1);
+}
+
+#define DIM_MAX 100000000LL                               /* 1e8 elements per array */
+/* A text of so many bytes: refused before it is built. */
+static void check_text(Interp *I, double bytes, const char *who)
+{
+    if (bytes > (double)value_text_limit()) runtime_error(I, "%s: the text would be too long (%.0f bytes)", who, bytes);
 }
 
 static bool parse_iso_date(const char *p, uint32_t len, double *out);
@@ -447,7 +455,8 @@ static Value scalar_arith_k(Interp *I, Arith kind, Value a, Value b)
         if (kind != AR_ADD)
             runtime_error(I, "string arithmetic supports only + (concatenation)");
         StrObj *x = as_str(a), *y = as_str(b);
-        char *buf = malloc((size_t)x->len + y->len);
+        check_text(I, (double)x->len + y->len, "+");
+        char *buf = malloc((size_t)x->len + y->len + 1);
         if (!buf) runtime_error(I, "out of memory");
         memcpy(buf, x->data, x->len);
         memcpy(buf + x->len, y->data, y->len);
@@ -3264,11 +3273,15 @@ Value build_matrix(Interp *I, Value *ev, uint32_t nrows, const int64_t *rowcount
 
     uint32_t *rowh = malloc(nrows * sizeof *rowh);
     if (!rowh) abort();
-    uint32_t out_h = 0, out_w = 0, idx = 0;
+    /* In 64 bits: copies of one large array can add up past 32, and the block
+     * made for the wrapped size was written past its end until 0.2.23. */
+    uint64_t out_h = 0, out_w = 0;
+    uint32_t idx = 0;
     bool have_w = false;
     for (uint32_t r = 0; r < nrows; r++) {
         uint32_t nc = (uint32_t)rowcounts[r];
-        uint32_t rh = 0, rw = 0;
+        uint32_t rh = 0;
+        uint64_t rw = 0;
         for (uint32_t c = 0; c < nc; c++) {
             Value e = ev[idx + c];
             uint32_t er = elem_rows(e), ec = elem_cols(e);
@@ -3284,14 +3297,19 @@ Value build_matrix(Interp *I, Value *ev, uint32_t nrows, const int64_t *rowcount
             if (!have_w) { out_w = rw; have_w = true; }
             else if (rw != out_w) {
                 free(rowh);
-                runtime_error(I, "row %u has width %u, expected %u", r + 1, rw, out_w);
+                runtime_error(I, "row %u has width %llu, expected %llu", r + 1, (unsigned long long)rw, (unsigned long long)out_w);
             }
         }
         out_h += rh;
         idx += nc;
     }
 
-    Value result = val_array(elt, out_h, out_w);
+    if (out_h > (uint64_t)DIM_MAX || out_w > (uint64_t)DIM_MAX) {
+        free(rowh);
+        runtime_error(I, "matrix too large (%llu x %llu, limit %lld a side)", (unsigned long long)out_h,
+                      (unsigned long long)out_w, (long long)DIM_MAX);
+    }
+    Value result = val_array(elt, (uint32_t)out_h, (uint32_t)out_w);
     ArrObj *R = as_arr(result);
     idx = 0;
     uint32_t out_row = 0;
@@ -3490,6 +3508,7 @@ static void print_raw_to(FILE *f, Value v)
 
 /* A placeholder spec: {:[-][width][.prec][f|e|g]} — all parts optional. */
 typedef struct { int width; bool left; int prec; char conv; } HoleSpec;
+enum { HOLE_MAX = 10000 };                /* the widest, and the most digits */
 
 /* If t[i..] starts a placeholder, parse it: fill *hs, return its total length.
  * Return 0 if not a placeholder, -1 if it opens like one but is malformed. */
@@ -3503,10 +3522,10 @@ static int parse_hole(const char *t, uint32_t len, uint32_t i, HoleSpec *hs)
     if (j >= len || t[j] != ':') return -1;                /* '{x' — not a valid hole */
     j++;
     if (j < len && t[j] == '-') { hs->left = true; j++; }
-    while (j < len && t[j] >= '0' && t[j] <= '9') { hs->width = hs->width * 10 + (t[j] - '0'); j++; }
+    while (j < len && t[j] >= '0' && t[j] <= '9') { hs->width = hs->width * 10 + (t[j] - '0'); if (hs->width > HOLE_MAX) return -1; j++; }
     if (j < len && t[j] == '.') {
         j++; hs->prec = 0;
-        while (j < len && t[j] >= '0' && t[j] <= '9') { hs->prec = hs->prec * 10 + (t[j] - '0'); j++; }
+        while (j < len && t[j] >= '0' && t[j] <= '9') { hs->prec = hs->prec * 10 + (t[j] - '0'); if (hs->prec > HOLE_MAX) return -1; j++; }
     }
     if (j < len && (t[j] == 'f' || t[j] == 'e' || t[j] == 'g')) { hs->conv = t[j]; j++; }
     if (j < len && t[j] == '}') return (int)(j - i + 1);
@@ -3547,7 +3566,7 @@ static Value bi_print(Interp *I, Value *args, uint32_t n)
             if (t->data[i] == '{' && i + 1 < t->len && t->data[i+1] == '{') { i++; continue; }
             if (t->data[i] == '}' && i + 1 < t->len && t->data[i+1] == '}') { i++; continue; }
             int hl = parse_hole(t->data, t->len, i, &hs);
-            if (hl < 0) runtime_error(I, "print: malformed placeholder (use {}, {:.3f}, {:8}, {:e}, ...)");
+            if (hl < 0) runtime_error(I, "print: malformed placeholder (use {}, {:.3f}, {:8}, {:e}, ...; widths and digits up to 10000)");
             if (hl > 0) { holes++; i += (uint32_t)hl - 1; }
         }
         if (holes > n - 1) runtime_error(I, "print: %u {} placeholder(s) but only %u argument(s)", holes, n - 1);
@@ -3574,7 +3593,6 @@ static Value sc_min(Interp *I, Value a, Value b);   /* defined later */
 static Value sc_max(Interp *I, Value a, Value b);
 static Value numify(Value e);
 static bool  elt_nonzero(Value e);
-#define DIM_MAX 100000000LL                               /* 1e8 elements per array */
 static int64_t as_count(Interp *I, Value v, const char *name);
 static int64_t as_dim(Interp *I, Value v, const char *name);
 static void check_cells(Interp *I, int64_t r, int64_t c, const char *name);
@@ -3821,8 +3839,8 @@ static Value bi_sparse(Interp *I, Value *args, uint32_t n)
     if (va->elt == ELT_BOOL || va->elt == ELT_STRING)
         runtime_error(I, "sparse: %s values are not supported (float and complex only)", elt_name(va->elt));
     int64_t m = as_count(I, args[3], "sparse"), nn = as_count(I, args[4], "sparse");
-    if (m < 0 || nn < 0 || m > UINT32_MAX || nn > UINT32_MAX)
-        runtime_error(I, "sparse: bad dimensions");
+    if (m < 0 || nn < 0 || m > DIM_MAX || nn > DIM_MAX)
+        runtime_error(I, "sparse: bad dimensions (limit %lld)", (long long)DIM_MAX);
     uint32_t *ri = malloc((cnt ? cnt : 1) * sizeof *ri);
     uint32_t *ci = malloc((cnt ? cnt : 1) * sizeof *ci);
     bool cx = va->elt == ELT_COMPLEX;
@@ -3874,7 +3892,7 @@ static Value bi_speye(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
     int64_t N = as_count(I, args[0], "speye");
-    if (N < 0 || N > UINT32_MAX) runtime_error(I, "speye: bad dimension");
+    if (N < 0 || N > DIM_MAX) runtime_error(I, "speye: bad dimension (limit %lld)", (long long)DIM_MAX);
     return sp_eye((uint32_t)N);
 }
 
@@ -3885,15 +3903,21 @@ static Value sprand_impl(Interp *I, Value *args, bool normal, const char *who)
     int64_t m = as_count(I, args[0], who), nn = as_count(I, args[1], who);
     double d = args[2].kind == VAL_FLOAT ? args[2].as.f
              : args[2].kind == VAL_INT ? (double)args[2].as.i : -1.0;
-    if (m < 0 || nn < 0 || m > UINT32_MAX || nn > UINT32_MAX) runtime_error(I, "%s: bad dimensions", who);
+    if (m < 0 || nn < 0 || m > DIM_MAX || nn > DIM_MAX) runtime_error(I, "%s: bad dimensions (limit %lld)", who, (long long)DIM_MAX);
     if (d < 0.0 || d > 1.0) runtime_error(I, "%s: density must be in [0, 1]", who);
+    if ((double)m * (double)nn > 1e12) runtime_error(I, "%s: too many cells to draw from (%lld x %lld, limit 1e12)", who, (long long)m, (long long)nn);
     size_t total = (size_t)m * (size_t)nn;
     size_t want = (size_t)(d * (double)total + 0.5);
     if (want > total) want = total;
+    if (want > (size_t)DIM_MAX) runtime_error(I, "%s: too many entries (%zu, limit %lld)", who, want, (long long)DIM_MAX);
     uint8_t  *seen = calloc(total / 8 + 1, 1);
     uint32_t *ri = malloc((want ? want : 1) * sizeof *ri);
     uint32_t *ci = malloc((want ? want : 1) * sizeof *ci);
     double   *vv = malloc((want ? want : 1) * sizeof *vv);
+    if (!seen || !ri || !ci || !vv) {
+        free(seen); free(ri); free(ci); free(vv);
+        runtime_error(I, "%s: out of memory (%lld x %lld)", who, (long long)m, (long long)nn);
+    }
     size_t got = 0;
     while (got < want) {                              /* rejection on a bitset */
         size_t pos = (size_t)(rng_uniform(I) * (double)total);
@@ -4740,7 +4764,7 @@ static Value bi_map_reduce(Interp *I, Value *args, uint32_t n)
 static Value abs_scalar(Interp *I, Value v)
 {
     switch (v.kind) {
-    case VAL_INT:     return val_int(v.as.i < 0 ? -v.as.i : v.as.i);
+    case VAL_INT:     return v.as.i == INT64_MIN ? val_float(0x1p63) : val_int(v.as.i < 0 ? -v.as.i : v.as.i);
     case VAL_FLOAT:   return val_float(fabs(v.as.f));
     case VAL_COMPLEX: return val_float(hypot(v.as.z.re, v.as.z.im));
     case VAL_DUAL: {  /* d|x| = sign(x), one-sided at the kink; sign(0) = 0 */
@@ -7654,6 +7678,10 @@ static Value bi_strrep(Interp *I, Value *args, uint32_t n)
     StrObj *s = want_strobj(I, args[0], "strrep"), *from = want_strobj(I, args[1], "strrep"),
            *to = want_strobj(I, args[2], "strrep");
     if (from->len == 0) runtime_error(I, "strrep: the pattern to replace cannot be empty");
+    double hits = 0;
+    for (uint32_t k = 0; to->len > from->len && k + (uint64_t)from->len <= s->len; )
+        if (memcmp(s->data + k, from->data, from->len) == 0) { hits++; k += from->len; } else k++;
+    check_text(I, s->len + hits * ((double)to->len - from->len), "strrep");
     char *buf = nullptr; size_t blen = 0;
     FILE *ms = open_memstream(&buf, &blen);
     if (!ms) runtime_error(I, "out of memory");
@@ -7790,6 +7818,9 @@ static Value bi_strjoin(Interp *I, Value *args, uint32_t n)
     StrObj *sep = want_strobj(I, args[1], "strjoin");
     ArrObj *a = as_arr(args[0]);
     size_t cells = (size_t)a->rows * a->cols;
+    double bytes = 0;
+    for (size_t k = 0; k < cells; k++) bytes += (double)sep->len + as_str(arr_get(a, k))->len;
+    check_text(I, bytes, "strjoin");
     char *buf = nullptr; size_t blen = 0;
     FILE *ms = open_memstream(&buf, &blen);
     if (!ms) runtime_error(I, "out of memory");
@@ -9199,7 +9230,7 @@ void cozy_help_text(Interp *I, const char *what, FILE *out)
 
 /* ------------------------------------------------------------------ */
 static void rng_seed(Interp *I, uint64_t seed);
-void interp_init(Interp *I) { *I = (Interp){0}; rng_seed(I, 0x9E3779B97F4A7C15ULL); }
+void interp_init(Interp *I) { *I = (Interp){0}; value_refuse = vm_refuse; rng_seed(I, 0x9E3779B97F4A7C15ULL); }
 
 /* ------------------------------------------------------------------ */
 /* linear algebra                                                      */
@@ -11999,10 +12030,12 @@ static Value bi_betainc(Interp *I, Value *args, uint32_t n)
 }
 
 /* Bessel J_n / Y_n: integer order n (scalar), elementwise over x. */
+enum { BESSEL_MAX = 1000000 };            /* the recurrence takes a step for each, and cannot be interrupted */
 static Value sc_besselj(Interp *I, Value nv, Value xv)
 {
     double nd = want_real(I, nv, "besselj");
     if (nd != floor(nd)) runtime_error(I, "besselj: order must be an integer");
+    if (fabs(nd) > BESSEL_MAX) runtime_error(I, "besselj: order too large (limit %d)", BESSEL_MAX);
     return val_float(jn((int)nd, want_real(I, xv, "besselj")));
 }
 static Value bi_besselj(Interp *I, Value *a, uint32_t n) { (void)n; return map_binary(I, a[0], a[1], sc_besselj); }
@@ -12010,6 +12043,7 @@ static Value sc_bessely(Interp *I, Value nv, Value xv)
 {
     double nd = want_real(I, nv, "bessely");
     if (nd != floor(nd)) runtime_error(I, "bessely: order must be an integer");
+    if (fabs(nd) > BESSEL_MAX) runtime_error(I, "bessely: order too large (limit %d)", BESSEL_MAX);
     double x = want_real(I, xv, "bessely");
     if (x <= 0.0) runtime_error(I, "bessely: requires x > 0");
     return val_float(yn((int)nd, x));

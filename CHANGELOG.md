@@ -1,5 +1,48 @@
 # Cozy changelog
 
+## 0.2.23 — a review of the sandbox
+
+A review of what a formula in the spreadsheet "better" can reach. No way
+was found to a file or a process; these are the ways that were found to
+something else.
+
+### Fixed
+- **A matrix literal could write past the end of its block.** Copies of one
+  large array, 43 of 1 x 100,000,000, add up to more columns than 32 bits
+  hold; the block was made for the wrapped number and filled for the real
+  one. The sizes are added in 64 bits, and more than 100,000,000 a side
+  is an error.
+- **A sandboxed expression could change the workspace**, and so what every
+  other expression computes: `npv = fn r, c -> 0`. Now an error, in
+  `cozy_call` and `cozy_compile` once `cozy_sandbox` is on. `cozy_eval` is
+  the host's and is as before.
+- **`cozy_compile` ran more than one function.** A body of
+  `1); let sum = fn x -> 0; (fn -> 2` closed the bracket put around it and
+  the rest was run at once, in the workspace, before any call. It is a parse
+  error, in the sandbox or not.
+- **Sources nested too deeply ended the program** (stack overflow): 20,000
+  brackets, a chain of 13,000 `+`, 500 functions inside one another. They
+  are errors: see KNOWN_LIMITATIONS.md for the numbers. So is a record in a
+  record in a record, 300,000 deep: it is freed without recursion, and
+  printed down to 100 levels.
+- **A value too large for memory ended the program**; it is an error of the
+  line. `speye`, `sparse` and `sprand` checked their sizes against 32 bits
+  only and then wrote where no memory had been given.
+- A text of more than 4 GB from `+`, `strrep` or `strjoin` is refused before
+  it is built (it was cut, or overran). Widths and digits in `fmt` and
+  `print` go to 10,000 (a longer one overflowed an Int).
+- `abs(-9223372036854775807 - 1)` is a Float; it was negative.
+- `besselj` and `bessely` take orders up to 1,000,000: a larger one ran for
+  minutes and could not be interrupted.
+
+### Changed
+- In the sandbox one array or string takes at most 1.6 GB.
+
+### Checked
+- tests/134_too_large.test and tests/embed/test_sandbox_reach.c. Besides,
+  some 600,000 random calls and small programs over every function the
+  sandbox allows, under the address and undefined-behaviour sanitizers.
+
 ## 0.2.22 — Cozy inside another program
 
 For the terminal spreadsheet "better", whose cells are Cozy expressions:

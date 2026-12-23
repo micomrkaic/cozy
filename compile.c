@@ -894,6 +894,9 @@ static void compile_lambda(Interp *I, Compiler *cc, AstNode *n,
                            const char *selfname, uint32_t selflen)
 {
     I->line_borrows_src = true;   /* closures keep chunk->src alive (entry 11) */
+    int nested = 0;               /* a Compiler for each is on the C stack, 16 KB */
+    for (const Compiler *e = cc; e; e = e->enclosing) nested++;
+    if (nested > 100) compile_error(I, n, "functions nested too deeply (limit 100)");
     Chunk *proto = malloc(sizeof *proto);
     if (!proto) abort();
     chunk_init(proto);

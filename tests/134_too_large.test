@@ -1,0 +1,45 @@
+# What was a crash until 0.2.23: values too large to make, sources and values nested too deeply.
+# --- copies of one large array add up past 32 bits: this wrote outside the block it had made ---
+let b = ones(1, 100000000) == 1; [b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b]
+=> !matrix too large (1 x 4300000000, limit 100000000 a side)
+let b = ones(100000000, 1) == 1; [b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b; b]
+=> !matrix too large (4300000000 x 1, limit 100000000 a side)
+# --- no memory is an error of the line, and not the end of the session ---
+let x = 1:3000000; let r = try(fn -> x' * x, 0); r
+=> 0
+# --- sparse matrices of absurd sizes ---
+speye(4000000000)
+=> !speye: bad dimension
+sparse([1], [1], [1], 4294967295, 4294967295)
+=> !sparse: bad dimensions
+sprand(4294967295, 4294967295, 1e-10)
+=> !sprand: bad dimensions
+sprand(100000000, 100000000, 1e-9)
+=> !sprand: too many cells to draw from
+# --- brackets, long chains and functions inside functions ---
+eval(strjoin(repmat("(", 5000, 1), "") + "1" + strjoin(repmat(")", 5000, 1), ""))
+=> !expression nested too deeply
+eval("1" + strjoin(repmat("+1", 100000, 1), ""))
+=> !expression too long or nested too deeply
+eval(strjoin(repmat("-", 100000, 1), "") + "1")
+=> !expression nested too deeply
+eval(strjoin(repmat("fn x -> ", 600, 1), "") + "1")
+=> !functions nested too deeply
+eval(strjoin(repmat("(", 900, 1), "") + "1" + strjoin(repmat(")", 900, 1), ""))
+=> 1
+eval("1" + strjoin(repmat("+1", 2500, 1), ""))
+=> 2501
+# --- a record in a record in a record, freed and shown ---
+let r = 1; for i = 1:300000 do r = {a = r} end; r = 0; r
+=> 0
+let r = 1; for i = 1:300000 do r = {a = r} end; length(str(r)) < 1000
+=> true
+let f = fn -> 1; for i = 1:300000 do let g = f; f = fn -> g end; f = 0; f
+=> 0
+# --- the widths of a placeholder; an order the recurrence would take minutes over; the one Int with no opposite ---
+fmt("{:99999999999}", 1)
+=> !malformed placeholder
+besselj(1e18, 1)
+=> !order too large
+abs(-9223372036854775807 - 1)
+=> 9.22337e+18

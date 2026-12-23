@@ -35,6 +35,7 @@ static void keep_push(Keep *k, Arena *a, char *s)
 static Interp  I;
 static EnvObj *globals;
 static Keep    keep;
+static bool    g_sandboxed;
 static char   *g_out;          /* what the last eval printed; owned here */
 static size_t  g_out_len;
 static bool    g_ok = true;
@@ -307,7 +308,16 @@ CozyExpr *cozy_compile(const char *params, const char *body, char *err, size_t e
         arena_free(a); free(src);
         return NULL;
     }
+    /* One function and nothing else. A body of `1); let sum = 0; (fn -> 2` closes
+     * the bracket put around it, and the rest would run now, in the workspace. */
+    if (prog->kind == AST_BLOCK && !(prog->as.list.count == 1 && prog->as.list.items[0]->kind == AST_LAMBDA)) {
+        put_err(err, errcap, "parse error: a closing bracket without an opening one");
+        arena_free(a); free(src);
+        return NULL;
+    }
+    I.frozen = g_sandboxed;
     Value r = vm_eval_program(&I, prog, globals, /*echo=*/false);
+    I.frozen = false;
     if (I.had_error || r.kind != VAL_CLOSURE) {
         put_err(err, errcap, I.had_error ? I.err : "not a function");
         value_release(r);
@@ -341,7 +351,9 @@ CozyValue *cozy_call(CozyExpr *f, CozyValue *const *args, int nargs, char *err, 
     FILE *cap = open_memstream(&g_out, &g_out_len);   /* swallow any printing */
     value_set_out(cap);
     bool ok = true;
+    I.frozen = g_sandboxed;                           /* =(npv = fn a, b -> 0) would change every other formula */
     Value r = vm_call_top(&I, f->fn, av, (uint32_t)nargs, &ok);
+    I.frozen = false;
     if (cap) fclose(cap);
     value_set_out(NULL);
     if (!ok) { put_err(err, errcap, I.err); value_release(r); return NULL; }
@@ -372,7 +384,6 @@ static const char *const cozy_pure[] = {
     "getfield","setfield","nlmin","ismissing","date","datestr","today","year","month",
     "day","quarter","weekday","dropmissing","now","fzero","fminbnd","integral", NULL
 };
-static bool g_sandboxed;
 static bool is_pure(const char *name)
 {
     for (const char *const *p = cozy_pure; *p; p++) if (!strcmp(*p, name)) return true;
@@ -406,5 +417,6 @@ void cozy_sandbox(void)
             if (!is_pure(nm)) as_blt(v)->fn = bi_denied;
         }
     }
+    value_set_limit((size_t)1600000000);  /* one value: 1e8 complex numbers, the most zeros() makes */
     g_sandboxed = true;
 }

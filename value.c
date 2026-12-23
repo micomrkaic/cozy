@@ -104,7 +104,58 @@ size_t elt_size(EltType e)
 /* ------------------------------------------------------------------ */
 static void env_free(EnvObj *e);
 
+void (*value_refuse)(const char *msg);
+static size_t g_limit = sizeof(size_t) > 4 ? (size_t)0x8000000000ULL : SIZE_MAX;   /* 512 GB: past any machine's memory */
+void value_set_limit(size_t bytes) { g_limit = bytes; }
+size_t value_text_limit(void) { return g_limit < UINT32_MAX - 1 ? g_limit : UINT32_MAX - 1; }
+[[noreturn]] static void refuse(const char *what, double rows, double cols)
+{
+    char m[120];
+    snprintf(m, sizeof m, "%s (%.15g x %.15g)", what, rows, cols);
+    if (value_refuse) value_refuse(m);
+    fprintf(stderr, "cozy: %s\n", m);
+    abort();
+}
+/* n * size bytes, refused past the limit (counted in 64 bits: a browser's size_t has 32) */
+static void check_size(uint64_t n, size_t size, double rows, double cols)
+{
+    uint64_t bytes;
+    if (__builtin_mul_overflow(n, size, &bytes) || bytes > g_limit) refuse("result too large", rows, cols);
+}
+
+static void obj_dispose(Obj *o);
+
+/* A record in a record in a record, or a closure that holds a closure, frees
+ * what it holds and so on down; a loop can nest them far deeper than the C
+ * stack (a segmentation fault until 0.2.23). Past a depth they wait in a list
+ * for the outermost call. */
+enum { FREE_DEPTH = 200 };
+static int  g_free_depth;
+static Obj **g_wait;
+static size_t g_nwait, g_cwait;
 static void obj_free(Obj *o)
+{
+    if (o->kind != VAL_RECORD && o->kind != VAL_CLOSURE) { obj_dispose(o); return; }
+    if (g_free_depth >= FREE_DEPTH) {
+        if (g_nwait == g_cwait) {
+            size_t c = g_cwait ? g_cwait * 2 : 64;
+            Obj **w = realloc(g_wait, c * sizeof *w);
+            if (!w) return;                              /* leaked, not crashed */
+            g_wait = w; g_cwait = c;
+        }
+        g_wait[g_nwait++] = o;
+        return;
+    }
+    g_free_depth++;
+    obj_dispose(o);
+    if (g_free_depth == 1) {
+        while (g_nwait) obj_dispose(g_wait[--g_nwait]);
+        free(g_wait); g_wait = nullptr; g_cwait = 0;
+    }
+    g_free_depth--;
+}
+
+static void obj_dispose(Obj *o)
 {
     switch (o->kind) {
     case VAL_STRING:
@@ -189,9 +240,10 @@ static Obj *alloc_obj(size_t size, ValueKind kind)
 /* ------------------------------------------------------------------ */
 Value val_string(const char *bytes, uint32_t len)
 {
+    if (len > value_text_limit()) refuse("text too long", 1, len);
     StrObj *s = (StrObj *)alloc_obj(sizeof *s, VAL_STRING);
-    s->data = malloc(len + 1u);
-    if (!s->data) abort();
+    s->data = malloc((size_t)len + 1);
+    if (!s->data) { free(s); refuse("out of memory", 1, len); }
     memcpy(s->data, bytes, len);
     s->data[len] = '\0';
     s->len = len;
@@ -200,34 +252,49 @@ Value val_string(const char *bytes, uint32_t len)
 
 Value val_array(EltType elt, uint32_t rows, uint32_t cols)
 {
+    size_t n = (size_t)rows * cols;
+    check_size((uint64_t)rows * cols, elt_size(elt), rows, cols);
     ArrObj *a = (ArrObj *)alloc_obj(sizeof *a, VAL_ARRAY);
     a->elt = elt; a->rows = rows; a->cols = cols;
-    size_t n = (size_t)rows * cols;
     a->data = n ? calloc(n, elt_size(elt)) : nullptr;
-    if (n && !a->data) abort();
+    if (n && !a->data) { free(a); refuse("out of memory", rows, cols); }
     return (Value){ .kind = VAL_ARRAY, .as.obj = &a->obj };
 }
 
 Value val_sparse(EltType elt, uint32_t rows, uint32_t cols, uint32_t nnz)
 {
+    size_t size = elt == ELT_COMPLEX ? sizeof(Cplx) : sizeof(double);
+    check_size((uint64_t)rows + 1, sizeof(uint32_t), rows, cols);
+    check_size(nnz, size, rows, cols);
     SpObj *s = malloc(sizeof *s);
+    if (!s) abort();
     s->obj = (Obj){ .kind = VAL_SPARSE, .rc = 1 };
     s->elt = elt; s->rows = rows; s->cols = cols; s->nnz = nnz;
     s->rowptr = calloc((size_t)rows + 1, sizeof *s->rowptr);
     s->colind = malloc((size_t)(nnz ? nnz : 1) * sizeof *s->colind);
-    s->vals   = malloc((size_t)(nnz ? nnz : 1) * (elt == ELT_COMPLEX ? sizeof(Cplx) : sizeof(double)));
+    s->vals   = malloc((size_t)(nnz ? nnz : 1) * size);
+    if (!s->rowptr || !s->colind || !s->vals) {
+        free(s->rowptr); free(s->colind); free(s->vals); free(s);
+        refuse("out of memory", rows, cols);
+    }
     return (Value){ .kind = VAL_SPARSE, .as.obj = &s->obj };
 }
 
 Value val_tensor(uint32_t rank, const uint32_t *dims)
 {
+    uint64_t cells = 1;
+    for (uint32_t k = 0; k < rank; k++) {
+        if (dims[k] && cells > UINT64_MAX / dims[k]) refuse("result too large", (double)cells, dims[k]);
+        cells *= dims[k];
+    }
+    check_size(cells, sizeof(double), (double)cells, 1);
     TenObj *t = malloc(sizeof *t);
     if (!t) abort();
     t->obj = (Obj){ .kind = VAL_TENSOR, .rc = 1 };
     t->rank = rank; t->n = 1;
     for (uint32_t k = 0; k < TEN_MAX_RANK; k++) { t->dims[k] = k < rank ? dims[k] : 1; t->n *= t->dims[k]; }
     t->data = calloc(t->n ? t->n : 1, sizeof *t->data);
-    if (!t->data) abort();
+    if (!t->data) { size_t n = t->n; free(t); refuse("out of memory", (double)n, 1); }
     return (Value){ .kind = VAL_TENSOR, .as.obj = &t->obj };
 }
 
@@ -849,6 +916,9 @@ void value_print(FILE *out, Value v)
         break;
     }
     case VAL_RECORD: {
+        static int depth;                                /* a loop can nest records deeper than the C stack */
+        if (depth >= 100) { fputs("{...}", out); break; }
+        depth++;
         RecObj *r = as_rec(v);
         bool saved = g_multiline; g_multiline = false;   /* fields stay compact/single-line */
         fputc('{', out);
@@ -858,6 +928,7 @@ void value_print(FILE *out, Value v)
             value_print(out, r->vals[i]);
         }
         fputc('}', out);
+        depth--;
         g_multiline = saved;
         break;
     }

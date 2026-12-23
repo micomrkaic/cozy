@@ -108,7 +108,8 @@ char       *cozy_format(const CozyValue *v);      /* display text, malloc'd: cal
 
 /* Compile "fn <params> -> <body>" once. params is a comma list ("x, y", or
  * "" for none). Returns NULL and writes a message to err on a parse error.
- * Compiling evaluates nothing but the function value itself. */
+ * Compiling evaluates nothing but the function value itself: a body that closes
+ * the bracket around it and goes on is a parse error. */
 CozyExpr  *cozy_compile(const char *params, const char *body, char *err, size_t errcap);
 /* Call it. args are borrowed. NULL result = runtime error, message in err. */
 CozyValue *cozy_call(CozyExpr *f, CozyValue *const *args, int nargs, char *err, size_t errcap);
@@ -119,7 +120,12 @@ void       cozy_expr_free(CozyExpr *f);
  * process access (system, run, load, eval, readcsv, save, ...), output,
  * global state (format, clear). A builtin added to Cozy later is DENIED until
  * someone adds its name to the list. Call it AFTER trusted setup: load()
- * packages first, since load is denied afterwards. Irreversible in a session. */
+ * packages first, since load is denied afterwards. Irreversible in a session.
+ *
+ * A compiled expression then cannot change the workspace either: assigning a
+ * global raises an error, in its own text and in functions defined with
+ * cozy_eval; cozy_eval itself still can. No single array or string may take
+ * more than 1.6 GB. Total memory and time are the host's to watch. */
 void cozy_sandbox(void);
 bool cozy_is_sandboxed(void);
 

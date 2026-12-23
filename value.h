@@ -158,6 +158,15 @@ Value val_string(const char *bytes, uint32_t len);   /* copies */
 Value val_array(EltType elt, uint32_t rows, uint32_t cols);   /* zeroed */
 Value val_record(uint32_t count);                    /* keys/vals filled by caller */
 Value val_closure_vm(struct Chunk *proto, Value *upvalues, uint32_t nup);  /* takes ownership of upvalues */
+/* A value too large to make. value.c has no Interp to raise with, so it asks
+ * this (set by interp_init): inside a run it raises an ordinary error; outside
+ * one it returns, and the caller gives up. */
+extern void (*value_refuse)(const char *msg);
+/* The most bytes one array, sparse matrix, tensor or string may take. A host's
+ * sandbox sets it (embed.c); otherwise only memory is the limit. */
+void   value_set_limit(size_t bytes);
+size_t value_text_limit(void);             /* and for a string never past its 32-bit length */
+
 Value val_builtin(const char *name, BuiltinFn fn, uint32_t min_arity, uint32_t max_arity);
 
 /* --- accessors --- */

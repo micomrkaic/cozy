@@ -117,7 +117,7 @@ Value sp_eye(uint32_t n)
 Value sp_add(const SpObj *a, const SpObj *b, double sign)
 {
     EltType elt = (a->elt == ELT_COMPLEX || b->elt == ELT_COMPLEX) ? ELT_COMPLEX : ELT_FLOAT;
-    uint32_t cap = a->nnz + b->nnz;
+    size_t cap = (size_t)a->nnz + b->nnz;
     uint32_t *ci = malloc((size_t)(cap ? cap : 1) * sizeof *ci);
     Cplx    *cv = malloc((size_t)(cap ? cap : 1) * sizeof *cv);
     uint32_t *rp = calloc((size_t)a->rows + 1, sizeof *rp);
