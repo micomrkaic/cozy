@@ -24,6 +24,8 @@ typedef struct Interp {
     EnvObj  *builtins;            /* the standard library alone, as a table that never
                                      changes: what a package sees under its own names */
     uint64_t rng_s[4];            /* xoshiro256** state (never all-zero) */
+    bool     frozen;              /* the workspace's names may not change: a formula a
+                                     sandboxed host compiles or calls (embed.c) */
     bool     line_borrows_src;    /* set by the compiler when the compiled line
                                      creates values pointing into its source or
                                      arena (closures via chunk->src, record

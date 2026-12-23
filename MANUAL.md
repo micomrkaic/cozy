@@ -2622,7 +2622,13 @@ cozy_expr_free(f);
 `cozy_sandbox` cannot be undone in a session. After it, files, processes,
 `eval`, `load`, printing and `format` are refused with an error, so load
 packages before the call. The list is one of what is allowed: a builtin
-added to Cozy later is refused until its name is put there. `make lib-asan`
+added to Cozy later is refused until its name is put there. A compiled
+expression can no longer change the workspace either: `npv = fn r, c -> 0`
+is an error, so one formula cannot alter what another one computes, while
+names it declares with `let` are its own, and `cozy_eval`, which is the
+host speaking, still defines and assigns. One array or string may take at
+most 1.6 GB. How long a call runs, and what many values take together, are
+left to the host. `make lib-asan`
 builds the same library with the address and undefined-behaviour
 sanitizers, for a host that tests itself under them.
 

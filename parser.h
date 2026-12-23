@@ -20,6 +20,8 @@ typedef struct {
     void   **scratch;     /* live parser scratch buffers, freed on parse error */
     uint32_t scr_len, scr_cap;
     int     in_index;     /* >0 while parsing index args (enables 'end') */
+    uint32_t depth;       /* expressions being parsed inside one another */
+    uint32_t height;      /* of the tallest tree finished inside the current one */
     const char *src_begin; /* start of the source buffer (docstring capture) */
 } Parser;
 

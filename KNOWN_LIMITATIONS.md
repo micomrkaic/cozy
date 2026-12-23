@@ -284,6 +284,10 @@ compiled.
   of more than 65,535 bytes of compiled code, which a literal of 21,843
   numbers inside an `if`, a loop, `&&`, `||` or a default argument
   needs. Set the literal in a variable first.
+  Expressions nest at most 1000 deep, functions written inside functions
+  100, and a chain of operators such as `1 + 1 + ...`, or of `elseif`, has
+  at most 3000 links (each was a crash at some depth until 0.2.23). An
+  array has at most 100,000,000 rows and as many columns.
 - **`eigs` finds a few eigenvalues at the edge of the spectrum, or near a
   shift.** Interior eigenvalues need the shift (which factors `A - sigma
   I`; a complex shift needs a dense matrix). A matrix that is not symmetric

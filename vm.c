@@ -298,6 +298,18 @@ atomic_int cozy_break;
     runtime_error(I, "interrupted");
 }
 
+[[noreturn]] static void frozen_name(Interp *I, const char *name, uint32_t len)
+{
+    runtime_error(I, "cannot change '%.*s' here: only a name declared with let inside the same brackets", (int)len, name);
+}
+
+/* A value too large, or no memory for it (value.h): the statement's error. */
+static Interp *vm_interp;
+void vm_refuse(const char *msg)
+{
+    if (vm_depth > 0) runtime_error(vm_interp, "%s", msg);
+}
+
 static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t argc, VMEach *each, bool *ok)
 {
     /* An interrupt is raised here only inside another run: at depth 0 there
@@ -345,6 +357,7 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
         return val_null();
     }
 
+    vm_interp = I;
     CallFrame *fr = &st->frames[st->nframe - 1];
 
     /* The running frame's instruction pointer and the stack pointer live in
@@ -489,6 +502,7 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
         case OP_DEFINE: {
             uint16_t k = RD_U16();
             EnvObj *g = ch_->home ? ch_->home : st->globals;
+            if (I->frozen && !ch_->home) frozen_name(I, ch_->names[k], ch_->namelens[k]);
             if (g->sealed)                               /* eval("let ...") in a package's function */
                 runtime_error(I, "let %.*s: a package's names are fixed once its file has loaded",
                               (int)ch_->namelens[k], ch_->names[k]);
@@ -499,6 +513,7 @@ static Value vm_run(Interp *I, Chunk *ch, Value closure, Value *args, uint32_t a
             uint16_t k = RD_U16();
             EnvObj *g = ch_->home ? ch_->home : st->globals;
             EnvCache *gc = &ch_->name_cache[k];
+            if (I->frozen && !ch_->home) frozen_name(I, ch_->names[k], ch_->namelens[k]);
             if (env_cache_hit(g, gc) && gc->slot >= g->n_protected) {
                 Value old = g->vals[gc->slot];           /* (a library name is shadowed by let, never assigned) */
                 g->vals[gc->slot] = vm_retain(PEEK(0));
