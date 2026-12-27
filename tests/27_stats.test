@@ -52,7 +52,7 @@ var([1, 2], 2)
 => !normalization must be 0
 quantile([1, 2, 3], 1.5)
 => !p must be in [0, 1]
-std([1 + 2i, 3])
+median([1 + 2i, 3])
 => !complex data has no ordering
 median([1, 2], 3)
 => !dim
@@ -115,5 +115,5 @@ unique([])
 # NaN != NaN: kept, sorted last (deterministic total order)
 unique([0/0, 1, 0/0])
 => [1, nan, nan]
-unique([1i, 2])
-=> !no ordering
+unique([2i, 2])
+=> [2i, 2+0i]

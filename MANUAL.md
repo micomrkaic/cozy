@@ -1231,6 +1231,26 @@ cozy> (1i)^(1i)
 0.20788+0i
 ```
 
+**Statistics.** `sum`, `mean`, `prod` and the cumulative sums take complex
+data, and `"omit"` leaves out an entry when either of its parts is `nan`.
+`var` and `std` measure the spread `|z - mean|`, so they are real. `cov(x, y)`
+is the mean of `x` times the conjugate of `y`, each less its mean: a covariance
+matrix is Hermitian, with the variances on its diagonal. Complex numbers have
+no order, so `sort`, `min`, `max`, `median` and `quantile` refuse them;
+`unique` and `match` only look for equal ones, and take them. `integral` takes
+a complex integrand along the real line, and `interp1` a complex `y`.
+
+```
+cozy> var([1i, 2, 5])
+6.66667
+cozy> cov([1i, 2, 5], [1, 2i, 3])
+2.5+0.166667i
+cozy> mean([1i, nan, 2], "omit")
+1+0.5i
+cozy> integral(fn t -> exp(1i * t), 0, 1)
+0.841471+0.459698i
+```
+
 **The Fourier transform.** `fft(x)` is the discrete Fourier transform of a
 vector and `ifft` its inverse, in the convention of numpy and Octave:
 entry `k` is the sum of `x[j] * exp(-2 pi i (j-1)(k-1) / n)`, and the
@@ -2787,8 +2807,8 @@ cozy> clear("scatter"); who
 |---|---|
 | `fzero(f, a, b)` | root of f in [a, b] (Brent; f(a), f(b) must differ in sign) |
 | `fminbnd(f, a, b)` | minimum of f on [a, b] (Brent) -> {x, fx} |
-| `integral(f, a, b[, tol])` | definite integral (adaptive Simpson, finite limits; default tol 1e-10) |
-| `interp1(x, y, xq[, method[, outside]])` | interpolate the points (x, y) at xq; x increasing. method: "linear" (default), "nearest", "previous", "next", "pchip" (shape-preserving cubic) or "spline" (not-a-knot cubic). Outside the range of x: nan, or the number given as the fifth argument, or "extrap" to continue the end piece. A matrix y is a series per column |
+| `integral(f, a, b[, tol])` | definite integral (adaptive Simpson, finite limits; default tol 1e-10); f(x) may be complex |
+| `interp1(x, y, xq[, method[, outside]])` | interpolate the points (x, y) at xq; x increasing. method: "linear" (default), "nearest", "previous", "next", "pchip" (shape-preserving cubic) or "spline" (not-a-knot cubic). Outside the range of x: nan, or the number given as the fifth argument, or "extrap" to continue the end piece. A matrix y is a series per column. y may be complex: each part is interpolated |
 
 ### Data files
 
@@ -2840,9 +2860,9 @@ cozy> clear("scatter"); who
 |---|---|
 | `sum(A) \| sum(A, dim) \| sum(..., "omit")` | sum of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `prod(A) \| prod(A, dim)` | product of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column |
-| `cov(X[, w]) \| cov(x, y[, w])` | covariance matrix of X's columns (rows = observations), or scalar cov of two vectors; w as in var |
-| `corr(X) \| corr(x, y)` | Pearson correlation matrix of X's columns, or scalar correlation of two vectors |
-| `var(A) \| var(A, w) \| var(A, w, dim) \| var(..., "omit")` | variance; w = 0 divides by N-1 (the default; [] also means it), w = 1 by N. Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
+| `cov(X[, w]) \| cov(x, y[, w])` | covariance matrix of X's columns (rows = observations), or scalar cov of two vectors; w as in var. Of complex data, the mean of x times the conjugate of y, less their means: a Hermitian matrix |
+| `corr(X) \| corr(x, y)` | Pearson correlation matrix of X's columns, or scalar correlation of two vectors; complex data as in cov |
+| `var(A) \| var(A, w) \| var(A, w, dim) \| var(..., "omit")` | variance (of complex data the mean of \|z - mean\|^2, a real number); w = 0 divides by N-1 (the default; [] also means it), w = 1 by N. Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `std(A) \| std(A, w) \| std(A, w, dim) \| std(..., "omit")` | standard deviation (the square root of var, same w and same forms). Along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `median(A) \| median(A, dim) \| median(..., "omit")` | median of all elements, or along a dimension: dim 1 works down each column and gives a row, dim 2 works across each row and gives a column. nan is missing data and propagates; "omit" (always the last argument) skips it |
 | `quantile(x, p) \| quantile(x, p, "omit")` | quantile(s) of the data at probability p (scalar or vector); linear interpolation; nan propagates, "omit" skips it |
@@ -2870,13 +2890,13 @@ cozy> clear("scatter"); who
 
 | Signature | Description |
 |---|---|
-| `unique(A)` | sorted distinct elements; vectors keep orientation, matrices flatten to a row; every nan is kept, last |
+| `unique(A)` | sorted distinct elements; vectors keep orientation, matrices flatten to a row; every nan is kept, last; complex numbers go by real part, then imaginary |
 | `sort(A) \| sort(A, "desc")` | ascending sort, or descending with "desc": a vector as a whole, a matrix by column; nan sorts last in both directions |
 | `find(mask)` | 1-based positions of nonzero/true elements (row-major) |
 | `order(x) \| order(x, "desc")` | the positions that sort a vector: x[order(x)] is sort(x). Stable (equal elements keep their order); nan last in both directions; numbers or strings |
 | `argmax(x) \| argmax(x, "omit")` | position of the first largest element (row-major, as find counts). A missing element (nan) is an error; "omit" passes over the missing |
 | `argmin(x) \| argmin(x, "omit")` | position of the first smallest element (row-major, as find counts). A missing element (nan) is an error; "omit" passes over the missing |
-| `match(x, table)` | for each element of x, the position of its first occurrence in table, or 0; shaped as x. Numbers among numbers, strings among strings; nan matches nothing. Membership and joins are built on it (load("set") for ismember, union, intersect, setdiff) |
+| `match(x, table)` | for each element of x, the position of its first occurrence in table, or 0; shaped as x. Numbers among numbers, strings among strings; nan matches nothing; complex numbers match when both parts are equal. Membership and joins are built on it (load("set") for ismember, union, intersect, setdiff) |
 | `pick(mask, a, b)` | elementwise select: a where the mask is true, else b |
 | `cumsum(A)` | cumulative sum along a vector, or down each column |
 | `cumprod(A)` | cumulative product along a vector, or down each column |
@@ -2923,7 +2943,7 @@ cozy> clear("scatter"); who
 |---|---|
 | `tensor(dims) \| tensor(dims, values)` | a tensor: real numbers on 3 to 8 axes, with the extents in dims. Zeros, or the values (a real array or a tensor with as many elements, taken row by row, the last index running fastest; or one number for all). T[i, j, k] is an element; an Int index drops its axis and a colon or range keeps it, and what is left with two axes is a matrix, with one a column: T[1, :, :] is a matrix like any other. Tensors add to one of their own shape and scale by a number; see contract, outer, permute |
 | `contract(A, B, i, j) \| contract(T, i, j)` | sum over axis i of A against axis j of B (which must have one extent); the result has A's other axes, then B's. i and j may be vectors of Ints, to sum over several pairs at once. A and B are tensors, matrices or vectors: contract(A, B, 2, 1) of two matrices is A * B. With one operand, contract(T, i, j) is its trace over two of its own axes. A result with two axes is a matrix, with one a column, with none a number |
-| `outer(a, b, ...)` | the outer product: every product of one element from each argument, on the axes of all of them in turn. outer(u, v) of two vectors is the matrix u * v'; three vectors make a tensor of three axes. The arguments are vectors, matrices, tensors or numbers (2 to 8 of them, 8 axes at most) |
+| `outer(a, b, ...)` | the outer product: every product of one element from each argument, on the axes of all of them in turn. outer(u, v) of two vectors is the matrix u * v.'; three vectors make a tensor of three axes. The arguments are vectors, matrices, tensors or numbers (2 to 8 of them, 8 axes at most). Complex ones are not conjugated, and give at most two axes: a tensor is real |
 | `permute(T, p)` | the axes of a tensor reordered: axis k of the result is axis p[k] of T (for a matrix this is the transpose, A') |
 | `ndims(x)` | how many axes x has: 3 to 8 for a tensor, 2 for an array (a matrix, a vector) or a sparse matrix, 0 for a number or anything else |
 | `coskew(X)` | the co-skewness tensor of the columns of X (rows are observations): element [i, j, k] is the mean of z_i * z_j * z_k, z being X less its column means. Three axes of n for n columns. A moment: divided by the number of rows. The third moment of the portfolio X * w is this contracted with w three times |

@@ -2770,8 +2770,57 @@ static Value tensor_neg(const TenObj *t)
 /* outer(a, b, ...): every product of one element from each, on the axes of
  * all of them in turn. outer(u, v) of two vectors is the matrix u v';
  * outer(x, x, x) the three-axis tensor of a third moment. */
+static bool any_cplx(Value v) { return v.kind == VAL_COMPLEX || (is_array(v) && as_arr(v)->elt == ELT_COMPLEX); }
+/* ... with complex numbers among the arguments (0.2.24). A tensor is real, so
+ * the result has two axes at most. A product is a product: nothing is conjugated. */
+static Value outer_cplx(Interp *I, Value *args, uint32_t n)
+{
+    uint32_t rank = 0, dims[2] = { 1, 1 };
+    size_t total = 1;
+    for (uint32_t k = 0; k < n; k++) {
+        TenView v = { .n = 1 };
+        if (args[k].kind == VAL_COMPLEX) continue;
+        if (any_cplx(args[k])) {
+            const ArrObj *a = as_arr(args[k]);
+            v.n = (size_t)a->rows * a->cols;
+            if (!v.n) runtime_error(I, "outer: an argument is empty");
+            ten_as_matrix(&v, args[k]);
+            if (a->rows == 1 || a->cols == 1) { v.rank = 1; v.dims[0] = (uint32_t)v.n; }
+        } else ten_view(I, args[k], &v, "outer", "an argument");
+        if (rank + v.rank > 2)
+            runtime_error(I, "outer: a tensor holds real numbers — with complex ones the result has at most two axes");
+        if (total > TEN_LIMIT / v.n) runtime_error(I, "outer: more than %u elements", TEN_LIMIT);
+        memcpy(dims + rank, v.dims, v.rank * sizeof dims[0]);
+        rank += v.rank; total *= v.n;
+    }
+    Value out = val_array(ELT_COMPLEX, dims[0], dims[1]);
+    Cplx *o = (Cplx *)as_arr(out)->data;
+    size_t have = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        const ArrObj *a = is_array(args[k]) ? as_arr(args[k]) : nullptr;
+        size_t m = a ? (size_t)a->rows * a->cols : 1;
+        if (!have) {
+            for (size_t j = 0; j < m; j++) o[j] = as_cplx(a ? arr_get((ArrObj *)a, j) : args[k]);
+            have = m;
+            continue;
+        }
+        for (size_t i = have; i-- > 0; ) {             /* from the end, in place: o[i] is read before it is written over */
+            Cplx x = o[i];
+            for (size_t j = 0; j < m; j++) {
+                Cplx y = as_cplx(a ? arr_get((ArrObj *)a, j) : args[k]);
+                o[i * m + j] = (Cplx){ x.re * y.re - x.im * y.im, x.re * y.im + x.im * y.re };
+            }
+        }
+        have *= m;
+    }
+    if (rank) return out;
+    Cplx z = o[0];
+    value_release(out);
+    return val_complex(z.re, z.im);
+}
 static Value bi_outer(Interp *I, Value *args, uint32_t n)
 {
+    for (uint32_t k = 0; k < n; k++) if (any_cplx(args[k])) return outer_cplx(I, args, n);
     TenView v[TEN_MAX_RANK];
     uint32_t rank = 0, dims[TEN_MAX_RANK] = { 0 };
     size_t total = 1;
@@ -3647,9 +3696,22 @@ static int dim_arg(Interp *I, Value v, const char *name)
     return (int)d;
 }
 
+/* a complex number is missing when either part is, as isnan has it */
+static bool cplx_nan(Cplx z) { return isnan(z.re) || isnan(z.im); }
+
 /* the "omit" option: filter NaN once, then reduce as before */
 static Value omit_missing(Value v)
 {
+    if (is_array(v) && as_arr(v)->elt == ELT_COMPLEX) {        /* until 0.2.24 left as it was: "omit" did nothing */
+        ArrObj *a = as_arr(v);
+        size_t c = (size_t)a->rows * a->cols, kept = 0;
+        const Cplx *d = (const Cplx *)a->data;
+        for (size_t k = 0; k < c; k++) kept += !cplx_nan(d[k]);
+        Value out = val_array(ELT_COMPLEX, a->cols == 1 ? (uint32_t)kept : 1, a->cols == 1 ? 1 : (uint32_t)kept);
+        Cplx *o = (Cplx *)as_arr(out)->data;
+        for (size_t k = 0, w = 0; k < c; k++) if (!cplx_nan(d[k])) o[w++] = d[k];
+        return out;
+    }
     if (!is_array(v) || as_arr(v)->elt != ELT_FLOAT) return value_retain(v);
     ArrObj *a = as_arr(v);
     size_t c = (size_t)a->rows * a->cols, kept = 0;
@@ -3689,6 +3751,9 @@ static Value omit_call(Interp *I, BuiltinFn self, Value *args, uint32_t n)
     if (n >= 2 && is_omit(args[n-1])) return omit_call(I, fn_self, args, n);
 
 static Value bi_sum(Interp *I, Value *args, uint32_t n);
+static Value bi_mean(Interp *I, Value *args, uint32_t n);
+static Value bi_var(Interp *I, Value *args, uint32_t n);
+static Value bi_std(Interp *I, Value *args, uint32_t n);
 
 /* "omit" together with a dimension: f(A, ..., dim, "omit"). Each column (dim 1)
  * or row (dim 2) is reduced on its own, without its missing values, by the
@@ -3712,12 +3777,42 @@ static Value strip_reduce(Interp *I, BuiltinFn self, Value *a2, uint32_t n2, Val
     return r;
 }
 
+/* the same for a complex array: a sum or a mean is complex, a var or a std real */
+static Value omit_dim_cplx(Interp *I, BuiltinFn self, Value *args, uint32_t n, int dim, uint32_t nextra)
+{
+    bool spread = self == bi_var || self == bi_std;
+    if (!spread && self != bi_sum && self != bi_mean) return self(I, args, n);     /* it says why not */
+    ArrObj *a = as_arr(args[0]);
+    uint32_t R = a->rows, C = a->cols, outn = (dim == 1) ? C : R, len = (dim == 1) ? R : C;
+    const Cplx *d = (const Cplx *)a->data;
+    Value out = val_array(spread ? ELT_FLOAT : ELT_COMPLEX, dim == 1 ? 1 : R, dim == 1 ? C : 1);
+    for (uint32_t k = 0; k < outn; k++) {
+        uint32_t kept = 0, w = 0;
+        for (uint32_t j = 0; j < len; j++) kept += !cplx_nan(dim == 1 ? d[(size_t)j * C + k] : d[(size_t)k * C + j]);
+        if (kept == 0) {
+            arr_set(as_arr(out), k, spread ? val_float(NAN) : self == bi_sum ? val_complex(0, 0) : val_complex(NAN, NAN));
+            continue;
+        }
+        Value strip = val_array(ELT_COMPLEX, kept, 1);
+        for (uint32_t j = 0; j < len; j++) {
+            Cplx z = dim == 1 ? d[(size_t)j * C + k] : d[(size_t)k * C + j];
+            if (!cplx_nan(z)) ((Cplx *)as_arr(strip)->data)[w++] = z;
+        }
+        Value a2[2] = { strip, nextra ? args[1] : val_null() };
+        Value r = strip_reduce(I, self, a2, 1 + nextra, out);
+        arr_set(as_arr(out), k, r);
+        value_release(strip);
+    }
+    return out;
+}
+
 static Value omit_dim_call(Interp *I, BuiltinFn self, Value *args, uint32_t n,
                            uint32_t dimpos, uint32_t nextra, const char *who)
 {
     if (!is_array(args[0])) runtime_error(I, "%s: the dim form needs an array", who);
     int dim = dim_arg(I, args[dimpos], who);
     ArrObj *a = as_arr(args[0]);
+    if (a->elt == ELT_COMPLEX) return omit_dim_cplx(I, self, args, n, dim, nextra);
     if (a->elt != ELT_FLOAT) return self(I, args, n);          /* nothing can be missing */
     uint32_t R = a->rows, C = a->cols;
     uint32_t outn = (dim == 1) ? C : R, len = (dim == 1) ? R : C;
@@ -6539,21 +6634,41 @@ static Value bi_fminbnd(Interp *I, Value *args, uint32_t n)
     runtime_error(I, "fminbnd: did not converge in 500 iterations");
 }
 
+/* The integrand may be complex (0.2.24); *cplx says that it was, somewhere. */
+static Cplx call_fz(Interp *I, Value f, double x, bool *cplx)
+{
+    Value arg = val_float(x);
+    Value r = call_value(I, f, &arg, 1);
+    if (r.kind == VAL_INT || r.kind == VAL_FLOAT || r.kind == VAL_COMPLEX) {
+        if (r.kind == VAL_COMPLEX) *cplx = true;
+        return as_cplx(r);
+    }
+    ValueKind k = r.kind;
+    value_release(r);
+    runtime_error(I, "integral: f(x) must return a real or complex scalar, got %s", type_name(k));
+}
+/* Simpson's rule on an interval of length h, one part at a time */
+static double simpson1(double h, double l, double m, double r) { return h / 6.0 * (l + 4.0 * m + r); }
+static Cplx simpson(double h, Cplx l, Cplx m, Cplx r)
+{
+    return (Cplx){ simpson1(h, l.re, m.re, r.re), simpson1(h, l.im, m.im, r.im) };
+}
+
 /* Adaptive Simpson with Richardson error estimate (|S2 - S1| / 15). */
-static double simpson_rec(Interp *I, Value f, double a, double fa2, double m, double fm,
-                          double b, double fb2, double whole, double tol, int depth)
+static Cplx simpson_rec(Interp *I, Value f, double a, Cplx fa2, double m, Cplx fm,
+                        double b, Cplx fb2, Cplx whole, double tol, int depth, bool *cplx)
 {
     if (depth > 60)
         runtime_error(I, "integral: failed to converge (singular or wildly oscillatory integrand?)");
     double lm = 0.5 * (a + m), rm = 0.5 * (m + b);
-    double flm = call_f1(I, f, lm, "integral"), frm = call_f1(I, f, rm, "integral");
-    double left  = (m - a) / 6.0 * (fa2 + 4.0 * flm + fm);
-    double right = (b - m) / 6.0 * (fm + 4.0 * frm + fb2);
-    double delta = left + right - whole;
-    if (fabs(delta) <= 15.0 * tol)
-        return left + right + delta / 15.0;
-    return simpson_rec(I, f, a, fa2, lm, flm, m, fm, left,  0.5 * tol, depth + 1)
-         + simpson_rec(I, f, m, fm, rm, frm, b, fb2, right, 0.5 * tol, depth + 1);
+    Cplx flm = call_fz(I, f, lm, cplx), frm = call_fz(I, f, rm, cplx);
+    Cplx left = simpson(m - a, fa2, flm, fm), right = simpson(b - m, fm, frm, fb2);
+    Cplx delta = { left.re + right.re - whole.re, left.im + right.im - whole.im };
+    if (hypot(delta.re, delta.im) <= 15.0 * tol)
+        return (Cplx){ left.re + right.re + delta.re / 15.0, left.im + right.im + delta.im / 15.0 };
+    Cplx l = simpson_rec(I, f, a, fa2, lm, flm, m, fm, left,  0.5 * tol, depth + 1, cplx);
+    Cplx r = simpson_rec(I, f, m, fm, rm, frm, b, fb2, right, 0.5 * tol, depth + 1, cplx);
+    return (Cplx){ l.re + r.re, l.im + r.im };
 }
 
 /* integral(f, a, b[, tol]) — finite limits; default abstol 1e-10. */
@@ -6572,19 +6687,21 @@ static Value bi_integral(Interp *I, Value *args, uint32_t n)
     if (a == b) return val_float(0.0);
     double sgn = 1.0;
     if (a > b) { double t = a; a = b; b = t; sgn = -1.0; }
-    double fa2 = call_f1(I, f, a, "integral"), fb2 = call_f1(I, f, b, "integral");
+    bool cplx = false;
+    Cplx fa2 = call_fz(I, f, a, &cplx), fb2 = call_fz(I, f, b, &cplx);
     /* Launch from a golden-section split, not the midpoint: a symmetric
      * integrand whose zeros sit at a, m, b and the quarter points (e.g.
      * x sin 2x on [-pi, pi]) makes the classic midpoint launch see 0 = 0
      * and converge on garbage. No simple symmetry survives 1/phi. */
     double c  = a + (b - a) * 0.6180339887498949;
-    double fc = call_f1(I, f, c, "integral");
-    double m1 = 0.5 * (a + c), fm1 = call_f1(I, f, m1, "integral");
-    double m2 = 0.5 * (c + b), fm2 = call_f1(I, f, m2, "integral");
-    double w1 = (c - a) / 6.0 * (fa2 + 4.0 * fm1 + fc);
-    double w2 = (b - c) / 6.0 * (fc + 4.0 * fm2 + fb2);
-    return val_float(sgn * (simpson_rec(I, f, a, fa2, m1, fm1, c, fc, w1, 0.5 * tol, 0)
-                          + simpson_rec(I, f, c, fc, m2, fm2, b, fb2, w2, 0.5 * tol, 0)));
+    Cplx fc = call_fz(I, f, c, &cplx);
+    double m1 = 0.5 * (a + c), m2 = 0.5 * (c + b);
+    Cplx fm1 = call_fz(I, f, m1, &cplx), fm2 = call_fz(I, f, m2, &cplx);
+    Cplx w1 = simpson(c - a, fa2, fm1, fc), w2 = simpson(b - c, fc, fm2, fb2);
+    Cplx s1 = simpson_rec(I, f, a, fa2, m1, fm1, c, fc, w1, 0.5 * tol, 0, &cplx);
+    Cplx s2 = simpson_rec(I, f, c, fc, m2, fm2, b, fb2, w2, 0.5 * tol, 0, &cplx);
+    double re = sgn * (s1.re + s2.re), im = sgn * (s1.im + s2.im);
+    return cplx ? val_complex(re, im) : val_float(re);
 }
 
 /* ------------------------------------------------------------------ */
@@ -11083,7 +11200,8 @@ static Value bi_interp1(Interp *I, Value *args, uint32_t nargs)
 {
     static const char *names[] = { "linear", "nearest", "previous", "next", "pchip", "spline" };
     Value xv = args[0], yv = args[1], qv = args[2];
-    ip_real(I, xv, "interp1", "x"); ip_real(I, yv, "interp1", "y"); ip_real(I, qv, "interp1", "the query points");
+    bool cplx = any_cplx(yv);                         /* a complex y (0.2.24): each part is a series of its own */
+    ip_real(I, xv, "interp1", "x"); if (!cplx) ip_real(I, yv, "interp1", "y"); ip_real(I, qv, "interp1", "the query points");
     InterpMethod m = IM_LINEAR;
     if (nargs >= 4) {
         int hit = -1;
@@ -11091,10 +11209,12 @@ static Value bi_interp1(Interp *I, Value *args, uint32_t nargs)
         if (hit < 0) runtime_error(I, "interp1: the method is \"linear\", \"nearest\", \"previous\", \"next\", \"pchip\" or \"spline\"");
         m = (InterpMethod)hit;
     }
-    bool extrap = false; double fill = (double)NAN;
+    bool extrap = false; double fill = (double)NAN, fill_im = (double)NAN;
     if (nargs == 5) {
         if (str_is(args[4], "extrap")) extrap = true;
-        else if (args[4].kind == VAL_INT || args[4].kind == VAL_FLOAT) fill = as_double(args[4]);
+        else if (args[4].kind == VAL_INT || args[4].kind == VAL_FLOAT || (cplx && args[4].kind == VAL_COMPLEX)) {
+            fill = as_cplx(args[4]).re; fill_im = as_cplx(args[4]).im;
+        }
         else runtime_error(I, "interp1: the fifth argument is \"extrap\" or the number to give outside the range of x");
     }
     size_t n = real_count(xv), nq = real_count(qv);
@@ -11125,19 +11245,37 @@ static Value bi_interp1(Interp *I, Value *args, uint32_t nargs)
     double *x = malloc(n * sizeof *x), *y = malloc(n * nser * sizeof *y), *q = malloc((nq ? nq : 1) * sizeof *q);
     if (!x || !y || !q) abort();
     for (size_t k = 0; k < n; k++) x[k] = real_at(xv, k);
-    for (size_t k = 0; k < n * nser; k++) y[k] = real_at(yv, k);
+    if (!cplx) for (size_t k = 0; k < n * nser; k++) y[k] = real_at(yv, k);
     for (size_t k = 0; k < nq; k++) q[k] = real_at(qv, k);
     Value out; double one = 0, *o = &one;
-    if (!yvec)                 out = val_array(ELT_FLOAT, (uint32_t)nq, (uint32_t)nser);
-    else if (is_array(qv))     out = val_array(ELT_FLOAT, as_arr(qv)->rows, as_arr(qv)->cols);
+    EltType oe = cplx ? ELT_COMPLEX : ELT_FLOAT;
+    if (!yvec)                 out = val_array(oe, (uint32_t)nq, (uint32_t)nser);
+    else if (is_array(qv))     out = val_array(oe, as_arr(qv)->rows, as_arr(qv)->cols);
     else                       out = val_null();
     if (!yvec || is_array(qv)) o = (double *)as_arr(out)->data;
     bool ok = true;
+    if (cplx) {
+        size_t no = nq * nser;
+        Cplx zone = { 0, 0 }, *z = (!yvec || is_array(qv)) ? (Cplx *)as_arr(out)->data : &zone;
+        double *part = malloc((no ? no : 1) * sizeof *part);
+        if (!part) abort();
+        for (int im = 0; im < 2 && ok; im++) {
+            for (size_t k = 0; k < n * nser; k++) {
+                Cplx v = as_cplx(is_array(yv) ? arr_get(as_arr(yv), k) : yv);
+                y[k] = im ? v.im : v.re;
+            }
+            for (size_t c = 0; c < nser && ok; c++)
+                ok = cozy_interp1(x, y + c, n, nser, q, nq, part + c, nser, m, extrap, im ? fill_im : fill);
+            for (size_t k = 0; k < no && ok; k++) { if (im) z[k].im = part[k]; else z[k].re = part[k]; }
+        }
+        free(part);
+        if (!is_array(qv) && yvec) out = val_complex(zone.re, zone.im);
+    } else
     for (size_t c = 0; c < nser && ok; c++)
         ok = cozy_interp1(x, y + c, n, nser, q, nq, o + c, nser, m, extrap, fill);
     free(x); free(y); free(q);
     if (!ok) { value_release(out); runtime_error(I, "interp1: out of memory"); }
-    return (!yvec || is_array(qv)) ? out : val_float(one);
+    return (cplx || !yvec || is_array(qv)) ? out : val_float(one);
 }
 
 /* ---- the sparse direct solve (0.1.82, design entry 41.7) -----------------
@@ -12453,8 +12591,8 @@ static void sort_doubles(double *a, size_t n)
 /* unique(A): sorted distinct elements. A vector keeps its orientation; a
  * matrix flattens to a row vector. NaNs compare unequal to everything,
  * themselves included, so they are all kept (Octave-compatible). */
-static int str_val_cmp(Value a, Value b);
 static int cmp_val_asc(const void *x, const void *y);
+static bool val_is_nan(Value v);
 
 static Value bi_unique(Interp *I, Value *args, uint32_t n)
 {
@@ -12463,20 +12601,19 @@ static Value bi_unique(Interp *I, Value *args, uint32_t n)
     if (is_num(v) || v.kind == VAL_BOOL) return v;      /* scalar: already unique */
     if (!is_array(v)) runtime_error(I, "unique: expected numeric data, got %s", type_name(v.kind));
     ArrObj *a = as_arr(v);
-    if (a->elt == ELT_COMPLEX) runtime_error(I, "unique: complex data has no ordering");
     size_t nn = (size_t)a->rows * a->cols;
     if (nn == 0) return val_array(a->elt, 0, 0);
     bool col = (a->cols == 1 && a->rows > 1);           /* column vector keeps shape */
 
-    if (a->elt == ELT_STRING) {                        /* sort borrowed Values, dedupe, pack */
+    if (a->elt == ELT_STRING || a->elt == ELT_COMPLEX) {   /* sort borrowed Values, dedupe, pack */
         Value *buf = malloc(nn * sizeof *buf);
         if (!buf) abort();
         for (size_t i = 0; i < nn; i++) buf[i] = arr_get(a, i);
         if (nn > 1) qsort(buf, nn, sizeof *buf, cmp_val_asc);
         size_t k = 0;
         for (size_t i = 0; i < nn; i++)
-            if (i == 0 || str_val_cmp(buf[i], buf[k-1]) != 0) buf[k++] = buf[i];
-        Value out = val_array(ELT_STRING, col ? (uint32_t)k : 1, col ? 1 : (uint32_t)k);
+            if (i == 0 || cmp_val_asc(&buf[i], &buf[k-1]) != 0 || val_is_nan(buf[i])) buf[k++] = buf[i];
+        Value out = val_array(a->elt, col ? (uint32_t)k : 1, col ? 1 : (uint32_t)k);
         for (size_t i = 0; i < k; i++) arr_set(as_arr(out), i, buf[i]);   /* arr_set retains */
         free(buf);
         return out;
@@ -12685,13 +12822,110 @@ static Value cov_matrix(Interp *I, ArrObj *X, double w, const char *who, bool to
     return out;
 }
 
-/* Validate a real vector argument; return its length (no allocation). */
+/* ---- complex data (0.2.24). The variance of z is the mean of |z - mean(z)|^2:
+ * real, and the sum of the variances of the two parts. The covariance of x and y
+ * is the mean of (x - mean(x)) * conj(y - mean(y)), as numpy has it, so a
+ * covariance matrix is Hermitian with the variances on its diagonal. */
+static double cplx_var(const Cplx *z, size_t n, size_t step, double w)
+{
+    if (n == 1) return 0.0;
+    Cplx m = { 0, 0 };
+    for (size_t k = 0; k < n; k++) { m.re += z[k * step].re; m.im += z[k * step].im; }
+    m.re /= (double)n; m.im /= (double)n;
+    double ss = 0.0;
+    for (size_t k = 0; k < n; k++) { double a = z[k * step].re - m.re, b = z[k * step].im - m.im; ss += a * a + b * b; }
+    return ss / ((w == 1.0) ? (double)n : (double)(n - 1));
+}
+/* var or std of a complex array: of all of it (dim 0), or along a dimension */
+static Value cplx_spread(Interp *I, Value v, int dim, bool root, double w, const char *who)
+{
+    if (v.kind == VAL_COMPLEX) return val_float(0.0);
+    ArrObj *a = as_arr(v);
+    const Cplx *z = (const Cplx *)a->data;
+    size_t R = a->rows, C = a->cols;
+    if (!dim) {
+        if (R * C == 0) runtime_error(I, "%s: empty data", who);
+        double x = cplx_var(z, R * C, 1, w);
+        return val_float(root ? sqrt(x) : x);
+    }
+    if ((dim == 1 ? R : C) == 0) runtime_error(I, "%s: empty dimension", who);
+    Value out = val_array(ELT_FLOAT, dim == 1 ? 1 : a->rows, dim == 1 ? a->cols : 1);
+    double *o = (double *)as_arr(out)->data;
+    for (size_t s = 0; s < (dim == 1 ? C : R); s++) {
+        double x = dim == 1 ? cplx_var(z + s, R, C, w) : cplx_var(z + s * C, C, 1, w);
+        o[s] = root ? sqrt(x) : x;
+    }
+    return out;
+}
+/* the deviations from the mean of n elements of a, from element at and step apart */
+static Cplx *cplx_dev(ArrObj *a, size_t at, size_t n, size_t step, Cplx *to)
+{
+    Cplx m = { 0, 0 };
+    for (size_t k = 0; k < n; k++) { to[k] = as_cplx(numify(arr_get(a, at + k * step))); m.re += to[k].re; m.im += to[k].im; }
+    for (size_t k = 0; k < n; k++) { to[k].re -= m.re / (double)n; to[k].im -= m.im / (double)n; }
+    return to;
+}
+/* the sum of x * conj(y) */
+static Cplx cplx_cross(const Cplx *x, const Cplx *y, size_t n)
+{
+    Cplx s = { 0, 0 };
+    for (size_t k = 0; k < n; k++) {
+        s.re += x[k].re * y[k].re + x[k].im * y[k].im;
+        s.im += x[k].im * y[k].re - x[k].re * y[k].im;
+    }
+    return s;
+}
+static Value cov_matrix_cplx(Interp *I, ArrObj *X, double w, const char *who, bool to_corr)
+{
+    size_t n = X->rows, p = X->cols;
+    if (n == 0 || p == 0) runtime_error(I, "%s: empty data", who);
+    Cplx *dev = malloc(n * p * sizeof *dev);
+    double *sd = malloc(p * sizeof *sd);
+    if (!dev || !sd) abort();
+    for (size_t c = 0; c < p; c++) {
+        cplx_dev(X, c, n, p, dev + c * n);
+        sd[c] = sqrt(cplx_cross(dev + c * n, dev + c * n, n).re);
+    }
+    double denom = (n == 1) ? 1.0 : ((w == 1.0) ? (double)n : (double)(n - 1));
+    Value out = val_array(ELT_COMPLEX, X->cols, X->cols);
+    Cplx *o = (Cplx *)as_arr(out)->data;
+    for (size_t i = 0; i < p; i++)
+        for (size_t j = i; j < p; j++) {
+            Cplx s = cplx_cross(dev + i * n, dev + j * n, n);
+            double by = to_corr ? sd[i] * sd[j] : denom;           /* 0-variance -> nan */
+            if (n == 1 && !to_corr) s = (Cplx){ 0, 0 };
+            Cplx c = { s.re / by, s.im / by };
+            if (i == j) c = (Cplx){ to_corr && sd[i] > 0.0 ? 1.0 : c.re, 0.0 };
+            o[i * p + j] = c;
+            if (i != j) o[j * p + i] = (Cplx){ c.re, -c.im };
+        }
+    free(dev); free(sd);
+    return out;
+}
+static size_t stat_veclen(Interp *I, Value v, const char *who);
+/* cov or corr of two vectors, one of them complex at least. With y the same as x it is a variance. */
+static Value cov_pair_cplx(Interp *I, Value xv, Value yv, bool same, double w, const char *who, bool to_corr)
+{
+    size_t n = stat_veclen(I, xv, who), ny = stat_veclen(I, yv, who);
+    if (n != ny) runtime_error(I, "%s: vectors differ in length (%zu vs %zu)", who, n, ny);
+    Cplx *x = malloc(n * sizeof *x), *y = malloc(n * sizeof *y);
+    if (!x || !y) abort();
+    cplx_dev(as_arr(xv), 0, n, 1, x); cplx_dev(as_arr(yv), 0, n, 1, y);
+    Cplx s = cplx_cross(x, y, n);
+    double by = to_corr ? sqrt(cplx_cross(x, x, n).re * cplx_cross(y, y, n).re)
+              : n == 1 ? 1.0 : (w == 1.0) ? (double)n : (double)(n - 1);
+    if (n == 1 && !to_corr) s = (Cplx){ 0, 0 };
+    free(x); free(y);
+    return same ? val_float(s.re / by) : val_complex(s.re / by, s.im / by);
+}
+
+/* Validate a vector argument; return its length (no allocation). */
 static size_t stat_veclen(Interp *I, Value v, const char *who)
 {
     if (!is_array(v)) runtime_error(I, "%s: expected a vector, got %s", who, type_name(v.kind));
     ArrObj *a = as_arr(v);
     if (a->rows != 1 && a->cols != 1) runtime_error(I, "%s: expected a vector, got %ux%u", who, a->rows, a->cols);
-    stat_vet(I, a, who);
+    if (a->elt != ELT_COMPLEX) stat_vet(I, a, who);
     size_t n = (size_t)a->rows * a->cols;
     if (n == 0) runtime_error(I, "%s: empty data", who);
     return n;
@@ -12739,18 +12973,26 @@ static Value bi_cov(Interp *I, Value *args, uint32_t n)
         if (wv != 0.0 && wv != 1.0) runtime_error(I, "cov: normalization must be 0 (N-1) or 1 (N)");
         w = wv;
     }
+    if (pair && (any_cplx(args[0]) || any_cplx(args[1]))) return cov_pair_cplx(I, args[0], args[1], false, w, "cov", false);
     if (pair) return val_float(cov_pair(I, args[0], args[1], w, "cov"));
     if (!is_array(args[0])) runtime_error(I, "cov: expected numeric data, got %s", type_name(args[0].kind));
     ArrObj *X = as_arr(args[0]);
-    if (X->rows == 1 || X->cols == 1) return val_float(cov_pair(I, args[0], args[0], w, "cov"));
+    bool vec = X->rows == 1 || X->cols == 1;
+    if (X->elt == ELT_COMPLEX)
+        return vec ? cov_pair_cplx(I, args[0], args[0], true, w, "cov", false) : cov_matrix_cplx(I, X, w, "cov", false);
+    if (vec) return val_float(cov_pair(I, args[0], args[0], w, "cov"));
     return cov_matrix(I, X, w, "cov", false);
 }
 static Value bi_corr(Interp *I, Value *args, uint32_t n)
 {
+    if (n == 2 && (any_cplx(args[0]) || any_cplx(args[1]))) return cov_pair_cplx(I, args[0], args[1], false, 0.0, "corr", true);
     if (n == 2) return val_float(cov_pair(I, args[0], args[1], 0.0, "corr"));
     if (!is_array(args[0])) runtime_error(I, "corr: expected numeric data, got %s", type_name(args[0].kind));
     ArrObj *X = as_arr(args[0]);
-    if (X->rows == 1 || X->cols == 1) return val_float(cov_pair(I, args[0], args[0], 0.0, "corr"));
+    bool vec = X->rows == 1 || X->cols == 1;
+    if (X->elt == ELT_COMPLEX)
+        return vec ? cov_pair_cplx(I, args[0], args[0], true, 0.0, "corr", true) : cov_matrix_cplx(I, X, 0.0, "corr", true);
+    if (vec) return val_float(cov_pair(I, args[0], args[0], 0.0, "corr"));
     return cov_matrix(I, X, 0.0, "corr", true);
 }
 
@@ -12768,8 +13010,11 @@ static Value stat_var_common(Interp *I, Value *args, uint32_t n, StatKernel f, c
     }
     if (n == 3) {
         if (!is_array(args[0])) runtime_error(I, "%s: the dim form needs an array", who);
-        return stat_dim(I, as_arr(args[0]), dim_arg(I, args[2], who), f, w, who);
+        int dim = dim_arg(I, args[2], who);
+        if (any_cplx(args[0])) return cplx_spread(I, args[0], dim, f == st_std, w, who);
+        return stat_dim(I, as_arr(args[0]), dim, f, w, who);
     }
+    if (any_cplx(args[0])) return cplx_spread(I, args[0], 0, f == st_std, w, who);
     return stat_all(I, args[0], f, w, who);
 }
 static Value bi_var(Interp *I, Value *args, uint32_t n)
@@ -13114,6 +13359,15 @@ static int cmp_val_asc(const void *x, const void *y)
 {
     Value vx = *(const Value *)x, vy = *(const Value *)y;
     if (vx.kind == VAL_STRING && vy.kind == VAL_STRING) return str_val_cmp(vx, vy);
+    if (vx.kind == VAL_COMPLEX || vy.kind == VAL_COMPLEX) {
+        /* not an ordering of the complex numbers (sort refuses them): the real part, then the
+         * imaginary one, is what lets unique and match find equal ones */
+        Cplx p = as_cplx(vx), q = as_cplx(vy);
+        if (cplx_nan(p)) return cplx_nan(q) ? 0 : 1;
+        if (cplx_nan(q)) return -1;
+        if (p.re != q.re) return p.re < q.re ? -1 : 1;
+        return (p.im > q.im) - (p.im < q.im);
+    }
     double a = as_double(vx), b = as_double(vy);
     if (isnan(a)) return isnan(b) ? 0 : 1;      /* NaNs sort last. Without this the  */
     if (isnan(b)) return -1;                    /* order is not total and qsort may  */
@@ -13206,7 +13460,10 @@ static bool desc_arg(Interp *I, Value v, const char *who)
     }
     runtime_error(I, "%s: the second argument is \"asc\" or \"desc\"", who);
 }
-static bool val_is_nan(Value v) { return v.kind != VAL_STRING && isnan(as_double(v)); }
+static bool val_is_nan(Value v)
+{
+    return v.kind == VAL_COMPLEX ? cplx_nan(v.as.z) : v.kind != VAL_STRING && isnan(as_double(v));
+}
 static int cmp_val_ord(const Value *x, const Value *y, bool desc)
 {
     if (!desc) return cmp_val_asc(x, y);
@@ -13328,7 +13585,7 @@ static Value bi_argmin(Interp *I, Value *args, uint32_t n) { return arg_extreme(
 static Value bi_match(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
-    sortable(I, args[0], "match"); sortable(I, args[1], "match");
+    for (int k = 0; k < 2; k++) if (!any_cplx(args[k])) sortable(I, args[k], "match");
     bool xs = args[0].kind == VAL_STRING || (is_array(args[0]) && as_arr(args[0])->elt == ELT_STRING);
     bool ts = args[1].kind == VAL_STRING || (is_array(args[1]) && as_arr(args[1])->elt == ELT_STRING);
     bool xe = is_array(args[0]) && (size_t)as_arr(args[0])->rows * as_arr(args[0])->cols == 0;
@@ -13872,7 +14129,7 @@ static Value bi_ismissing(Interp *I, Value *args, uint32_t n)
 }
 
 /* dropmissing(t): remove rows of a record-of-columns where any column is
- * missing (NaN numerics, "" strings). */
+ * missing (NaN in a number or in either part of one, "" strings). */
 static Value bi_dropmissing(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
@@ -13896,7 +14153,7 @@ static Value bi_dropmissing(Interp *I, Value *args, uint32_t n)
         ArrObj *a = as_arr(r->vals[c]);
         for (uint32_t i = 0; i < rows; i++) {
             Value e = arr_get(a, i);
-            if ((e.kind == VAL_FLOAT && isnan(e.as.f)) ||
+            if ((e.kind == VAL_FLOAT && isnan(e.as.f)) || (e.kind == VAL_COMPLEX && cplx_nan(e.as.z)) ||
                 (e.kind == VAL_STRING && as_str(e)->len == 0)) keep2[i] = false;
         }
     }

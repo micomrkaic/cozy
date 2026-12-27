@@ -1,5 +1,26 @@
 # Cozy changelog
 
+## 0.2.24 — complex numbers in the statistics
+
+Asked for from the spreadsheet "better", where a column can hold complex
+numbers: every function was tried on them, and these were behind the rest.
+
+### Fixed
+- **`"omit"` did nothing for complex data, without a word**: `mean([1i, nan,
+  2], "omit")` was nan, and so were `sum` and `demean`. An entry is missing when
+  either part is nan, as `isnan` has it. `dropmissing` kept such rows; it
+  drops them.
+
+### Added
+- `var` and `std` of complex data: the mean of `|z - mean|^2`, a real number.
+- `cov` and `corr` of complex data: the second argument is conjugated, as in
+  numpy, and a covariance matrix is Hermitian.
+- `unique` and `match` find equal complex numbers. (`unique` lists them by real
+  part, then imaginary; `sort` still refuses, as they have no order.)
+- `outer` of complex vectors, matrices and numbers, up to two axes; nothing is
+  conjugated. A tensor is still real.
+- `interp1` with a complex `y`, and `integral` of a complex function.
+
 ## 0.2.23 — a review of the sandbox
 
 A review of what a formula in the spreadsheet "better" can reach. No way

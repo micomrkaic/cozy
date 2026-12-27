@@ -174,8 +174,8 @@ outer([1, 2])
 => !outer: wrong number of arguments (1)
 outer([1, 2], "a")
 => !outer: an argument must be a tensor, a matrix, a vector or a number, got String
-outer([1, 2], [1i, 2])
-=> !outer: an argument must be real, got an array of Complex
+outer([1, 2], [1i, 2], [1, 2])
+=> !outer: a tensor holds real numbers
 outer([1, 2], [])
 => !outer: an argument is empty
 outer(tensor([2, 2, 2]), tensor([2, 2, 2]), tensor([2, 2, 2]))
