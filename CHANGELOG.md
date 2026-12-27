@@ -1,5 +1,14 @@
 # Cozy changelog
 
+## 0.2.25 — unique on dual numbers and dates
+
+### Fixed
+- **`unique` gave a wrong answer for dual and hyper-dual numbers**:
+  `unique([dual(1, 1), 2])` was `[1]`. It is an error that names the way to do
+  it, `unique(dualval(x))`: two equal values can have different derivatives.
+- `unique` of dates gave them as day numbers. They stay dates, and a single
+  date is taken too.
+
 ## 0.2.24 — complex numbers in the statistics
 
 Asked for from the spreadsheet "better", where a column can hold complex

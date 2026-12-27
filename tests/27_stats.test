@@ -117,3 +117,14 @@ unique([0/0, 1, 0/0])
 => [1, nan, nan]
 unique([2i, 2])
 => [2i, 2+0i]
+# until 0.2.25 dual numbers gave a wrong answer and dates came back as numbers
+unique([dual(1, 1), 2])
+=> !unique: undefined for Dual data — unique(dualval(x)) for the values
+unique([hdual(1, 1, 0, 0), 2])
+=> !unique: undefined for HDual data — unique(hdualval(x)) for the values
+unique(dualval([dual(1, 1), 1, 2]))
+=> [1, 2]
+unique([date(2026, 1, 2); date(2026, 1, 2); date(2025, 1, 1)])
+=> [2025-01-01; 2026-01-02]
+unique(date(2026, 1, 1))
+=> 2026-01-01

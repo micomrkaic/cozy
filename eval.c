@@ -12598,9 +12598,12 @@ static Value bi_unique(Interp *I, Value *args, uint32_t n)
 {
     (void)n;
     Value v = args[0];
-    if (is_num(v) || v.kind == VAL_BOOL) return v;      /* scalar: already unique */
+    if (is_num(v) || v.kind == VAL_BOOL || v.kind == VAL_DATE) return v;      /* scalar: already unique */
     if (!is_array(v)) runtime_error(I, "unique: expected numeric data, got %s", type_name(v.kind));
     ArrObj *a = as_arr(v);
+    if (a->elt == ELT_DUAL || a->elt == ELT_HDUAL)      /* equal values may have different derivatives */
+        runtime_error(I, "unique: undefined for %s data — unique(%s(x)) for the values", elt_name(a->elt),
+                      a->elt == ELT_DUAL ? "dualval" : "hdualval");
     size_t nn = (size_t)a->rows * a->cols;
     if (nn == 0) return val_array(a->elt, 0, 0);
     bool col = (a->cols == 1 && a->rows > 1);           /* column vector keeps shape */
@@ -12643,14 +12646,14 @@ static Value bi_unique(Interp *I, Value *args, uint32_t n)
         if (seen_t) od[w++] = 1;
         return out;
     }
-    double *buf = malloc(nn * sizeof *buf);
+    double *buf = malloc(nn * sizeof *buf);           /* Float, or Date: days, as doubles */
     if (!buf) abort();
     memcpy(buf, a->data, nn * sizeof *buf);
     sort_doubles(buf, nn);
     size_t k = 0;
     for (size_t i = 0; i < nn; i++)
         if (i == 0 || !(buf[i] == buf[k-1])) buf[k++] = buf[i];   /* NaN != NaN: kept */
-    Value out = val_array(ELT_FLOAT, col ? (uint32_t)k : 1, col ? 1 : (uint32_t)k);
+    Value out = val_array(a->elt, col ? (uint32_t)k : 1, col ? 1 : (uint32_t)k);
     memcpy(as_arr(out)->data, buf, k * sizeof *buf);
     free(buf);
     return out;
