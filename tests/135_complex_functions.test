@@ -1,0 +1,124 @@
+# Functions that took only real numbers until 0.2.24. Numbers checked against numpy (ddof = 1, cov and corrcoef).
+# "omit" on complex data: missing when either part is nan
+sum([1i, nan, 2], "omit")
+=> 2+1i
+mean([1i, nan, 2, inf - inf * 1i], "omit")
+=> 1+0.5i
+mean([1i, nan; 2, 4i], 1, "omit")
+=> [1+0.5i, 4i]
+sum([1i, nan; 2, nan], 1, "omit")
+=> [2+1i, 0+0i]
+mean([1i, nan; 2, nan], 1, "omit")
+=> [1+0.5i, nan+nani]
+var([1i, nan, 2], "omit")
+=> 2.5
+std([1i, nan; 2, nan], 0, 1, "omit") .^ 2
+=> [2.5, nan]
+sumsq([1i, nan, 2], "omit")
+=> 5
+median([1i, nan, 2], "omit")
+=> !median: complex data has no ordering
+median([1i, nan, 2], 1, "omit")
+=> !median: complex data has no ordering
+max([1i, nan; 2, 3], [], 1, "omit")
+=> !undefined for complex
+dropmissing({a = [1i; nan; 2], b = [1; 2; 3]})
+=> {a = [1i; 2+0i], b = [1; 3]}
+# var and std: the mean of |z - mean|^2, a real number
+var([1+2i; 3-1i; -2i; 0.5; 4+3i])
+=> 7.25
+var([1+2i; 3-1i; -2i; 0.5; 4+3i], 1)
+=> 5.8
+var([1+2i, 2, 3i; 3-1i, 1i, 1; -2i, 1-1i, 2; 0.5, 3+2i, 4-1i], 0, 1)
+=> [4.64583, 3.33333, 5.91667]
+std([1+2i, 2, 3i; 3-1i, 1i, 1; -2i, 1-1i, 2; 0.5, 3+2i, 4-1i], 0, 2)
+=> [1.82574; 1.82574; 1.41421; 2.36291]
+var(1+2i)
+=> 0
+elt(var([1i, 2; 3, 4], 0, 1))
+=> "Float"
+abs(var([1+2i, 3-1i, 0.5]) - var([1, 3, 0.5]) - var([2, -1, 0])) < 1e-15
+=> true
+var([1i, 2], 2)
+=> !normalization must be 0
+# cov and corr: the second one conjugated; Hermitian, with the variances on the diagonal
+cov([1+2i; 3-1i; -2i; 0.5; 4+3i], [2; 1i; 1-1i; 3+2i; -1])
+=> -2.2-0.9i
+cov([2; 1i; 1-1i; 3+2i; -1], [1+2i; 3-1i; -2i; 0.5; 4+3i])
+=> -2.2+0.9i
+cov([1+2i; 3-1i; -2i; 0.5; 4+3i], [2; 0; 1; 3; -1], 1)
+=> -1.8-0.6i
+corr([1+2i; 3-1i; -2i; 0.5; 4+3i], [2; 1i; 1-1i; 3+2i; -1])
+=> -0.419143-0.171467i
+cov([1i, 2, 5])
+=> 6.66667
+corr([1i, 2, 5])
+=> 1
+cov([1+2i, 2; 3-1i, 1i; -2i, 1-1i; 0.5, 3+2i])
+=> [4.64583+0i, -0.583333+0.583333i; -0.583333-0.583333i, 3.33333+0i]
+corr([1+2i, 2; 3-1i, 1i; -2i, 1-1i; 0.5, 3+2i])
+=> [1+0i, -0.148233+0.148233i; -0.148233-0.148233i, 1+0i]
+corr([1i, 1i], [1, 2])
+=> nan+nani
+cov([1i, 2], [1, 2, 3])
+=> !cov: vectors differ in length (2 vs 3)
+cov([1i, 2], ["a", "b"])
+=> !cov: expected real data, got String
+# unique and match look for equal numbers; the order (real part, then imaginary) is only for them, and sort has none
+unique([2i, 1, 2i, 1, 1+1i])
+=> [2i, 1+0i, 1+1i]
+unique([1i; 1i; 1])
+=> [1i; 1+0i]
+unique([nan, 1i, nan, 1i])
+=> [1i, nan+0i, nan+0i]
+match([1i, 2, 3, nan], [2+0i, 1i, 1i])
+=> [2, 1, 0, 0]
+match(2, [1i, 2])
+=> 2
+match([1i, 1], [1, 2])
+=> [0, 1]
+match(1i, "a")
+=> !match: cannot look for numbers among strings
+sort([2i, 1])
+=> !sort: undefined for complex
+# outer: nothing is conjugated; no tensors
+outer([1i, 2], [1, 3i, 2])
+=> [1i, -3+0i, 2i; 2+0i, 6i, 4+0i]
+outer(2i, 3)
+=> 6i
+outer([1, 2], 2i)
+=> [2i; 4i]
+outer([1, 2; 3, 4], 1i)
+=> [1i, 2i; 3i, 4i]
+outer([1i, 2], [1, 2], [1, 2])
+=> !outer: a tensor holds real numbers
+outer([1i, 2], tensor([2, 2, 2]))
+=> !outer: a tensor holds real numbers
+outer([1i, 2], [])
+=> !outer: an argument is empty
+# interp1: y may be complex, and then so may the number for outside
+interp1([1, 2, 3], [1i, 2, 3+3i], [1, 1.5, 2.5])
+=> [1i, 1+0.5i, 2.5+1.5i]
+interp1([1, 2, 3], [1i, 2, 3+3i], 0)
+=> nan+nani
+interp1([1, 2, 3], [1i, 2, 3+3i], 0, "linear", 2i)
+=> 2i
+interp1([1, 2, 3], [1i, 2, 3+3i], [0, 2.5], "linear", -1)
+=> [-1+0i, 2.5+1.5i]
+interp1([1; 2; 3], [1i, 1; 2, 2; 3+3i, 3], [1.5; 2])
+=> [1+0.5i, 1.5+0i; 2+0i, 2+0i]
+let x = 0 : 4; let q = [0.3, 2.2]; max(abs(interp1(x, exp(1i * x), q, "spline") - interp1(x, cos(x), q, "spline") - 1i * interp1(x, sin(x), q, "spline"))) < 1e-15
+=> true
+interp1([1, 2, 3], [1, 2, 3], 0, "linear", 2i)
+=> !interp1: the fifth argument is
+# integral: a complex integrand
+integral(fn x -> exp(1i * x), 0, 1)
+=> 0.841471+0.459698i
+integral(fn x -> sqrt(x), -1, 1)
+=> 0.666667+0.666667i
+integral(fn x -> exp(1i * x), 1, 0)
+=> -0.841471-0.459698i
+kind(integral(fn x -> x ^ 2, 0, 1))
+=> "Float"
+integral(fn x -> [1i, 2], 0, 1)
+=> !integral: f(x) must return a real or complex scalar, got Array

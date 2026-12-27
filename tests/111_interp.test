@@ -87,8 +87,8 @@ interp1([1, 2, 3], [10, 20, 30], 1.5, "linear", "clamp")
 => !interp1: the fifth argument is "extrap" or the number to give outside the range of x
 interp1([1, 2, 3], ["a", "b", "c"], 1.5)
 => !interp1: y must be real numbers, got String elements
-interp1([1, 2, 3], [1i, 2, 3], 1.5)
-=> !interp1: y must be real numbers, got Complex elements
+interp1([1i, 2, 3], [1, 2, 3], 1.5)
+=> !interp1: x must be real numbers, got Complex elements
 interp1([1, 2, 3], dual([1, 2, 3], [1, 1, 1]), 1.5)
 => !interp1: y must be real numbers, got Dual elements — derivatives do not flow through interp1
 interp1([1, 2, 3], [1, 2, 3], dual(1.5, 1))
